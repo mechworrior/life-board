@@ -183,11 +183,33 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  plugins/dummy:
+    dependencies:
+      '@lifeboard/api-client':
+        specifier: workspace:*
+        version: link:../../api-client
+      lucide-react:
+        specifier: 1.67.0
+        version: 1.67.0(@types/react@19.3.0)(react@19.3.1)
+    devDependencies:
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
   shell:
     dependencies:
       '@lifeboard/api-client':
         specifier: workspace:*
         version: link:../api-client
+      '@lifeboard/plugin-dummy':
+        specifier: workspace:*
+        version: link:../plugins/dummy
       '@radix-ui/react-slot':
         specifier: ^1.5.0
         version: 1.5.0(@types/react@19.3.0)(react@19.3.1)
