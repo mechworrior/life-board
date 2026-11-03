@@ -1,0 +1,10 @@
+data/
+api/lifeboard/static/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+.env
+*.db
