@@ -14,7 +14,7 @@ from lifeboard.plugins.library.ndl import lookup, parse_opensearch, retry_pendin
 SHANGRILA = "9784065411100"
 VOL22 = "9784065390924"
 BOGUS = "9780000000002"
-NONE = "9784999999990"
+NONE = "9784999999903"
 HOBONICHI = "9784344012516"
 
 

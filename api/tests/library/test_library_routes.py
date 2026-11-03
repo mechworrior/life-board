@@ -20,7 +20,7 @@ from lifeboard.plugins.library.ndl import get_ndl_client, retry_pending
 from lifeboard.plugins.library.routes import router
 
 SHANGRILA = "9784065411100"
-NONE = "9784999999990"
+NONE = "9784999999903"
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
 
@@ -216,6 +216,9 @@ def test_newer_device_write_keeps_retried_metadata(
     item_id = str(uuid.uuid4())
     assert _put(client, item_id, _body(isbn13=SHANGRILA)).json()["metadata_pending"] is True
     assert asyncio.run(retry_pending(library_session, make_ndl_client())) == 1
+    # Drop the cache so only the stored item can still supply the metadata.
+    library_session.delete(library_session.get(LibraryLookupCache, SHANGRILA))
+    library_session.commit()
 
     # An offline device that never saw the metadata writes again with a newer timestamp.
     r = _put(client, item_id, _body(30, title="Edited", isbn13=SHANGRILA, notes="n")).json()
@@ -243,15 +246,12 @@ def test_lookup_found_creates_no_item(client, library_session, ndl_calls) -> Non
     assert library_session.exec(select(LibraryItem)).all() == []
 
 
-def test_lookup_not_found(client_factory, library_session, ndl_xml) -> None:
-    # 9784999999990 has a bad checksum, so serve its empty fixture for a valid ISBN instead.
-    empty = ndl_xml(NONE)
-    client = client_factory(lambda request: httpx.Response(200, text=empty))
-    body = client.get("/api/library/lookup", params={"isbn": "9784999999996"}).json()
+def test_lookup_not_found(client, library_session) -> None:
+    body = client.get("/api/library/lookup", params={"isbn": NONE}).json()
     assert body["status"] == "not_found"
     assert body["fields"] is None
     assert library_session.exec(select(LibraryItem).limit(1)).all() == []
-    cached = library_session.get(LibraryLookupCache, "9784999999996")
+    cached = library_session.get(LibraryLookupCache, NONE)
     assert cached is not None
     assert cached.status == "not_found"
 

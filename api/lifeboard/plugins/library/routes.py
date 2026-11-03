@@ -56,7 +56,7 @@ def _fill_lookup(session: Session, row: LibraryItem) -> None:
 
 
 @router.put("/items/{item_id}", response_model=LibraryItemOut)
-async def put_item(item_id: uuid.UUID, body: LibraryItemIn, session: SessionDep) -> LibraryItemOut:
+def put_item(item_id: uuid.UUID, body: LibraryItemIn, session: SessionDep) -> LibraryItemOut:
     """Idempotent last-write-wins upsert of one item."""
     isbn = _clean_isbn(body.isbn13)
     key = str(item_id)
