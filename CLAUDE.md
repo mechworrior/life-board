@@ -6,7 +6,7 @@ shows their notifications, and exposes their data to an AI agent over MCP.
 ## Stack
 
 - **Backend** (`api/`): Python 3.12+, FastAPI, uv project, SQLite via SQLModel, Alembic, pytest, ruff.
-- **Frontend** (`web/`): TypeScript 7, Vite + React SPA, TanStack Router (file-based) + TanStack Query,
+- **Frontend** (`web/`): TypeScript 6.0 (7.x breaks openapi-typescript 7.13, which calls the TS API), Vite + React SPA, TanStack Router (file-based) + TanStack Query,
   Tailwind v4 + shadcn/ui, Vitest, Biome (lint/format), pnpm 12 workspace.
 - **API types:** Pydantic models are the single source of truth. FastAPI's OpenAPI schema is exported
   to `web/api-client/openapi.json`, and openapi-typescript generates `web/api-client/src/schema.d.ts`.

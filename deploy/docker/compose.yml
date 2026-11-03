@@ -1,0 +1,53 @@
+name: lifeboard
+
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - app_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      start_period: 15s
+      retries: 5
+
+  caddy:
+    image: caddy:2.11
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-https://localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+  # M6: nightly backup of the SQLite data to S3-compatible storage.
+  # backup:
+  #   image: <backup image, TBD in M6>
+  #   restart: unless-stopped
+  #   environment:
+  #     BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT}
+  #     BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET}
+  #   volumes:
+  #     - app_data:/data:ro
+
+volumes:
+  app_data:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,5 @@
+# PUBLIC_URL: https://localhost (local CA) or https://your.domain (Let's Encrypt)
+{$PUBLIC_URL:https://localhost} {
+	encode zstd gzip
+	reverse_proxy app:8000
+}
