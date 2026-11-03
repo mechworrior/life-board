@@ -3,14 +3,18 @@ PNPM ?= pnpm
 DATA_DIR ?= $(CURDIR)/data
 
 .DEFAULT_GOAL := help
-.PHONY: help install dev dev-api dev-web test test-api test-web lint lint-api lint-web \
+.PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
 	api-client api-client-check migrate build up down logs
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
 
-install: ## Install api and web dependencies
+install: install-api install-web ## Install api and web dependencies
+
+install-api:
 	cd api && $(UV) sync --locked
+
+install-web:
 	cd web && $(PNPM) install --frozen-lockfile
 
 dev: ## API on :8000 (reload) + Vite on :5173

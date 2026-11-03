@@ -46,13 +46,16 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
 ## Commands
 
 ```
+# per-side: test-api test-web lint-api lint-web; override tools with UV=... PNPM=...
+make install      # api (uv sync) + web (pnpm install)
 make dev          # API on :8000 (reload) + Vite on :5173 (proxies /api)
 make test         # pytest + pnpm test
 make lint         # ruff check/format --check, biome, tsc
 make api-client   # regenerate web/api-client from the OpenAPI schema
 make api-client-check  # fail if web/api-client is stale
 make migrate      # alembic upgrade head against $DATA_DIR/lifeboard.db
-make up           # docker compose up --build (https://localhost)
+make build        # build the SPA to web/shell/dist
+make up           # docker compose up --build (https://localhost); make down / make logs
 ```
 
 ## Working rules
