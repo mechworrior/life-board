@@ -53,6 +53,8 @@ class Summary(BaseModel):
 
 class ServerPlugin(Protocol):
     id: str
+    name: str
+    description: str
     router: APIRouter  # mounted under /api/<id>
     tables: list[type[SQLModel]]
     tools: list[McpTool]

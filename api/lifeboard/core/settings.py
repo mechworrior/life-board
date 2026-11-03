@@ -16,6 +16,7 @@ class Settings:
     public_url: str = field(
         default_factory=lambda: os.environ.get("PUBLIC_URL", "https://localhost")
     )
+    # TODO(M2): refuse to start when SESSION_SECRET or MCP_TOKEN is unset.
     session_secret: str = field(default_factory=lambda: os.environ.get("SESSION_SECRET", ""))
     mcp_token: str = field(default_factory=lambda: os.environ.get("MCP_TOKEN", ""))
     github_token: str = field(default_factory=lambda: os.environ.get("GITHUB_TOKEN", ""))

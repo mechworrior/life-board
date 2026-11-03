@@ -1,28 +1,11 @@
 import sqlite3
 from pathlib import Path
 
-import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from lifeboard.core.db import get_engine
-from lifeboard.core.settings import get_settings
-
 API_DIR = Path(__file__).resolve().parent.parent
-
-
-def _clear_caches() -> None:
-    get_settings.cache_clear()
-    get_engine.cache_clear()
-
-
-@pytest.fixture
-def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    _clear_caches()
-    yield tmp_path
-    _clear_caches()
 
 
 def test_upgrade_head_creates_database(data_dir: Path) -> None:
