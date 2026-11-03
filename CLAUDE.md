@@ -7,13 +7,14 @@ shows their notifications, and exposes their data to an AI agent over MCP.
 
 - **Backend** (`api/`): Python 3.12+, FastAPI, uv project, SQLite via SQLModel, Alembic, pytest, ruff.
 - **Frontend** (`web/`): TypeScript 6.0 (7.x breaks openapi-typescript 7.13, which calls the TS API), Vite + React SPA, TanStack Router (file-based) + TanStack Query,
-  Tailwind v4 + shadcn/ui, Vitest, Biome (lint/format), pnpm 12 workspace.
+  Tailwind v4 + shadcn/ui, lucide-react (icons), Vitest, Biome (lint/format), pnpm 12 workspace.
 - **API types:** Pydantic models are the single source of truth. FastAPI's OpenAPI schema is exported
   to `web/api-client/openapi.json`, and openapi-typescript generates `web/api-client/src/schema.d.ts`.
   Never edit those two files by hand; run `make api-client`. CI fails when they are stale.
 - **Packaging:** Docker Compose (`deploy/docker/`): `app` (uvicorn serves the API and the built SPA) and
   `caddy` (HTTPS: local CA for `localhost`, Let's Encrypt for a real domain). Images build for amd64 + arm64.
 - **Config:** env vars only, all documented in `.env.example`. No cloud SDKs in app code.
+  `SESSION_SECRET` and `MCP_TOKEN` may be empty until M2 (auth), when startup must refuse either unset.
 - Ask the user before adding dependencies beyond this stack or changing the plugin contract.
 
 ## Layout
@@ -37,8 +38,18 @@ deploy/docker/        Dockerfile, compose.yml, Caddyfile
 Server side: `api/lifeboard/core/plugin.py` (`ServerPlugin`, `Summary`, `AttentionItem`).
 Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
 
-- Plugin id = route prefix (`/api/<id>`) = table prefix (`<id>_`).
-- Adding a plugin = one folder + one registry line on each side.
+- Plugin id = route prefix (`/api/<id>`) = table prefix (`<id>_`). Ids are unique; startup fails on a
+  duplicate id or an unprefixed table.
+- Adding a plugin = one folder + one registry line on each side
+  (`api/lifeboard/core/registry.py`, `web/shell/src/registry.ts`).
+- The server owns plugin metadata: `ServerPlugin.name` and `description` are served by
+  `GET /api/plugins`. `WebPlugin` has no name; the shell joins both registries by id and skips
+  (with a console warning) a plugin missing on either side.
+- Icons are lucide components (`LucideIcon`), not strings.
+- A `QuickAction` opens its lazy `Sheet`: from the quick actions row on phone, and from an
+  attention item with `action == "quick"` (matched via `quick_action`) on desktop.
+  `worksOffline` is stored for the M4 offline queue.
+- Web plugin packages depend on `@lifeboard/api-client`, never on `@lifeboard/shell`.
 - `summary()` returns structured data, never HTML or UI strings.
 - Plugins never import each other. Shared code lives in `web/shell` and `api/lifeboard/core`.
 - Notifications come only from `Summary.attention`.
