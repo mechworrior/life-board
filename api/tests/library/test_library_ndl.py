@@ -1,0 +1,177 @@
+import asyncio
+from datetime import UTC, datetime
+
+import httpx
+from sqlmodel import select
+
+from lifeboard.plugins.library.models import (
+    Creator,
+    LibraryItem,
+    LibraryLookupCache,
+)
+from lifeboard.plugins.library.ndl import lookup, parse_opensearch, retry_pending
+
+SHANGRILA = "9784065411100"
+VOL22 = "9784065390924"
+BOGUS = "9780000000002"
+NONE = "9784999999990"
+HOBONICHI = "9784344012516"
+
+
+def test_parse_shangri_la_expansion_pass(ndl_xml) -> None:
+    record = parse_opensearch(ndl_xml(SHANGRILA), SHANGRILA)
+    assert record is not None
+    f = record.fields
+    assert f.title == "シャングリラフロンティア"
+    assert f.subtitle == "クソゲーハンター、神ゲーに挑まんとす"
+    assert f.series == "シャングリラフロンティア"
+    assert f.series_index == "24"
+    assert f.edition == "エキスパンションパス"
+    assert f.title_yomi == "シャングリラ フロンティア"
+    assert f.creators == [
+        Creator(name="硬梨菜", yomi="カタリナ", role="原作"),
+        Creator(name="不二涼介", yomi="フジ リョウスケ", role="漫画"),
+    ]
+    assert f.attrs.publisher == "講談社"
+    assert f.attrs.label == "講談社キャラクターズA. 週刊少年マガジン. KC magazine"
+    assert f.attrs.issued == "2025.10"
+    assert f.attrs.format == "漫画"
+    assert f.attrs.list_price == 1390
+    assert f.attrs.ndc == "726.1"
+    assert record.metadata["ndl_bib_id"] == "034351108"
+    assert record.metadata["jpno"] == "24180280"
+    assert record.metadata["link"] == "https://ndlsearch.ndl.go.jp/books/R100000002-I034351108"
+    assert record.metadata["title"] == f.title
+    assert record.metadata["creators"][0]["name"] == "硬梨菜"
+
+
+def test_parse_without_transcriptions_keeps_names_without_yomi(ndl_xml) -> None:
+    record = parse_opensearch(ndl_xml(VOL22), VOL22)
+    assert record is not None
+    assert record.fields.series == "シャングリラ・フロンティア"
+    assert record.fields.series_index == "22"
+    assert record.fields.edition is None
+    assert record.fields.creators == [
+        Creator(name="硬梨菜", yomi=None, role="原作"),
+        Creator(name="不二涼介", yomi=None, role="漫画"),
+    ]
+    assert record.fields.attrs.label == "KCDX 週刊少年マガジン"
+    assert record.fields.attrs.list_price == 720
+    assert record.metadata["ndl_bib_id"] is None
+
+
+def test_parse_only_item_matching_isbn_is_used(ndl_xml) -> None:
+    record = parse_opensearch(ndl_xml(BOGUS), BOGUS)
+    assert record is not None
+    assert record.fields.title is not None
+    assert record.fields.title.startswith("Radikalisasi Pancasila")
+    assert record.fields.subtitle is not None
+    assert record.fields.series is None
+    assert record.fields.edition == "Cetakan 1"
+    assert record.metadata["ndl_bib_id"] == "026794334"
+
+
+def test_parse_error_isbn_is_ignored(ndl_xml) -> None:
+    # 0-000-00000-0 only appears as dcndl:ErrorISBN on the first two items.
+    assert parse_opensearch(ndl_xml(BOGUS), "9784434060229") is not None
+    record = parse_opensearch(ndl_xml(BOGUS), BOGUS)
+    assert record is not None
+    assert record.metadata["ndl_bib_id"] == "026794334"
+
+
+def test_parse_ndc9_fallback_and_shared_roles(ndl_xml) -> None:
+    record = parse_opensearch(ndl_xml(BOGUS), HOBONICHI)
+    assert record is not None
+    assert record.fields.attrs.ndc == "002.7"
+    assert record.fields.series_index == "2007"
+    assert record.fields.series == "ほぼ日手帳の秘密"
+    assert [c.role for c in record.fields.creators] == ["編著", "編著"]
+    assert record.fields.creators[1].yomi == "ヤマダ ヒロコ"
+
+
+def test_parse_zero_results(ndl_xml) -> None:
+    assert parse_opensearch(ndl_xml(NONE), NONE) is None
+
+
+def test_lookup_found_then_cache_hit_without_network(
+    library_session, make_ndl_client, ndl_calls
+) -> None:
+    client = make_ndl_client()
+    first = asyncio.run(lookup(library_session, client, SHANGRILA))
+    assert first.status == "found"
+    assert first.fields is not None
+    assert first.fields.series_index == "24"
+    cached = library_session.get(LibraryLookupCache, SHANGRILA)
+    assert cached is not None
+    assert cached.status == "found"
+    assert cached.raw.startswith("<rss")
+    second = asyncio.run(lookup(library_session, client, SHANGRILA))
+    assert second.status == "found"
+    assert second.metadata == first.metadata
+    assert ndl_calls == [SHANGRILA]
+
+
+def test_lookup_not_found_is_refetched(library_session, make_ndl_client, ndl_calls) -> None:
+    client = make_ndl_client()
+    for _ in range(2):
+        result = asyncio.run(lookup(library_session, client, NONE))
+        assert result.status == "not_found"
+        assert result.fields is None
+    assert ndl_calls == [NONE, NONE]
+    cached = library_session.get(LibraryLookupCache, NONE)
+    assert cached is not None
+    assert cached.status == "not_found"
+
+
+def test_lookup_network_error_is_unavailable_and_not_cached(
+    library_session, make_ndl_client
+) -> None:
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    result = asyncio.run(lookup(library_session, make_ndl_client(boom), SHANGRILA))
+    assert result.status == "unavailable"
+    client = make_ndl_client(lambda request: httpx.Response(503))
+    result = asyncio.run(lookup(library_session, client, NONE))
+    assert result.status == "unavailable"
+    assert library_session.exec(select(LibraryLookupCache)).all() == []
+
+
+def _item(item_id: str, isbn: str | None, **kw) -> LibraryItem:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    return LibraryItem(
+        id=item_id,
+        status="owned",
+        isbn13=isbn,
+        title="My Title",
+        metadata_pending=isbn is not None,
+        created_at=now,
+        updated_at=now,
+        received_at=now,
+        **kw,
+    )
+
+
+def test_retry_pending_fills_metadata_only(library_session, make_ndl_client) -> None:
+    library_session.add(_item("a", SHANGRILA))
+    library_session.add(_item("b", NONE))
+    library_session.add(_item("c", None))
+    library_session.add(_item("d", VOL22, deleted_at=datetime(2026, 2, 1, tzinfo=UTC)))
+    library_session.commit()
+
+    resolved = asyncio.run(retry_pending(library_session, make_ndl_client()))
+    assert resolved == 1
+
+    a = library_session.get(LibraryItem, "a")
+    assert a is not None
+    assert a.metadata_pending is False
+    assert a.metadata_source == "ndl"
+    assert a.metadata_fetched_at is not None
+    assert a.lookup_metadata is not None
+    assert a.lookup_metadata["title"] == "シャングリラフロンティア"
+    assert a.title == "My Title"
+    assert a.updated_at == datetime(2026, 1, 1, tzinfo=UTC)
+    for item_id in ("b", "d"):
+        other = library_session.get(LibraryItem, item_id)
+        assert other is not None
+        assert other.metadata_pending is True

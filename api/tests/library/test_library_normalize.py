@@ -1,0 +1,66 @@
+import pytest
+
+from lifeboard.plugins.library.normalize import (
+    normalize_isbn,
+    normalize_name,
+    normalize_text,
+    normalize_yomi,
+    parse_volume,
+)
+
+
+def test_normalize_text_drops_middle_dots_and_spaces() -> None:
+    assert normalize_text("シャングリラ・フロンティア") == normalize_text(
+        "シャングリラフロンティア"
+    )
+    assert normalize_text("ｼｬﾝｸﾞﾘﾗ･ﾌﾛﾝﾃｨｱ") == normalize_text("シャングリラフロンティア")
+    assert normalize_text("ＫＣ ｍａｇａｚｉｎｅ") == "kcmagazine"
+
+
+def test_normalize_name_ignores_separators() -> None:
+    assert normalize_name("不二, 涼介") == normalize_name("不二/涼介") == normalize_name("不二涼介")
+
+
+def test_normalize_yomi_folds_hiragana() -> None:
+    assert (
+        normalize_yomi("ふじ りょうすけ") == normalize_yomi("フジ, リョウスケ") == "フジリョウスケ"
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("978-4-06-541110-0", "9784065411100"),
+        ("9784065411100", "9784065411100"),
+        ("4-434-06022-8", "9784434060229"),
+        ("０-０００-０００００-０", "9780000000002"),
+        ("0-000-00000-0", "9780000000002"),
+        ("978-4-06-541110-1", None),
+        ("4-434-06022-9", None),
+        ("12345", None),
+        ("", None),
+        ("abcdefghij", None),
+    ],
+)
+def test_normalize_isbn(raw: str, expected: str | None) -> None:
+    assert normalize_isbn(raw) == expected
+
+
+def test_normalize_isbn10_with_x_check_digit() -> None:
+    assert normalize_isbn("0-8044-2957-X") == "9780804429573"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("24", 24),
+        ("第24巻", 24),
+        ("24巻", 24),
+        ("(24)", 24),
+        ("２４", 24),
+        ("上", None),
+        ("", None),
+    ],
+)
+def test_parse_volume(raw: str, expected: int | None) -> None:
+    assert parse_volume(raw) == expected
