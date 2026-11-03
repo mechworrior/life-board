@@ -1,0 +1,62 @@
+# Life-Board
+
+Personal dashboard that hosts small apps as plugins (Library, GitHub, Food, Fitness, later Email),
+shows their notifications, and exposes their data to an AI agent over MCP.
+
+## Stack
+
+- **Backend** (`api/`): Python 3.12+, FastAPI, uv project, SQLite via SQLModel, Alembic, pytest, ruff.
+- **Frontend** (`web/`): TypeScript 7, Vite + React SPA, TanStack Router (file-based) + TanStack Query,
+  Tailwind v4 + shadcn/ui, Vitest, Biome (lint/format), pnpm 12 workspace.
+- **API types:** Pydantic models are the single source of truth. FastAPI's OpenAPI schema is exported
+  to `web/api-client/openapi.json`, and openapi-typescript generates `web/api-client/src/schema.d.ts`.
+  Never edit those two files by hand; run `make api-client`. CI fails when they are stale.
+- **Packaging:** Docker Compose (`deploy/docker/`): `app` (uvicorn serves the API and the built SPA) and
+  `caddy` (HTTPS: local CA for `localhost`, Let's Encrypt for a real domain). Images build for amd64 + arm64.
+- **Config:** env vars only, all documented in `.env.example`. No cloud SDKs in app code.
+- Ask the user before adding dependencies beyond this stack or changing the plugin contract.
+
+## Layout
+
+```
+web/                  pnpm workspace
+  shell/              Vite app: layout, home screens, routing, auth UI, offline queue; plugin.ts contract
+  api-client/         generated from OpenAPI (never edited by hand)
+  plugins/            one folder per plugin (Tile, Page, MobilePage, quick actions)
+api/                  uv project
+  lifeboard/main.py   FastAPI app
+  lifeboard/core/     settings, db session, auth, sync, plugin contract + registry
+  lifeboard/plugins/  one package per plugin (router, tables, summary(), tools)
+  migrations/         Alembic (SQLite file in $DATA_DIR)
+  tests/
+deploy/docker/        Dockerfile, compose.yml, Caddyfile
+```
+
+## Plugin contract
+
+Server side: `api/lifeboard/core/plugin.py` (`ServerPlugin`, `Summary`, `AttentionItem`).
+Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
+
+- Plugin id = route prefix (`/api/<id>`) = table prefix (`<id>_`).
+- Adding a plugin = one folder + one registry line on each side.
+- `summary()` returns structured data, never HTML or UI strings.
+- Plugins never import each other. Shared code lives in `web/shell` and `api/lifeboard/core`.
+- Notifications come only from `Summary.attention`.
+
+## Commands
+
+```
+make dev          # API on :8000 (reload) + Vite on :5173 (proxies /api)
+make test         # pytest + pnpm test
+make lint         # ruff check/format --check, biome, tsc
+make api-client   # regenerate web/api-client from the OpenAPI schema
+make api-client-check  # fail if web/api-client is stale
+make migrate      # alembic upgrade head against $DATA_DIR/lifeboard.db
+make up           # docker compose up --build (https://localhost)
+```
+
+## Working rules
+
+- Small, testable steps; commit after each working step.
+- Every API response uses a Pydantic response model so it appears in the generated client.
+- After changing any API model or route, run `make api-client` and commit the result.
