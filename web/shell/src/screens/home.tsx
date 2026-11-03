@@ -1,0 +1,200 @@
+import { Link } from "@tanstack/react-router";
+import { TriangleAlert } from "lucide-react";
+import { useQuickActionSheet } from "@/components/quick-action-sheet";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useIsDesktop } from "@/hooks/use-is-desktop";
+import { type ResolvedPlugin, useVisiblePlugins } from "@/plugins-context";
+import { useSummaries } from "@/summaries";
+
+function useSummaryFor(id: string) {
+  const { data, isPending, isError } = useSummaries();
+  const result = data?.results[id];
+  return { result, isPending, isError };
+}
+
+function ErrorState() {
+  return (
+    <p
+      role="alert"
+      className="flex items-center gap-2 text-sm text-destructive"
+    >
+      <TriangleAlert className="size-4" />
+      Summary unavailable
+    </p>
+  );
+}
+
+function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
+  const { result, isPending, isError } = useSummaryFor(plugin.web.id);
+  if (isPending)
+    return <p className="text-sm text-foreground/60">Loading...</p>;
+  if (isError || !result || result.status === "error") return <ErrorState />;
+  return <plugin.web.Tile summary={result.summary} />;
+}
+
+function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
+  const sheet = useQuickActionSheet(plugins);
+  const actions = plugins.flatMap((p) =>
+    (p.web.quickActions ?? []).map((a) => ({ pluginId: p.web.id, action: a })),
+  );
+  return (
+    <div className="space-y-6">
+      {actions.length > 0 && (
+        <section
+          aria-label="Quick actions"
+          className="flex gap-2 overflow-x-auto"
+        >
+          {actions.map(({ pluginId, action }) => (
+            <Button
+              key={`${pluginId}/${action.id}`}
+              variant="outline"
+              onClick={() => sheet.open({ pluginId, actionId: action.id })}
+            >
+              <action.icon />
+              {action.label}
+            </Button>
+          ))}
+        </section>
+      )}
+      <section aria-label="Tiles" className="space-y-3">
+        {plugins.map((p) => (
+          <Link
+            key={p.web.id}
+            to="/apps/$id"
+            params={{ id: p.web.id }}
+            className="block"
+          >
+            <Card>
+              <CardHeader>
+                <p.web.icon className="size-4" />
+                <CardTitle>{p.name}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <TileBody plugin={p} />
+              </CardContent>
+            </Card>
+          </Link>
+        ))}
+      </section>
+      {sheet.element}
+    </div>
+  );
+}
+
+function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
+  const { result } = useSummaryFor(plugin.web.id);
+  const count = result?.status === "ok" ? result.summary.attention.length : 0;
+  return (
+    <Link
+      to="/apps/$id"
+      params={{ id: plugin.web.id }}
+      className="relative flex flex-col items-center gap-2 rounded-xl border p-5 text-sm font-medium shadow-xs transition-colors hover:bg-accent"
+    >
+      <plugin.web.icon className="size-8" />
+      {plugin.name}
+      {count > 0 && <Badge className="absolute top-2 right-2">{count}</Badge>}
+      {result?.status === "error" && (
+        <span className="flex items-center gap-1 text-xs text-destructive">
+          <TriangleAlert className="size-3" />
+          Summary unavailable
+        </span>
+      )}
+    </Link>
+  );
+}
+
+function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
+  const sheet = useQuickActionSheet(plugins);
+  const { data } = useSummaries();
+  const items = plugins.flatMap((p) => {
+    const r = data?.results[p.web.id];
+    return r?.status === "ok"
+      ? r.summary.attention.map((item) => ({ plugin: p, item }))
+      : [];
+  });
+  return (
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <section aria-label="Apps" className="space-y-4">
+        <h2 className="text-xl font-semibold">Apps</h2>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-4">
+          {plugins.map((p) => (
+            <LauncherEntry key={p.web.id} plugin={p} />
+          ))}
+        </div>
+      </section>
+      <section aria-label="Attention" className="space-y-4">
+        <h2 className="text-xl font-semibold">Needs your attention</h2>
+        {items.length === 0 ? (
+          <p className="text-sm text-foreground/60">Nothing needs attention.</p>
+        ) : (
+          <ul className="space-y-2">
+            {items.map(({ plugin, item }) => {
+              const body = (
+                <>
+                  <span className="block text-sm font-medium">
+                    {item.title}
+                  </span>
+                  <span className="block text-xs text-foreground/60">
+                    {plugin.name}
+                  </span>
+                  {item.detail && (
+                    <span className="block text-xs text-foreground/60">
+                      {item.detail}
+                    </span>
+                  )}
+                </>
+              );
+              const cls =
+                "block w-full rounded-lg border p-3 text-left transition-colors hover:bg-accent";
+              return (
+                <li key={`${plugin.web.id}/${item.id}`}>
+                  {item.action === "quick" && item.quick_action ? (
+                    <button
+                      type="button"
+                      className={cls}
+                      onClick={() =>
+                        sheet.open({
+                          pluginId: plugin.web.id,
+                          actionId: item.quick_action as string,
+                        })
+                      }
+                    >
+                      {body}
+                    </button>
+                  ) : item.action === "sync" ? (
+                    <Link to="/sync" className={cls}>
+                      {body}
+                    </Link>
+                  ) : (
+                    <Link
+                      to="/apps/$id"
+                      params={{ id: plugin.web.id }}
+                      className={cls}
+                    >
+                      {body}
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+      {sheet.element}
+    </div>
+  );
+}
+
+export function Home() {
+  const isDesktop = useIsDesktop();
+  const { plugins, isLoading, isError } = useVisiblePlugins();
+  if (isLoading) return <p className="text-sm">Loading...</p>;
+  if (isError) return <p role="alert">Could not load apps.</p>;
+  return isDesktop ? (
+    <DesktopHome plugins={plugins} />
+  ) : (
+    <PhoneHome plugins={plugins} />
+  );
+}

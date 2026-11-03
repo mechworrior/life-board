@@ -1,0 +1,47 @@
+import { Link } from "@tanstack/react-router";
+import { Suspense } from "react";
+import { Card, CardHeader, CardTitle } from "@/components/ui/card";
+import { useIsDesktop } from "@/hooks/use-is-desktop";
+import { usePlugins, useVisiblePlugins } from "@/plugins-context";
+
+export function AppsList() {
+  const { plugins, isLoading } = useVisiblePlugins();
+  if (isLoading) return <p className="text-sm">Loading...</p>;
+  return (
+    <div className="space-y-4">
+      <h2 className="text-xl font-semibold">Apps</h2>
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {plugins.map((p) => (
+          <li key={p.web.id}>
+            <Link to="/apps/$id" params={{ id: p.web.id }} className="block">
+              <Card>
+                <CardHeader>
+                  <p.web.icon className="size-4" />
+                  <CardTitle>{p.name}</CardTitle>
+                </CardHeader>
+                <p className="text-sm text-foreground/60">{p.description}</p>
+              </Card>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function AppPage({ id }: { id: string }) {
+  const isDesktop = useIsDesktop();
+  const { plugins, isLoading } = usePlugins();
+  if (isLoading) return <p className="text-sm">Loading...</p>;
+  const plugin = plugins.find((p) => p.web.id === id);
+  if (!plugin) return <p>App not found.</p>;
+  const Page =
+    !isDesktop && plugin.web.MobilePage
+      ? plugin.web.MobilePage
+      : plugin.web.Page;
+  return (
+    <Suspense fallback={<p className="text-sm">Loading...</p>}>
+      <Page />
+    </Suspense>
+  );
+}
