@@ -1,0 +1,209 @@
+"""Ownership matching and series gap detection."""
+
+import re
+import unicodedata
+from typing import Literal, cast
+
+from pydantic import BaseModel
+from sqlmodel import Session, col, select
+
+from lifeboard.core.plugin import Ctx
+from lifeboard.plugins.library.models import LibraryItem, LibraryLookupCache
+from lifeboard.plugins.library.ndl import parse_opensearch
+from lifeboard.plugins.library.normalize import (
+    normalize_isbn,
+    normalize_name,
+    normalize_text,
+    normalize_yomi,
+    parse_volume,
+)
+
+Verdict = Literal["owned", "different_edition", "lent", "wishlist", "not_found"]
+
+_TRAILING_VOLUME = re.compile(
+    r"^(?P<series>.+?)\s*(?:[(（](?P<paren>\d+)[)）]|第?(?P<num>\d+)巻?)$"
+)
+
+
+class CheckOwnedResult(BaseModel):
+    verdict: Verdict
+    matches: list[str]
+
+
+class SeriesStatus(BaseModel):
+    series: str
+    owned_volumes: list[int]
+    gaps: list[int]
+    highest: int | None
+    other_volumes: list[str]
+
+
+class CheckOwnedArgs(BaseModel):
+    isbn: str | None = None
+    title: str | None = None
+    creator: str | None = None
+    series: str | None = None
+    volume: int | str | None = None
+
+
+class SeriesStatusArgs(BaseModel):
+    series: str
+
+
+def _series(item: LibraryItem) -> str | None:
+    return item.series or (item.lookup_metadata or {}).get("series")
+
+
+def _series_index(item: LibraryItem) -> str | None:
+    return item.series_index or (item.lookup_metadata or {}).get("series_index")
+
+
+def _status_verdict(matches: list[LibraryItem]) -> CheckOwnedResult:
+    ordered = sorted(matches, key=lambda i: ("owned", "lent", "wishlist").index(i.status))
+    verdict = cast(Verdict, ordered[0].status)
+    return CheckOwnedResult(verdict=verdict, matches=[i.id for i in ordered])
+
+
+def _split_title_volume(title: str) -> tuple[str, int] | None:
+    m = _TRAILING_VOLUME.match(unicodedata.normalize("NFKC", title).strip())
+    if not m:
+        return None
+    return m["series"], int(m["paren"] or m["num"])
+
+
+def _text_fields(item: LibraryItem) -> list[str]:
+    meta = item.lookup_metadata or {}
+    values = [item.title, item.subtitle, _series(item), meta.get("title"), meta.get("subtitle")]
+    return [normalize_text(v) for v in values if v]
+
+
+def _creator_entries(item: LibraryItem) -> list[dict]:
+    return item.creators or (item.lookup_metadata or {}).get("creators") or []
+
+
+def _matches_title(item: LibraryItem, title: str) -> bool:
+    nt = normalize_text(title)
+    if any(nt in f for f in _text_fields(item)):
+        return True
+    yomi = item.title_yomi or (item.lookup_metadata or {}).get("title_yomi")
+    return bool(yomi) and normalize_yomi(title) in normalize_yomi(yomi)
+
+
+def _matches_creator(item: LibraryItem, creator: str) -> bool:
+    nc, ny = normalize_name(creator), normalize_yomi(creator)
+    for c in _creator_entries(item):
+        if nc in normalize_name(c.get("name") or ""):
+            return True
+        if c.get("yomi") and ny in normalize_yomi(c["yomi"]):
+            return True
+    return False
+
+
+def check_owned(
+    items: list[LibraryItem],
+    *,
+    isbn: str | None = None,
+    title: str | None = None,
+    creator: str | None = None,
+    series: str | None = None,
+    volume: int | str | None = None,
+) -> CheckOwnedResult:
+    """Decide whether a book is already owned, lent, wanted or unknown."""
+    live = [i for i in items if i.deleted_at is None and i.status in ("owned", "lent", "wishlist")]
+    isbn13 = normalize_isbn(isbn) if isbn else None
+
+    if isbn13:
+        found = [i for i in live if i.isbn13 and normalize_isbn(i.isbn13) == isbn13]
+        if found:
+            return _status_verdict(found)
+
+    vol = parse_volume(str(volume)) if volume is not None else None
+    if series is None and title and (split := _split_title_volume(title)):
+        series, vol = split[0], split[1]
+    if series and vol is not None:
+        ns = normalize_text(series)
+        found = [
+            i
+            for i in live
+            if (s := _series(i))
+            and normalize_text(s) == ns
+            and (idx := _series_index(i))
+            and parse_volume(idx) == vol
+        ]
+        if found:
+            if isbn13:
+                return CheckOwnedResult(verdict="different_edition", matches=[i.id for i in found])
+            return _status_verdict(found)
+
+    if title or creator:
+        found = [
+            i
+            for i in live
+            if (not title or _matches_title(i, title))
+            and (not creator or _matches_creator(i, creator))
+        ]
+        if found:
+            return _status_verdict(found)
+
+    return CheckOwnedResult(verdict="not_found", matches=[])
+
+
+def series_status(items: list[LibraryItem], series: str) -> SeriesStatus:
+    """Which volumes of a series are held, which are missing below the highest."""
+    ns = normalize_text(series)
+    volumes: set[int] = set()
+    other: set[str] = set()
+    for item in items:
+        s = _series(item)
+        if item.deleted_at is not None or item.status not in ("owned", "lent"):
+            continue
+        if not s or normalize_text(s) != ns:
+            continue
+        idx = _series_index(item)
+        if not idx:
+            continue
+        vol = parse_volume(idx)
+        if vol is None:
+            other.add(idx)
+        else:
+            volumes.add(vol)
+    owned = sorted(volumes)
+    highest = owned[-1] if owned else None
+    gaps = [n for n in range(1, (highest or 0) + 1) if n not in volumes]
+    return SeriesStatus(
+        series=series,
+        owned_volumes=owned,
+        gaps=gaps,
+        highest=highest,
+        other_volumes=sorted(other),
+    )
+
+
+def _live_items(session: Session) -> list[LibraryItem]:
+    return list(session.exec(select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None))))
+
+
+async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
+    """MCP tool: is this book already in the library?"""
+    series, volume = args.series, args.volume
+    isbn13 = normalize_isbn(args.isbn) if args.isbn else None
+    if isbn13 and series is None and volume is None:
+        cached = ctx.session.get(LibraryLookupCache, isbn13)
+        record = (
+            parse_opensearch(cached.raw, isbn13) if cached and cached.status == "found" else None
+        )
+        if record:
+            series, volume = record.fields.series, record.fields.series_index
+    return check_owned(
+        _live_items(ctx.session),
+        isbn=args.isbn,
+        title=args.title,
+        creator=args.creator,
+        series=series,
+        volume=volume,
+    )
+
+
+async def series_status_tool(ctx: Ctx, args: SeriesStatusArgs) -> SeriesStatus:
+    """MCP tool: which volumes of a series are owned and which are missing?"""
+    return series_status(_live_items(ctx.session), args.series)
