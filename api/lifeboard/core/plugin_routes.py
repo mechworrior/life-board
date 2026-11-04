@@ -5,8 +5,10 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
+from pydantic_core import to_jsonable_python
 from sqlmodel import Session
 
 from lifeboard.core.db import get_session
@@ -14,6 +16,13 @@ from lifeboard.core.plugin import Ctx, DateRange, ServerPlugin, Summary
 from lifeboard.core.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+SUMMARY_TIMEOUT_S = 5.0
+
+
+def _utc(value: datetime) -> datetime:
+    # Naive values are treated as UTC.
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 class PluginInfo(BaseModel):
@@ -29,6 +38,7 @@ class SummaryOk(BaseModel):
 
 class SummaryError(BaseModel):
     status: Literal["error"]
+    kind: Literal["failed", "timeout", "invalid"]
     error: str
 
 
@@ -54,19 +64,42 @@ def build_router(plugins: list[ServerPlugin]) -> APIRouter:
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> Summaries:
-        end = end or datetime.now(UTC)
-        start = start or end - timedelta(days=1)
+        end = _utc(end) if end else datetime.now(UTC)
+        start = _utc(start) if start else end - timedelta(days=1)
         if start > end:
-            raise HTTPException(status_code=422, detail="start must not be after end")
+            raise RequestValidationError(
+                [
+                    {
+                        "type": "value_error",
+                        "loc": ("query", "start"),
+                        "msg": "start must not be after end",
+                        "input": start.isoformat(),
+                    }
+                ]
+            )
         window = DateRange(start=start, end=end)
         ctx = Ctx(session=session, settings=settings)
 
         async def run(plugin: ServerPlugin) -> SummaryOk | SummaryError:
             try:
-                return SummaryOk(status="ok", summary=await plugin.summary(ctx, window))
-            except Exception as exc:
+                summary = await asyncio.wait_for(
+                    plugin.summary(ctx, window), timeout=SUMMARY_TIMEOUT_S
+                )
+            except TimeoutError:
+                logger.warning("summary timed out for plugin %s", plugin.id)
+                return SummaryError(status="error", kind="timeout", error="Summary timed out")
+            except Exception:
                 logger.exception("summary failed for plugin %s", plugin.id)
-                return SummaryError(status="error", error=f"{type(exc).__name__}: {exc}")
+                return SummaryError(status="error", kind="failed", error="Summary failed")
+            try:
+                ok = SummaryOk(status="ok", summary=Summary.model_validate(summary))
+                to_jsonable_python(ok)  # fail here, not while serialising the response
+            except Exception:
+                logger.exception("summary returned invalid data for plugin %s", plugin.id)
+                return SummaryError(
+                    status="error", kind="invalid", error="Summary returned invalid data"
+                )
+            return ok
 
         results = await asyncio.gather(*(run(p) for p in plugins))
         return Summaries(

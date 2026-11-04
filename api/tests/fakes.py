@@ -1,3 +1,5 @@
+from collections.abc import Awaitable, Callable
+
 from fastapi import APIRouter
 
 from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
@@ -8,10 +10,18 @@ class FakePlugin:
     tables: list = []
     tools: list = []
 
-    def __init__(self, id: str, tables: list | None = None, fail: bool = False) -> None:
+    def __init__(
+        self,
+        id: str,
+        tables: list | None = None,
+        fail: bool = False,
+        handler: Callable[[DateRange], Awaitable[Summary]] | None = None,
+    ) -> None:
         self.id = id
         self.name = id.title()
         self.fail = fail
+        self.handler = handler
+        self.ranges: list[DateRange] = []
         if tables is not None:
             self.tables = tables
         self.router = APIRouter()
@@ -21,6 +31,9 @@ class FakePlugin:
             return {"pong": id}
 
     async def summary(self, ctx: Ctx, range: DateRange) -> Summary:
+        self.ranges.append(range)
+        if self.handler:
+            return await self.handler(range)
         if self.fail:
             raise RuntimeError("boom")
         return Summary(

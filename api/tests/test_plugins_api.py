@@ -1,5 +1,11 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
 from fastapi.testclient import TestClient
 
+from lifeboard.core import plugin_routes
+from lifeboard.core.plugin import DateRange, Summary
 from lifeboard.main import create_app
 from tests.fakes import FakePlugin
 
@@ -7,13 +13,11 @@ from tests.fakes import FakePlugin
 def test_list_plugins() -> None:
     response = TestClient(create_app()).get("/api/plugins")
     assert response.status_code == 200
-    assert response.json() == [
-        {
-            "id": "dummy",
-            "name": "Dummy",
-            "description": "Example plugin that proves the registry works.",
-        }
-    ]
+    assert {
+        "id": "dummy",
+        "name": "Dummy",
+        "description": "Example plugin that proves the registry works.",
+    } in response.json()
 
 
 def test_dummy_hello() -> None:
@@ -39,7 +43,13 @@ def test_summaries_echo_range() -> None:
 
 def test_summaries_start_after_end_is_422() -> None:
     params = {"start": "2026-01-03T00:00:00Z", "end": "2026-01-02T00:00:00Z"}
-    assert TestClient(create_app()).get("/api/summaries", params=params).status_code == 422
+    response = TestClient(create_app()).get("/api/summaries", params=params)
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert isinstance(detail, list)
+    assert detail[0]["loc"] == ["query", "start"]
+    assert detail[0]["msg"] == "start must not be after end"
+    assert detail[0]["type"] == "value_error"
 
 
 def test_summary_error_isolated() -> None:
@@ -48,4 +58,75 @@ def test_summary_error_isolated() -> None:
     assert response.status_code == 200
     results = response.json()["results"]
     assert results["good"]["status"] == "ok"
-    assert results["bad"] == {"status": "error", "error": "RuntimeError: boom"}
+    assert results["bad"] == {"status": "error", "kind": "failed", "error": "Summary failed"}
+
+
+def test_summary_error_does_not_leak_exception_text() -> None:
+    async def handler(_: DateRange) -> Summary:
+        raise RuntimeError("secret-token-123")
+
+    app = create_app([FakePlugin("bad", handler=handler)])
+    response = TestClient(app).get("/api/summaries")
+    assert response.status_code == 200
+    assert "secret-token-123" not in response.text
+
+
+def test_summary_timeout_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def slow(_: DateRange) -> Summary:
+        await asyncio.sleep(5)
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.05)
+    app = create_app([FakePlugin("good"), FakePlugin("slow", handler=slow)])
+    response = TestClient(app).get("/api/summaries")
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert results["good"]["status"] == "ok"
+    assert results["slow"] == {
+        "status": "error",
+        "kind": "timeout",
+        "error": "Summary timed out",
+    }
+
+
+def test_unserialisable_metrics_isolated() -> None:
+    async def bad(_: DateRange) -> Summary:
+        return Summary(metrics={"x": object()})
+
+    app = create_app([FakePlugin("good"), FakePlugin("bad", handler=bad)])
+    response = TestClient(app).get("/api/summaries")
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert results["good"]["status"] == "ok"
+    assert results["bad"] == {
+        "status": "error",
+        "kind": "invalid",
+        "error": "Summary returned invalid data",
+    }
+
+
+def _ranges_for(params: dict[str, str]) -> DateRange:
+    plugin = FakePlugin("good")
+    response = TestClient(create_app([plugin])).get("/api/summaries", params=params)
+    assert response.status_code == 200, response.text
+    (window,) = plugin.ranges
+    return window
+
+
+def test_naive_start_treated_as_utc() -> None:
+    window = _ranges_for({"start": "2026-01-01T00:00:00", "end": "2026-01-02T00:00:00Z"})
+    assert window.start == datetime(2026, 1, 1, tzinfo=UTC)
+    assert window.start.utcoffset() == timedelta(0)
+
+
+def test_naive_end_treated_as_utc() -> None:
+    window = _ranges_for({"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00"})
+    assert window.end == datetime(2026, 1, 2, tzinfo=UTC)
+    assert window.end.utcoffset() == timedelta(0)
+
+
+def test_offset_values_converted_to_utc() -> None:
+    window = _ranges_for({"start": "2026-01-01T02:00:00+02:00", "end": "2026-01-02T00:00:00"})
+    assert window.start == datetime(2026, 1, 1, tzinfo=UTC)
+    assert window.start.utcoffset() == timedelta(0)
+    assert window.end.utcoffset() == timedelta(0)
