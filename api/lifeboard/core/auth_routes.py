@@ -168,8 +168,9 @@ def _open_flow(settings: Settings, flow_id: str, kind: str) -> tuple[bytes, date
 
 
 def _claim_flow(db: Session, flow_id: str, expires_at: datetime) -> None:
-    """Record a successful finish. The unique hash makes any second finish, even a concurrent
-    one, fail. Failed finishes write nothing."""
+    """Record a verified finish. The unique hash makes any second finish, even a concurrent
+    one, fail. Finishes refused before this write nothing; one refused after it (a lost
+    sign-count or setup-token race, a deleted credential) keeps its row, which is harmless."""
     db.exec(delete(CoreUsedFlow).where(col(CoreUsedFlow.expires_at) <= utcnow()))
     db.add(CoreUsedFlow(flow_hash=hash_token(flow_id), expires_at=expires_at))
     try:
