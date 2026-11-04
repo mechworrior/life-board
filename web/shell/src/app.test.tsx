@@ -1442,9 +1442,7 @@ it("a first load with nothing cached retries on its own and renders", async () =
     ) => Promise<Response>;
     let failed = 0;
     fetchMock.mockImplementation(async (r: Request) => {
-      // Fail the first data request; the session check is not under test.
-      const me = new URL(r.url).pathname === "/api/auth/me";
-      if (!me && !failed++) return new Response("boom", { status: 500 });
+      if (!failed++) return new Response("boom", { status: 500 });
       return ok(r);
     });
     renderApp({ client: prodClient(), webPlugins: [mk("dummy")] });

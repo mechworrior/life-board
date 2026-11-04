@@ -7,10 +7,13 @@ import {
   useLocation,
   useRouter,
 } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { meQueryOptions } from "@/auth/session";
 import { AppLayout } from "@/components/layouts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+
+const RETRY_MS = 5000;
 
 function Root() {
   const bare = useLocation({ select: (l) => l.pathname === "/login" });
@@ -35,8 +38,13 @@ function NotFound() {
 }
 
 // Shown when the session check itself fails (e.g. the API is still starting).
+// Keeps retrying on its own while shown.
 function ServerError() {
   const router = useRouter();
+  useEffect(() => {
+    const id = setInterval(() => void router.invalidate(), RETRY_MS);
+    return () => clearInterval(id);
+  }, [router]);
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center p-4">
       <Card>

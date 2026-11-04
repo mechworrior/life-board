@@ -11,7 +11,11 @@ const fetchMock = vi.hoisted(() => {
 
 afterEach(() => fetchMock.mockReset());
 
-const fetchMe = () => new QueryClient().fetchQuery(meQueryOptions);
+// No backoff waits between the session check's retries.
+const fetchMe = () =>
+  new QueryClient({
+    defaultOptions: { queries: { retryDelay: 0 } },
+  }).fetchQuery(meQueryOptions);
 
 it("meQueryOptions resolves to Me on 200", async () => {
   fetchMock.mockImplementation(async () =>
@@ -23,8 +27,11 @@ it("meQueryOptions resolves to Me on 200", async () => {
 it("meQueryOptions resolves to null on 401 and throws on other errors", async () => {
   fetchMock.mockImplementation(async () => new Response("", { status: 401 }));
   expect(await fetchMe()).toBeNull();
+  fetchMock.mockReset();
   fetchMock.mockImplementation(async () => new Response("", { status: 500 }));
   await expect(fetchMe()).rejects.toThrow();
+  // A failure retries (three times) even through fetchQuery.
+  expect(fetchMock).toHaveBeenCalledTimes(4);
 });
 
 it("the stub passkey client is unsupported and rejects", async () => {

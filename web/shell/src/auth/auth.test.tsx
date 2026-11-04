@@ -312,6 +312,7 @@ it("a 502 from /api/auth/me shows a retry screen that recovers", async () => {
   expect(screen.queryByText("Life-Board can't reach the server")).toBeNull();
 });
 
+const serverDown = "Life-Board can't reach the server";
 const dataPaths = ["/api/plugins", "/api/summaries"];
 
 it("signing in from / loads home and apps without a Retry", async () => {
@@ -344,6 +345,50 @@ it("logging out and signing in again loads home without a Retry", async () => {
   );
   expect(await screen.findByText("Pings")).toBeInTheDocument();
   expect(screen.queryByText("Could not load apps.")).toBeNull();
+});
+
+it.each([502, 0])(
+  "a single failed session check (status %i) retries on its own and shows home",
+  async (status) => {
+    stubApi({ meStatus: 200 });
+    const ok = fetchMock.getMockImplementation() as (
+      r: Request,
+    ) => Promise<Response>;
+    let failed = false;
+    fetchMock.mockImplementation(async (r: Request) => {
+      if (failed || new URL(r.url).pathname !== "/api/auth/me") return ok(r);
+      failed = true;
+      if (status === 0) throw new TypeError("network down");
+      return new Response("", { status });
+    });
+    renderApp("/");
+    expect(
+      await screen.findByRole("navigation", { name: "Primary" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(serverDown)).toBeNull();
+  },
+);
+
+it("the server-error card retries on its own until the server is back", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const calls = stubApi({ meStatus: 502 });
+    renderApp("/");
+    expect(await screen.findByText(serverDown)).toBeInTheDocument();
+    // Still down: the card stays, and keeps checking.
+    const before = calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(calls.length).toBeGreaterThan(before);
+    expect(screen.getByText(serverDown)).toBeInTheDocument();
+    stubApi({ meStatus: 200 });
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(
+      await screen.findByRole("navigation", { name: "Primary" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(serverDown)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each([

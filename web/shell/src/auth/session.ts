@@ -11,7 +11,9 @@ import { usePasskey } from "./passkey";
 
 export const meQueryOptions = queryOptions({
   queryKey: ["auth", "me"],
-  retry: false,
+  // Explicit: fetchQuery (the route guard) would default to no retries.
+  // A 401 resolves to null, so only real failures (5xx, network) retry.
+  retry: 3,
   queryFn: async (): Promise<Me | null> => {
     const { data, response } = await api.GET("/api/auth/me");
     if (response.status === 401) return null;
