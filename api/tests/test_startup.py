@@ -175,6 +175,8 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
         "https://2130706433",
         "https://127.1",
         "https://0x7f.0.0.1",
+        "https://0x7f000001",
+        "https://127.0.0.0x1",
     ],
 )
 def test_bad_public_url_is_refused(public_url: str) -> None:

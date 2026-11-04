@@ -264,11 +264,9 @@ def register_finish(
         db.rollback()
         raise HTTPException(status_code=409, detail="Passkey already registered") from e
     if setup.reset_passkeys:  # a device may be stolen: only the new passkey survives
-        # Their sessions go explicitly, even though every session goes below.
-        others = select(CoreCredential.credential_id).where(col(CoreCredential.id) != credential.id)
-        db.exec(delete(CoreSession).where(col(CoreSession.credential_id).in_(others)))
         db.exec(delete(CoreCredential).where(col(CoreCredential.id) != credential.id))
-    # A setup token is also the recovery path: sign out every existing session.
+    # A setup token is also the recovery path: sign out every existing session, in the same
+    # transaction as any passkey reset.
     db.exec(delete(CoreSession))
     return _start_session(db, request, response, verified.credential_id)
 
