@@ -1261,3 +1261,75 @@ for (const desktop of [false, true]) {
     });
   }
 }
+
+// ---- production retry settings (the default) ----
+
+const prodClient = () => new QueryClient();
+
+it("Retry on the offline summaries marker keeps the marker through the retry window", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const client = prodClient();
+    stubApi();
+    renderApp({ client });
+    await vi.waitFor(() =>
+      expect(client.getQueryData(["summaries"])).toBeDefined(),
+    );
+    stubApi({ fail: ["summaries"] });
+    void client.refetchQueries({ queryKey: ["summaries"] });
+    await act(() => vi.advanceTimersByTimeAsync(8000));
+    const marker = () => screen.queryByText(/showing last known summaries/);
+    expect(marker()).toBeInTheDocument();
+    fireEvent.click(
+      within(marker()?.parentElement as HTMLElement).getByRole("button", {
+        name: "Retry",
+      }),
+    );
+    for (const ms of [100, 1000, 2000, 4000, 4000]) {
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      expect(marker()).toBeInTheDocument();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+for (const [key, path] of [
+  ["plugins", "/api/plugins"],
+  ["summaries", "/api/summaries"],
+] as const) {
+  it(`stale ${key} polling sends one request per poll, no retry bursts`, async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const client = prodClient();
+      stubApi();
+      renderApp({ client });
+      await vi.waitFor(() => expect(client.getQueryData([key])).toBeDefined());
+      stubApi({ fail: [key] });
+      void client.refetchQueries({ queryKey: [key] });
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      const before = callsTo(path);
+      await act(() => vi.advanceTimersByTimeAsync(25000));
+      expect(callsTo(path) - before).toBeLessThanOrEqual(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
+
+it("a healthy /api/plugins is not polled", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const client = prodClient();
+    stubApi();
+    renderApp({ client });
+    await vi.waitFor(() =>
+      expect(client.getQueryData(["plugins"])).toBeDefined(),
+    );
+    const before = callsTo("/api/plugins");
+    await act(() => vi.advanceTimersByTimeAsync(POLL * 4));
+    expect(callsTo("/api/plugins")).toBe(before);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -1,5 +1,10 @@
 import type { Summaries } from "@lifeboard/api-client";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  type QueryKey,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 export type SummaryResult = Summaries["results"][string];
@@ -12,6 +17,20 @@ export const STALE_POLL_MS = 10000;
 // Give up on a plugin after this many busy/timeout results in a row.
 export const MAX_BUSY_RESULTS = 3;
 const KEY = ["summaries"];
+// Initial loads keep the client's retry setting. With cached data the stale
+// poll repeats anyway, so no retries (they would burst per poll).
+export const retryUnlessCached =
+  (client: QueryClient, key: QueryKey) => (count: number, err: Error) => {
+    if (client.getQueryData(key)) return false;
+    const base = client.getDefaultOptions().queries?.retry ?? 3;
+    return typeof base === "function"
+      ? base(count, err)
+      : typeof base === "number"
+        ? count < base
+        : base;
+  };
+// Clients whose next fetch restarts the busy count (set by Retry).
+const resetPending = new WeakSet<object>();
 
 // busy/timeout mean the plugin is still working: keep polling until it settles.
 export const isStillWorking = (r: SummaryResult | undefined) =>
@@ -30,12 +49,15 @@ export function useSummaries() {
       const { data, error } = await api.GET("/api/summaries");
       if (error || !data) throw new Error("failed to load summaries");
       // Counted per fetch (here, not in render) so StrictMode can't double it.
-      const prev = client.getQueryData<SummariesData>(KEY)?.busyStreak ?? {};
+      const prev = resetPending.delete(client)
+        ? {}
+        : (client.getQueryData<SummariesData>(KEY)?.busyStreak ?? {});
       const busyStreak: Record<string, number> = {};
       for (const [id, r] of Object.entries(data.results))
         busyStreak[id] = isStillWorking(r) ? (prev[id] ?? 0) + 1 : 0;
       return { ...data, busyStreak };
     },
+    retry: retryUnlessCached(client, KEY),
     refetchInterval: (q) =>
       q.state.status === "error" && q.state.data !== undefined
         ? STALE_POLL_MS
@@ -45,12 +67,9 @@ export function useSummaries() {
           ? POLL_MS
           : false,
   });
-  // Retry starts counting afresh.
+  // Retry starts counting afresh (without touching the query's status).
   const retry = () => {
-    client.setQueryData<SummariesData>(
-      KEY,
-      (d) => d && { ...d, busyStreak: {} },
-    );
+    resetPending.add(client);
     return query.refetch();
   };
   // Keep cached summaries on a refetch error: only error with nothing cached.

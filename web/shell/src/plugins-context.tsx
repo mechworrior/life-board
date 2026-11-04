@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -10,7 +10,7 @@ import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { api } from "@/lib/api";
 import type { WebPlugin } from "./plugin";
 import { plugins as registry } from "./registry";
-import { STALE_POLL_MS } from "./summaries";
+import { retryUnlessCached, STALE_POLL_MS } from "./summaries";
 
 export interface ResolvedPlugin {
   web: WebPlugin;
@@ -45,6 +45,7 @@ export function PluginsProvider({
   plugins?: WebPlugin[];
   children: ReactNode;
 }) {
+  const client = useQueryClient();
   const query = useQuery({
     queryKey: ["plugins"],
     queryFn: async () => {
@@ -52,6 +53,7 @@ export function PluginsProvider({
       if (error || !data) throw new Error("failed to load plugins");
       return data;
     },
+    retry: retryUnlessCached(client, ["plugins"]),
     // Keep checking while showing cached apps after a failed refetch.
     refetchInterval: (q) =>
       q.state.status === "error" && q.state.data !== undefined
