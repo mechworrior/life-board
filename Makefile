@@ -82,9 +82,11 @@ $(DEV_SECRETS):
 
 # An empty SESSION_SECRET=/MCP_TOKEN= in .env overrides the generated values. Also catches
 # `export KEY=`, KEY='' and KEY="   ", a trailing ` # comment`, and a reference to a variable
-# that may be unset: $VAR, ${VAR}, ${VAR:-}, ${VAR:+x}, also in double quotes. A non-empty
-# default (${VAR:-x}) is fine.
-SECRET_REF_RE = [$$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*(:?-|:?[+][^}]*)?[}])
+# that may be unset: $VAR, ${VAR}, ${VAR:-}, ${VAR:=}, ${VAR:-""}, ${VAR:-$OTHER}, ${VAR:+x},
+# also in double quotes. A non-empty default (${VAR:-x}) is fine. Nested defaults such as
+# ${VAR:-${OTHER:-}} are not checked.
+SECRET_VAR_RE = [$$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])
+SECRET_REF_RE = [$$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*(:?[-=](\"[[:space:]]*\"|'[[:space:]]*'|$(SECRET_VAR_RE))?|:?[+][^}]*)?[}])
 EMPTY_SECRET_RE = ^[[:space:]]*(export[[:space:]]+)?(SESSION_SECRET|MCP_TOKEN)[[:space:]]*=[[:space:]]*(\"[[:space:]]*\"|'[[:space:]]*'|$(SECRET_REF_RE)|\"$(SECRET_REF_RE)\")?([[:space:]]+\#.*)?[[:space:]]*$$
 
 warn-empty-secrets:
