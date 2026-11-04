@@ -75,6 +75,9 @@ def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
         url = urlsplit(raw)
         hostname = url.hostname or ""
         port = url.port
+        # urlsplit also accepts IPvFuture ([v1.x]), which browsers refuse.
+        if "[" in url.netloc:
+            ipaddress.IPv6Address(hostname)
     except ValueError:  # its message can echo part of the userinfo
         raise ConfigError(f"PUBLIC_URL {shown!r} has an invalid host or port.") from None
     # Never needed, and urlsplit and browsers can disagree on where it ends.

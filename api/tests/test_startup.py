@@ -228,6 +228,8 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
         "https://[2001:db8::1]",
         "https://[::ffff:127.0.0.1]",
         "https://[fe80::1%25eth0]",
+        "https://[v1.x]",  # IPvFuture: urlsplit accepts it, browsers do not
+        "https://[vF.a:b]",
         "https://2130706433",
         "https://127.1",
         "https://0x7f.0.0.1",
