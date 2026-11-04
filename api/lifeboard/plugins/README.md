@@ -13,7 +13,7 @@
      `DATA_DIR` (default `<repo>/data`, the same as `make migrate`).
 
 Startup fails if an id is reserved, duplicated or not a slug, or if any table in the metadata
-lacks a registered `<id>_` prefix.
+is not listed in the `tables` of the plugin its `<id>_` prefix names.
 
 `summary()` is read-only: `Ctx.session` is its own session on a `PRAGMA query_only` connection,
 so any write raises and the summary reports `failed`. The session is rolled back and closed

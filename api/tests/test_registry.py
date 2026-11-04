@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Column, Integer, MetaData, Table
 from sqlmodel import SQLModel
 
+from lifeboard.core import registry as registry_module
 from lifeboard.core.registry import (
     PLUGINS,
     RESERVED_IDS,
@@ -92,24 +93,52 @@ def _metadata(*names: str) -> MetaData:
     return md
 
 
+def _owner(id: str, *names: str) -> FakePlugin:
+    return FakePlugin(id, tables=[stub_table(name) for name in names])
+
+
 def test_metadata_unlisted_rogue_table_rejected() -> None:
     with pytest.raises(PluginRegistryError, match="rogue"):
-        validate_metadata(_metadata("fake_items", "rogue"), {"fake"})
+        validate_metadata(_metadata("fake_items", "rogue"), [_owner("fake", "fake_items")])
 
 
-def test_metadata_prefixed_tables_accepted() -> None:
-    validate_metadata(_metadata("fake_items", "other_things"), {"fake", "other"})
+def test_metadata_listed_tables_accepted() -> None:
+    validate_metadata(
+        _metadata("fake_items", "other_things"),
+        [_owner("fake", "fake_items"), _owner("other", "other_things")],
+    )
 
 
 def test_metadata_prefix_needs_separator() -> None:
     with pytest.raises(PluginRegistryError, match="fakeitems"):
-        validate_metadata(_metadata("fakeitems"), {"fake"})
+        validate_metadata(_metadata("fakeitems"), [_owner("fake", "fakeitems")])
+
+
+def test_metadata_table_must_be_listed_by_its_prefix_plugin() -> None:
+    with pytest.raises(PluginRegistryError, match="'dummy_stolen'.*'dummy'"):
+        validate_metadata(
+            _metadata("dummy_stolen"), [_owner("dummy"), _owner("fake", "dummy_stolen")]
+        )
+
+
+def test_metadata_core_tables_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry_module, "CORE_TABLES", {"core_things"})
+    validate_metadata(_metadata("core_things"), [])
 
 
 def test_create_app_rejects_rogue_table_in_global_metadata() -> None:
     table = Table("rogue", SQLModel.metadata, Column("id", Integer, primary_key=True))
     try:
         with pytest.raises(PluginRegistryError, match="rogue"):
+            create_app([FakePlugin("fake")])
+    finally:
+        SQLModel.metadata.remove(table)
+
+
+def test_create_app_rejects_unlisted_table_with_plugin_prefix() -> None:
+    table = Table("dummy_stolen", SQLModel.metadata, Column("id", Integer, primary_key=True))
+    try:
+        with pytest.raises(PluginRegistryError, match="dummy_stolen"):
             create_app([FakePlugin("fake")])
     finally:
         SQLModel.metadata.remove(table)
