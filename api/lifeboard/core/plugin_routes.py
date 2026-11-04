@@ -141,18 +141,51 @@ def _run_plugin(plugin: ServerPlugin, window: DateRange, settings: Settings) -> 
         raise PluginFailed(type(exc).__name__) from exc
 
 
-def _describe(exc: BaseException | None) -> str:
-    """Type names and frames of exc and its causes.
+_MESSAGE_LIMIT = 200
+_INT_LIMIT = 10**50
 
-    Never str() or repr(): a plugin's exception (or a ValidationError quoting its value) can
-    hang there, and logging would hang holding the handler lock the event loop logs through.
+
+def _message(exc: BaseException) -> str:
+    """exc's message when building it runs no plugin code, else ""."""
+    cls = type(exc)
+    if cls.args is not BaseException.args:
+        return ""
+    builtin = next((b for b in (BaseException, KeyError) if cls.__str__ is b.__str__), None)
+    if builtin is None:
+        return ""
+    args: list[object] = []
+    for arg in exc.args:
+        if type(arg) is str:
+            args.append(arg[:_MESSAGE_LIMIT])
+        elif type(arg) is float or (type(arg) is int and abs(arg) < _INT_LIMIT):
+            args.append(arg)
+        else:
+            return ""
+    return str(builtin(*args))[:_MESSAGE_LIMIT]
+
+
+def _describe(exc: BaseException | None) -> str:
+    """Type names, safe messages and frames of exc and what caused it.
+
+    No other str() or repr(): a plugin's exception (or a ValidationError quoting its value)
+    can hang there, and logging would hang holding the handler lock the event loop logs through.
     """
     parts: list[str] = []
-    while exc is not None and len(parts) < 5:
+    seen: set[int] = set()
+    link = ""
+    while exc is not None and len(parts) < 5 and id(exc) not in seen:
+        seen.add(id(exc))
+        name = f"{type(exc).__module__}.{type(exc).__qualname__}"
+        message = _message(exc)
         frames = traceback.format_list(traceback.extract_tb(exc.__traceback__))
-        parts.append(f"{type(exc).__module__}.{type(exc).__qualname__}\n{''.join(frames)}")
-        exc = exc.__cause__
-    return "caused by ".join(parts)
+        parts.append(f"{link}{name}{': ' + message if message else ''}\n{''.join(frames)}")
+        if exc.__cause__ is not None:
+            exc, link = exc.__cause__, "caused by "
+        elif not exc.__suppress_context__:
+            exc, link = exc.__context__, "while handling "
+        else:
+            exc = None
+    return "".join(parts)
 
 
 def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: Exception | None):

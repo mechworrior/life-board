@@ -421,6 +421,86 @@ def test_failure_after_the_deadline_is_logged(
     )
 
 
+def _header(exc: BaseException) -> str:
+    return plugin_routes._describe(exc).split("\n", 1)[0]
+
+
+class _LoudStr(Exception):
+    def __str__(self) -> str:
+        raise AssertionError("__str__ called")
+
+
+class _LoudArgs(Exception):
+    @property
+    def args(self):  # type: ignore[override]
+        raise AssertionError("args read")
+
+
+class _LoudRepr:
+    def __repr__(self) -> str:
+        raise AssertionError("__repr__ called")
+
+    __str__ = __repr__
+
+
+@pytest.mark.parametrize(
+    ("exc", "header"),
+    [
+        (KeyError("boom"), "builtins.KeyError: 'boom'"),
+        (ValueError("late boom"), "builtins.ValueError: late boom"),
+        (ValueError("a", 2, 1.5), "builtins.ValueError: ('a', 2, 1.5)"),
+        (ValueError(), "builtins.ValueError"),
+        (_LoudStr("x"), f"{__name__}._LoudStr"),
+        (_LoudArgs("x"), f"{__name__}._LoudArgs"),
+        (ValueError(_LoudRepr()), "builtins.ValueError"),
+        (ValueError(10**5000), "builtins.ValueError"),
+    ],
+    ids=["key", "plain", "several", "empty", "own-str", "own-args", "object-arg", "huge-int"],
+)
+def test_log_quotes_the_message_only_when_it_is_safe(exc: BaseException, header: str) -> None:
+    assert _header(exc) == header
+
+
+def test_log_truncates_a_long_message() -> None:
+    header = _header(ValueError("x" * 100_000))
+    assert header.startswith("builtins.ValueError: xxx")
+    assert len(header) < 300
+
+
+def _raise_chained(how: str) -> BaseException:
+    try:
+        try:
+            raise KeyError("inner")
+        except KeyError as inner:
+            if how == "from":
+                raise ValueError("outer") from inner
+            if how == "from None":
+                raise ValueError("outer") from None
+            raise ValueError("outer")  # noqa: B904  (implicit context is what is tested)
+    except ValueError as outer:
+        return outer
+    raise AssertionError
+
+
+@pytest.mark.parametrize(
+    ("how", "chain"),
+    [
+        ("from", ["builtins.ValueError: outer", "caused by builtins.KeyError: 'inner'"]),
+        ("implicit", ["builtins.ValueError: outer", "while handling builtins.KeyError: 'inner'"]),
+        ("from None", ["builtins.ValueError: outer"]),
+    ],
+)
+def test_log_follows_cause_and_context(how: str, chain: list[str]) -> None:
+    text = plugin_routes._describe(_raise_chained(how))
+    assert [line for line in text.splitlines() if "builtins." in line] == chain
+
+
+def test_log_stops_at_a_context_cycle() -> None:
+    first, second = ValueError("a"), ValueError("b")
+    first.__context__, second.__context__ = second, first
+    assert plugin_routes._describe(first).count("builtins.ValueError") == 2
+
+
 def test_late_failure_leaves_no_unretrieved_future(monkeypatch: pytest.MonkeyPatch) -> None:
     # The loop outlives the request, as under uvicorn; the late exception is not "never retrieved".
     async def late(_: DateRange) -> Summary:
