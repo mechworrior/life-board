@@ -1,4 +1,11 @@
-import { createRootRoute, Outlet, useLocation } from "@tanstack/react-router";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  createRootRouteWithContext,
+  Outlet,
+  redirect,
+  useLocation,
+} from "@tanstack/react-router";
+import { meQueryOptions } from "@/auth/session";
 import { AppLayout } from "@/components/layouts";
 
 function Root() {
@@ -12,4 +19,14 @@ function Root() {
   );
 }
 
-export const Route = createRootRoute({ component: Root });
+export const Route = createRootRouteWithContext<{
+  queryClient: QueryClient;
+}>()({
+  beforeLoad: async ({ context, location }) => {
+    if (location.pathname === "/login") return;
+    const me = await context.queryClient.ensureQueryData(meQueryOptions);
+    if (!me)
+      throw redirect({ to: "/login", search: { redirect: location.href } });
+  },
+  component: Root,
+});

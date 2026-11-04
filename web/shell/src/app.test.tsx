@@ -69,6 +69,8 @@ function stubApi({
 } = {}) {
   fetchMock.mockImplementation(async (input: Request) => {
     const { pathname } = new URL(input.url);
+    if (pathname === "/api/auth/me")
+      return Response.json({ expiresAt: "2030-01-01T00:00:00Z" });
     if (pathname === "/api/plugins") return Response.json(plugins);
     if (pathname === "/api/summaries") return Response.json({ range, results });
     if (pathname === "/api/dummy/hello")
@@ -87,12 +89,14 @@ function renderApp({
   webPlugins?: WebPlugin[];
 } = {}) {
   setDesktop(desktop);
+  const queryClient = new QueryClient();
   const router = createRouter({
     routeTree,
+    context: { queryClient },
     history: createMemoryHistory({ initialEntries: [path] }),
   });
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <PluginsProvider plugins={webPlugins}>
         <RouterProvider router={router} />
       </PluginsProvider>

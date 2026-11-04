@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PluginsProvider } from "@/plugins-context";
 import { routeTree } from "@/routeTree.gen";
 import { type PasskeyClient, PasskeyProvider } from "./passkey";
+import { installUnauthorizedHandler } from "./unauthorized";
 
 const fetchMock = vi.hoisted(() => {
   const mock = vi.fn();
@@ -49,7 +50,8 @@ function stubApi({
             { detail: "Passkeys are not available yet" },
             { status: finishStatus },
           );
-    if (pathname === "/api/plugins") return Response.json([]);
+    if (pathname === "/api/plugins")
+      return Response.json([{ id: "dummy", name: "Dummy", description: "d" }]);
     if (pathname === "/api/summaries")
       return summariesStatus === 200
         ? Response.json({ range, results: {} })
@@ -67,6 +69,8 @@ function fakePasskey(): PasskeyClient {
   };
 }
 
+const cleanups: (() => void)[] = [];
+
 function renderApp(path: string, passkey?: PasskeyClient) {
   const queryClient = new QueryClient();
   const router = createRouter({
@@ -74,10 +78,11 @@ function renderApp(path: string, passkey?: PasskeyClient) {
     context: { queryClient },
     history: createMemoryHistory({ initialEntries: [path] }),
   });
+  cleanups.push(installUnauthorizedHandler(router, queryClient));
   render(
     <QueryClientProvider client={queryClient}>
       <PasskeyProvider client={passkey}>
-        <PluginsProvider plugins={[]}>
+        <PluginsProvider>
           <RouterProvider router={router} />
         </PluginsProvider>
       </PasskeyProvider>
@@ -87,6 +92,7 @@ function renderApp(path: string, passkey?: PasskeyClient) {
 }
 
 afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
   fetchMock.mockReset();
   vi.restoreAllMocks();
 });
@@ -162,3 +168,32 @@ it.each(["//evil.example", "https://evil.example"])(
     expect(router.state.location.href).toBe("/");
   },
 );
+
+it("visiting / unauthenticated shows login and keeps the redirect", async () => {
+  stubApi({ meStatus: 401 });
+  const router = renderApp("/");
+  expect(
+    await screen.findByRole("heading", { name: "Sign in to Life-Board" }),
+  ).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/login");
+  expect(router.state.location.search).toEqual({ redirect: "/" });
+});
+
+it("visiting / authenticated shows home", async () => {
+  stubApi({ meStatus: 200 });
+  renderApp("/");
+  expect(
+    await screen.findByRole("navigation", { name: "Primary" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Sign in to Life-Board")).toBeNull();
+});
+
+it("a later 401 from a data request redirects to login", async () => {
+  stubApi({ meStatus: 200, summariesStatus: 401 });
+  const router = renderApp("/");
+  expect(
+    await screen.findByRole("heading", { name: "Sign in to Life-Board" }),
+  ).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/login");
+  expect(router.state.location.search).toEqual({ redirect: "/" });
+});
