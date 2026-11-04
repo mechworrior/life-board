@@ -2,6 +2,7 @@
 
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from functools import lru_cache
 
@@ -32,8 +33,38 @@ def _read_only(action: int, arg1: str | None, arg2: str | None, *_: str | None) 
     return sqlite3.SQLITE_DENY
 
 
-# Engines are first built from concurrent worker threads; switching to WAL is not retried.
-_init_lock = threading.Lock()
+# Connections opened together (worker threads, Alembic) race to switch to WAL, and the loser
+# fails at once with "database is locked" instead of waiting: serialise the switch here and
+# retry briefly for another process.
+_wal_lock = threading.Lock()
+WAL_RETRY_S = 2.0
+
+
+def ensure_wal(dbapi_connection: sqlite3.Connection) -> None:
+    """Switch the file to WAL unless it already is (fresh from Alembic, or a restored copy).
+
+    WAL: readers (summaries, possibly hung) never block writers. synchronous stays FULL.
+    """
+    cursor = dbapi_connection.cursor()
+    try:
+        if cursor.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+            return
+        give_up = time.monotonic() + WAL_RETRY_S
+        mode = None
+        while True:
+            try:
+                with _wal_lock:
+                    mode = cursor.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+                if mode == "wal":
+                    return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or time.monotonic() > give_up:
+                    raise
+            if time.monotonic() > give_up:
+                raise sqlite3.OperationalError(f"could not switch to WAL (journal_mode={mode})")
+            time.sleep(0.02)
+    finally:
+        cursor.close()
 
 
 @lru_cache
@@ -41,10 +72,7 @@ def get_engine() -> Engine:
     settings = get_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     engine = create_engine(settings.database_url)
-    # WAL: readers (summaries, possibly hung) never block writers. The mode is stored in the
-    # file, so every later connection, Alembic's included, uses it. synchronous stays FULL.
-    with _init_lock, engine.connect() as conn:
-        conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+    event.listen(engine, "connect", lambda dbapi_connection, _: ensure_wal(dbapi_connection))
     return engine
 
 
@@ -52,12 +80,13 @@ def get_engine() -> Engine:
 def get_summary_engine() -> Engine:
     """Read-only engine for plugin summaries: a write raises instead of taking the lock."""
     settings = get_settings()
-    get_engine()  # creates the file in WAL mode before a read-only connection opens it
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
     # NullPool: every summary gets a fresh connection, closed when its session ends.
     engine = create_engine(settings.database_url, poolclass=NullPool)
 
     @event.listens_for(engine, "connect")
     def _query_only(dbapi_connection, _record) -> None:
+        ensure_wal(dbapi_connection)  # first: query_only would refuse the switch
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA query_only=ON")
         cursor.close()

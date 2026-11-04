@@ -1,6 +1,8 @@
 """Summary output checks, read-only enforcement, WAL and logging."""
 
 import logging
+import os
+import sqlite3
 import threading
 import time
 from collections.abc import Iterator
@@ -253,6 +255,49 @@ def test_first_summaries_on_a_fresh_database_do_not_race(
         for t in threads:
             t.join(timeout=10)
     assert errors == []
+
+
+def _file_mode(path: Path) -> str:
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute("PRAGMA journal_mode").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_upgrade_head_on_a_fresh_data_dir_leaves_wal(data_dir: Path) -> None:
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    assert _file_mode(data_dir / "lifeboard.db") == "wal"
+
+
+def _restore_delete_mode_copy(data_dir: Path) -> None:
+    # E.g. a restored backup: a copy in rollback-journal mode replaces the file.
+    get_engine().dispose()
+    restored = data_dir / "restored.db"
+    copy = sqlite3.connect(restored)
+    copy.execute("PRAGMA journal_mode=DELETE")
+    copy.execute("create table probe (id integer primary key)")
+    copy.commit()
+    copy.close()
+    os.replace(restored, data_dir / "lifeboard.db")
+    assert _file_mode(data_dir / "lifeboard.db") == "delete"
+
+
+def test_database_replaced_at_runtime_is_switched_back_to_wal(data_dir: Path) -> None:
+    with get_engine().connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+
+    _restore_delete_mode_copy(data_dir)
+
+    async def mode(ctx: Ctx) -> Summary:
+        return Summary(metrics={"mode": ctx.session.execute(text("PRAGMA journal_mode")).scalar()})
+
+    assert _result(FakePlugin("aa", ctx_handler=mode))["summary"]["metrics"] == {"mode": "wal"}
+
+    _restore_delete_mode_copy(data_dir)
+    with get_engine().connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+        assert conn.execute(text("select count(*) from probe")).scalar() == 0
 
 
 def test_upgrade_head_on_a_wal_database(data_dir: Path) -> None:
