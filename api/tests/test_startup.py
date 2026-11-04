@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel
+from starlette.websockets import WebSocketDisconnect
 
 from lifeboard.core.auth import CSRF_HEADER, SESSION_COOKIE, hash_token
 from lifeboard.core.auth_models import CoreSession, utcnow
@@ -24,6 +25,7 @@ from lifeboard.core.settings import (
     require_secrets,
 )
 from lifeboard.main import create_app
+from tests.fakes import raw_routes_plugin
 
 API_DIR = Path(__file__).resolve().parent.parent
 GOOD = "abcdefghijklmnopqrstuvwxyz012345"  # 32 distinct characters
@@ -251,3 +253,30 @@ def test_without_lifespan_empty_secrets_never_serve(monkeypatch: pytest.MonkeyPa
         ),
     ]
     assert [r.status_code for r in responses] == [500] * 4
+
+
+@pytest.mark.parametrize("path", ["/", "/api/health"])
+def test_without_lifespan_a_bad_public_url_never_serves(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    monkeypatch.setenv("PUBLIC_URL", "localhost")
+    get_settings.cache_clear()
+    client = TestClient(create_app(), base_url="https://testserver")  # no `with`: no lifespan
+    assert client.get(path).status_code == 500
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), [("SESSION_SECRET", ""), ("MCP_TOKEN", "short"), ("PUBLIC_URL", "localhost")]
+)
+def test_without_lifespan_websockets_close_on_bad_config(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    get_settings.cache_clear()
+    client = TestClient(create_app([raw_routes_plugin()]), base_url="https://testserver")
+    with (
+        pytest.raises(WebSocketDisconnect) as e,
+        client.websocket_connect("/api/raw/ws", headers={"Origin": "https://localhost"}),
+    ):
+        pass
+    assert e.value.code == 1011
