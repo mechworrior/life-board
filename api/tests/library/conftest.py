@@ -9,7 +9,6 @@ from alembic.config import Config
 from sqlmodel import Session
 
 from lifeboard.core.db import get_engine
-from lifeboard.core.settings import get_settings
 
 if TYPE_CHECKING:
     from lifeboard.plugins.library.ndl import NdlClient
@@ -18,20 +17,13 @@ API_DIR = Path(__file__).resolve().parents[2]
 NDL_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ndl"
 
 
-def _clear_caches() -> None:
-    get_settings.cache_clear()
-    get_engine.cache_clear()
-
-
 @pytest.fixture
-def library_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    _clear_caches()
+def library_session(data_dir: Path) -> Iterator[Session]:
+    """A session on a fresh database migrated to head (DATA_DIR comes from tests/conftest.py)."""
     command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
     with Session(get_engine()) as session:
         yield session
     get_engine().dispose()
-    _clear_caches()
 
 
 @pytest.fixture

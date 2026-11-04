@@ -38,6 +38,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Item
+         * @description Idempotent last-write-wins upsert of one item.
+         */
+        put: operations["put_item_api_library_items__item_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Lookup
+         * @description Look up an ISBN in NDL without touching any item.
+         */
+        get: operations["get_lookup_api_library_lookup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plugins": {
         parameters: {
             query?: never;
@@ -94,6 +134,52 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** BookAttrs */
+        BookAttrs: {
+            /** Format */
+            format?: string | null;
+            /** Issued */
+            issued?: string | null;
+            /** Label */
+            label?: string | null;
+            /** List Price */
+            list_price?: number | null;
+            /** Ndc */
+            ndc?: string | null;
+            /** Publisher */
+            publisher?: string | null;
+        };
+        /** BookFields */
+        BookFields: {
+            /** @default {} */
+            attrs: components["schemas"]["BookAttrs"];
+            /**
+             * Creators
+             * @default []
+             */
+            creators: components["schemas"]["Creator"][];
+            /** Edition */
+            edition?: string | null;
+            /** Series */
+            series?: string | null;
+            /** Series Index */
+            series_index?: string | null;
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Title Yomi */
+            title_yomi?: string | null;
+        };
+        /** Creator */
+        Creator: {
+            /** Name */
+            name: string;
+            /** Role */
+            role?: string | null;
+            /** Yomi */
+            yomi?: string | null;
+        };
         /**
          * DateRange
          * @description Inclusive time window a summary covers.
@@ -127,6 +213,154 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /**
+         * LibraryItemIn
+         * @description Body of PUT /items/{id}; lookup fields are never writable.
+         */
+        LibraryItemIn: {
+            /** Acquired At */
+            acquired_at?: string | null;
+            /** @default {} */
+            attrs: components["schemas"]["BookAttrs"];
+            /**
+             * Collection Ids
+             * @default []
+             */
+            collection_ids: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Creators
+             * @default []
+             */
+            creators: components["schemas"]["Creator"][];
+            /** Deleted At */
+            deleted_at?: string | null;
+            /** Edition */
+            edition?: string | null;
+            /** Isbn13 */
+            isbn13?: string | null;
+            /**
+             * Kind
+             * @default book
+             */
+            kind: string;
+            /** Lent To */
+            lent_to?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Series */
+            series?: string | null;
+            /** Series Index */
+            series_index?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "owned" | "wishlist" | "lent" | "gone";
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Title Yomi */
+            title_yomi?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** LibraryItemOut */
+        LibraryItemOut: {
+            /** Acquired At */
+            acquired_at: string | null;
+            attrs: components["schemas"]["BookAttrs"];
+            /** Collection Ids */
+            collection_ids: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Creators */
+            creators: components["schemas"]["Creator"][];
+            /** Deleted At */
+            deleted_at: string | null;
+            /** Edition */
+            edition: string | null;
+            /** Id */
+            id: string;
+            /** Isbn13 */
+            isbn13: string | null;
+            /** Kind */
+            kind: string;
+            /** Lent At */
+            lent_at: string | null;
+            /** Lent To */
+            lent_to: string | null;
+            /** Location */
+            location: string | null;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            /** Metadata Fetched At */
+            metadata_fetched_at: string | null;
+            /** Metadata Pending */
+            metadata_pending: boolean;
+            /** Metadata Source */
+            metadata_source: string | null;
+            /** Notes */
+            notes: string | null;
+            /**
+             * Received At
+             * Format: date-time
+             */
+            received_at: string;
+            /** Series */
+            series: string | null;
+            /** Series Index */
+            series_index: string | null;
+            /** Status */
+            status: string;
+            /** Subtitle */
+            subtitle: string | null;
+            /** Title */
+            title: string | null;
+            /** Title Yomi */
+            title_yomi: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** LookupResult */
+        LookupResult: {
+            fields?: components["schemas"]["BookFields"] | null;
+            /** Isbn13 */
+            isbn13: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Source
+             * @default ndl
+             * @constant
+             */
+            source: "ndl";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "found" | "not_found" | "unavailable";
         };
         /** PluginInfo */
         PluginInfo: {
@@ -239,6 +473,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    put_item_api_library_items__item_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryItemIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_lookup_api_library_lookup_get: {
+        parameters: {
+            query: {
+                isbn: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookupResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
