@@ -39,6 +39,10 @@ def test_correct_token(client: TestClient) -> None:
         TEST_MCP_TOKEN,
         "Bearer ",
         "Bearer é".encode("latin-1"),
+        f"Bearer  {TEST_MCP_TOKEN}",
+        f"Bearer {TEST_MCP_TOKEN} ",
+        f"Bearer {TEST_MCP_TOKEN}\t",
+        f"Bearer \t{TEST_MCP_TOKEN}",
     ],
 )
 def test_rejected(client: TestClient, header: str | bytes | None) -> None:

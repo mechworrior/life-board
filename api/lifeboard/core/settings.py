@@ -64,8 +64,14 @@ def require_secrets(settings: Settings) -> None:
                 f"{name} must be set to at least {MIN_SECRET_LENGTH} characters with at least "
                 f"{MIN_DISTINCT_CHARS} distinct ones. Generate one with: {_GENERATE}"
             )
-    if settings.session_secret.strip() == settings.mcp_token.strip():
+        # Anything else (e.g. unicode) could never be sent back in an HTTP header.
+        if not all("!" <= c <= "~" for c in value):
+            raise ConfigError(f"{name} must be printable ASCII without spaces.")
+    secret, token = settings.session_secret.strip().lower(), settings.mcp_token.strip().lower()
+    if secret == token:
         raise ConfigError("SESSION_SECRET and MCP_TOKEN must differ.")
+    if secret in token or token in secret:
+        raise ConfigError("Neither SESSION_SECRET nor MCP_TOKEN may contain the other.")
 
 
 @lru_cache

@@ -29,6 +29,15 @@ GOOD = "abcdefghijklmnopqrstuvwxyz012345"  # 32 distinct characters
         (GOOD + "s", "ab" * 20, "MCP_TOKEN"),
         ("abcdefghijklmno" * 3, GOOD + "m", "SESSION_SECRET"),  # 15 distinct
         (" " * 10 + GOOD[:31] + " " * 10, GOOD + "m", "SESSION_SECRET"),
+        (GOOD + "s", GOOD + "é", "MCP_TOKEN.*printable ASCII"),
+        (GOOD + "é", GOOD + "m", "SESSION_SECRET.*printable ASCII"),
+        (GOOD + " s", GOOD + "m", "SESSION_SECRET.*printable ASCII"),
+        (GOOD + "s", GOOD + "\tm", "MCP_TOKEN.*printable ASCII"),
+        (GOOD, GOOD + "m", "contain"),
+        (GOOD + "-extra", GOOD, "contain"),
+        ("xx" + GOOD + "yy", GOOD + "y", "contain"),
+        (GOOD, GOOD.upper(), "differ"),
+        (GOOD + "s", "Q" + GOOD.upper() + "S", "contain"),
     ],
 )
 def test_startup_refuses_bad_secrets(
@@ -86,3 +95,7 @@ def test_origin_drops_userinfo(public_url: str, origin: str, rp_id: str) -> None
     settings = Settings(public_url=public_url)
     assert settings.origin == origin
     assert settings.rp_id == rp_id
+
+
+def test_printable_ascii_bounds_are_accepted() -> None:
+    require_secrets(Settings(session_secret="!" + GOOD + "~", mcp_token=GOOD[::-1] + "m"))
