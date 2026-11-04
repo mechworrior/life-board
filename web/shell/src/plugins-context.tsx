@@ -20,13 +20,19 @@ export interface ResolvedPlugin {
 interface PluginsState {
   plugins: ResolvedPlugin[];
   isLoading: boolean;
+  // Error with nothing cached: the page cannot render.
   isError: boolean;
+  // Refetch failed but cached data is still shown.
+  isStale: boolean;
+  refetch: () => void;
 }
 
 const PluginsContext = createContext<PluginsState>({
   plugins: [],
   isLoading: true,
   isError: false,
+  isStale: false,
+  refetch: () => {},
 });
 
 // Web registry joined once with GET /api/plugins by id. Unmatched entries are
@@ -75,9 +81,18 @@ export function PluginsProvider({
   useEffect(() => {
     for (const w of warnings) console.warn(w);
   }, [warnings]);
+  const { refetch } = query;
+  const isError = query.isError && !server;
+  const isStale = query.isError && !!server;
   const value = useMemo(
-    () => ({ plugins, isLoading: query.isPending, isError: query.isError }),
-    [plugins, query.isPending, query.isError],
+    () => ({
+      plugins,
+      isLoading: query.isPending,
+      isError,
+      isStale,
+      refetch: () => void refetch(),
+    }),
+    [plugins, query.isPending, isError, isStale, refetch],
   );
   return (
     <PluginsContext.Provider value={value}>{children}</PluginsContext.Provider>

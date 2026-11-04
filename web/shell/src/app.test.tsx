@@ -784,7 +784,7 @@ it("the layout follows a live viewport change", async () => {
   expect(await screen.findByRole("region", { name: "Tiles" })).toBeVisible();
 });
 
-it("a failed refetch shows the error state even though stale data remains", async () => {
+it("a failed refetch keeps the stale tile and shows the offline marker", async () => {
   stubApi();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -794,10 +794,11 @@ it("a failed refetch shows the error state even though stale data remains", asyn
 
   stubApi({ fail: ["summaries"] });
   await act(() => client.invalidateQueries({ queryKey: ["summaries"] }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Summary unavailable",
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "showing last known summaries",
   );
-  expect(screen.queryByText("Pings")).toBeNull();
+  expect(screen.getByText("Pings")).toBeInTheDocument();
+  expect(screen.queryByText("Summary unavailable")).toBeNull();
 });
 
 it("registry warnings fire once each, not on every render (StrictMode)", async () => {
@@ -1099,4 +1100,99 @@ it("the quick-action Sheet title carries the plugin name on phone and desktop", 
     expect(within(dialog).getByText("A · Go")).toBeVisible();
     cleanup();
   }
+});
+
+const newClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const refetch = (client: QueryClient, key: string) =>
+  act(() => client.refetchQueries({ queryKey: [key] }));
+
+for (const desktop of [false, true]) {
+  const surface = desktop ? "desktop" : "phone";
+
+  it(`a failed plugins refetch keeps the cached apps on ${surface} home`, async () => {
+    const client = newClient();
+    stubApi();
+    renderApp({ desktop, client });
+    expect((await screen.findAllByText("Dummy")).length).toBeGreaterThan(0);
+    stubApi({ fail: ["plugins"] });
+    await refetch(client, "plugins");
+    expect(
+      await screen.findByText(/showing last known apps/),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Dummy").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Could not load apps.")).toBeNull();
+  });
+
+  it(`a failed summaries refetch keeps the cached summaries on ${surface}`, async () => {
+    const client = newClient();
+    stubApi();
+    renderApp({ desktop, client });
+    const shown = desktop ? "Review dummy settings" : "Pings";
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    stubApi({ fail: ["summaries"] });
+    await refetch(client, "summaries");
+    expect(
+      await screen.findByText(/showing last known summaries/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText("Could not load summaries.")).toBeNull();
+  });
+
+  it(`Retry recovers a failed initial plugins load on ${surface}`, async () => {
+    stubApi({ fail: ["plugins"] });
+    renderApp({ desktop });
+    expect(await screen.findByText("Could not load apps.")).toBeInTheDocument();
+    stubApi();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect((await screen.findAllByText("Dummy")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Could not load apps.")).toBeNull();
+  });
+}
+
+it("Retry recovers a failed initial summaries load on desktop", async () => {
+  stubApi({ fail: ["summaries"] });
+  renderApp({ desktop: true });
+  expect(
+    await screen.findByText("Could not load summaries."),
+  ).toBeInTheDocument();
+  stubApi();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Review dummy settings")).toBeInTheDocument();
+});
+
+for (const path of ["/apps", "/apps/other"]) {
+  it(`${path} keeps rendering cached apps after a failed refetch`, async () => {
+    const client = newClient();
+    stubApi({
+      plugins: [dummyInfo, { ...dummyInfo, id: "other", name: "Other" }],
+    });
+    renderApp({ desktop: true, path, client, webPlugins: [other] });
+    await vi.waitFor(() =>
+      expect(client.getQueryData(["plugins"])).toBeDefined(),
+    );
+    stubApi({ fail: ["plugins"] });
+    await refetch(client, "plugins");
+    expect(
+      await screen.findByText(/showing last known apps/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Could not load apps.")).toBeNull();
+    expect(
+      path === "/apps"
+        ? (await screen.findAllByRole("link", { name: /Other/ })).at(0)
+        : await screen.findByText("other page"),
+    ).toBeInTheDocument();
+  });
+}
+
+it("on an app page only the plugin's sidebar link is the current page", async () => {
+  stubApi();
+  renderApp({ desktop: true, path: "/apps/dummy" });
+  await screen.findByText("Hello from the dummy plugin");
+  expect(document.querySelectorAll('a[aria-current="page"]')).toHaveLength(1);
+  expect(
+    within(screen.getByRole("navigation", { name: "Apps" })).getByRole("link", {
+      name: "Dummy",
+    }),
+  ).toHaveAttribute("aria-current", "page");
 });

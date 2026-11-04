@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo } from "react";
+import { LoadError, OfflineNotice } from "@/components/offline-notice";
 import {
   ErrorState,
   PluginErrorBoundary,
@@ -74,6 +75,7 @@ function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
 
 function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   const sheet = useQuickActionSheet(plugins);
+  const { isStale } = useSummaries();
   const actions = plugins.flatMap((p) =>
     (p.web.quickActions ?? []).map((a) => ({
       pluginId: p.web.id,
@@ -83,6 +85,7 @@ function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   );
   return (
     <div className="space-y-6">
+      {isStale && <OfflineNotice what="summaries" />}
       {actions.length > 0 && (
         <section
           aria-label="Quick actions"
@@ -173,7 +176,7 @@ function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
 
 function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   const sheet = useQuickActionSheet(plugins);
-  const { data, isPending, isError } = useSummaries();
+  const { data, isPending, isError, isStale, retry } = useSummaries();
   const items = useMemo(
     () =>
       plugins.flatMap((p) => {
@@ -214,12 +217,14 @@ function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
       </section>
       <section aria-label="Attention" className="space-y-4">
         <h2 className="text-xl font-semibold">Needs your attention</h2>
+        {isStale && <OfflineNotice what="summaries" />}
         {isPending ? (
           <p className="text-sm text-foreground/60">Loading...</p>
         ) : isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            Could not load summaries.
-          </p>
+          <LoadError
+            message="Could not load summaries."
+            onRetry={() => void retry()}
+          />
         ) : items.length === 0 ? (
           <p className="text-sm text-foreground/60">Nothing needs attention.</p>
         ) : (
@@ -283,9 +288,10 @@ function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
 
 export function Home() {
   const isDesktop = useIsDesktop();
-  const { plugins, isLoading, isError } = useVisiblePlugins();
+  const { plugins, isLoading, isError, refetch } = useVisiblePlugins();
   if (isLoading) return <p className="text-sm">Loading...</p>;
-  if (isError) return <p role="alert">Could not load apps.</p>;
+  if (isError)
+    return <LoadError message="Could not load apps." onRetry={refetch} />;
   return isDesktop ? (
     <DesktopHome plugins={plugins} />
   ) : (

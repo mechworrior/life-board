@@ -49,5 +49,7 @@ export function useSummaries() {
     );
     return query.refetch();
   };
-  return { ...query, retry };
+  // Keep cached summaries on a refetch error: only error with nothing cached.
+  const isStale = query.isError && !!query.data;
+  return { ...query, isError: query.isError && !query.data, isStale, retry };
 }
