@@ -197,3 +197,14 @@ it("a later 401 from a data request redirects to login", async () => {
   expect(router.state.location.pathname).toBe("/login");
   expect(router.state.location.search).toEqual({ redirect: "/" });
 });
+
+it("logout from Settings posts logout, clears the session and goes to login", async () => {
+  const calls = stubApi({ meStatus: 200 });
+  const router = renderApp("/settings");
+  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  expect(
+    await screen.findByRole("heading", { name: "Sign in to Life-Board" }),
+  ).toBeInTheDocument();
+  expect(calls.some((c) => c.path === "/api/auth/logout")).toBe(true);
+  expect(router.state.location.pathname).toBe("/login");
+});
