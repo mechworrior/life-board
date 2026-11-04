@@ -194,7 +194,7 @@ it("a summary error shows an error state while other plugins still render", asyn
     plugins: [dummyInfo, { id: "other", name: "Other", description: "" }],
     results: {
       dummy: dummySummary,
-      other: { status: "error", error: "boom" },
+      other: { status: "error", kind: "failed", error: "boom" },
     },
   });
   const dummyWeb = (await import("./registry")).plugins[0];
