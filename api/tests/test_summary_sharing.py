@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from lifeboard.core import plugin_routes
 from lifeboard.core.plugin import DateRange, Summary
+from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
 from tests.fakes import FakePlugin
 
@@ -103,10 +105,12 @@ def test_failure_of_another_ranges_call_does_not_fail_ours() -> None:
     week_start = "2026-01-01T00:00:00+00:00"
 
     async def fail_default(range: DateRange) -> Summary:
+        # The week's call is still running when the default range's call fails.
+        if range.start.isoformat() == week_start:
+            time.sleep(0.6)
+            return Summary(metrics={})
         time.sleep(0.3)
-        if range.start.isoformat() != week_start:
-            raise RuntimeError("boom")
-        return Summary(metrics={})
+        raise RuntimeError("boom")
 
     plugin = FakePlugin("aa", handler=fail_default)
     app = create_app([plugin])
@@ -123,6 +127,20 @@ def test_failure_of_another_ranges_call_does_not_fail_ours() -> None:
     assert default.json()["results"]["aa"]["kind"] == "failed"
     assert weekly.json()["results"]["aa"]["status"] == "ok"
     assert sorted(r.start.isoformat() == week_start for r in plugin.ranges) == [False, True]
+
+
+def test_waiters_get_a_bare_copy_of_the_error() -> None:
+    # Nothing the plugin made (its exception, traceback, frames) reaches the event loop.
+    plugin = FakePlugin("aa", fail=True)
+    window = DateRange(start=datetime(2026, 1, 1, tzinfo=UTC), end=datetime(2026, 1, 2, tzinfo=UTC))
+    call, started, _ = plugin_routes._acquire(plugin, (None, None), window, get_settings())
+    assert started
+    error = call.future.exception(timeout=3)
+    assert type(error) is plugin_routes.PluginFailed
+    assert error.args == ("RuntimeError",)
+    assert error.__traceback__ is None
+    assert error.__cause__ is None
+    assert error.__context__ is None
 
 
 def test_shared_failure_reaches_every_waiter() -> None:
