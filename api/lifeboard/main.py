@@ -3,10 +3,12 @@
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from pydantic import BaseModel
+from sqlmodel import SQLModel
 
 from lifeboard.core import registry
+from lifeboard.core.api_http import ApiHttpMiddleware
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
 
@@ -20,7 +22,12 @@ class Health(BaseModel):
 def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     plugins = registry.PLUGINS if plugins is None else plugins
     registry.validate_plugins(plugins)
+    # Importing the registry loads every real plugin's tables into the metadata.
+    registry.validate_metadata(
+        SQLModel.metadata, {p.id for p in plugins} | {p.id for p in registry.PLUGINS}
+    )
     app = FastAPI(title="Life-Board", version="0.1.0")
+    app.add_middleware(ApiHttpMiddleware)
 
     @app.get("/api/health", response_model=Health)
     async def health() -> Health:
@@ -29,15 +36,6 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     app.include_router(build_router(plugins))
     for p in plugins:
         app.include_router(p.router, prefix=f"/api/{p.id}", tags=[p.id])
-
-    # Unmatched /api paths must stay JSON 404s, never fall through to the SPA.
-    @app.api_route(
-        "/api/{path:path}",
-        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-        include_in_schema=False,
-    )
-    async def api_not_found(path: str) -> None:
-        raise HTTPException(status_code=404)
 
     # SPA mounted last so API routes win.
     if STATIC_DIR.is_dir():

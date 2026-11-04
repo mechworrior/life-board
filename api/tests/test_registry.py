@@ -1,7 +1,15 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Column, Integer, MetaData, Table
+from sqlmodel import SQLModel
 
-from lifeboard.core.registry import PLUGINS, PluginRegistryError, validate_plugins
+from lifeboard.core.registry import (
+    PLUGINS,
+    RESERVED_IDS,
+    PluginRegistryError,
+    validate_metadata,
+    validate_plugins,
+)
 from lifeboard.main import create_app
 from tests.fakes import FakePlugin
 
@@ -46,7 +54,7 @@ def test_non_slug_id_rejected(bad: str) -> None:
         validate_plugins([FakePlugin(bad)])
 
 
-@pytest.mark.parametrize("reserved", ["plugins", "summaries", "health"])
+@pytest.mark.parametrize("reserved", sorted(RESERVED_IDS))
 def test_reserved_id_rejected(reserved: str) -> None:
     with pytest.raises(PluginRegistryError, match="reserved"):
         validate_plugins([FakePlugin(reserved)])
@@ -60,3 +68,48 @@ def test_duplicate_table_names_rejected() -> None:
 
 def test_real_registry_is_valid() -> None:
     validate_plugins(PLUGINS)
+
+
+def test_reserved_ids_cover_core_and_internal_names() -> None:
+    assert {"plugins", "summaries", "health", "sync", "auth", "alembic", "sqlite"} <= RESERVED_IDS
+
+
+def test_every_core_api_route_is_reserved() -> None:
+    app = create_app([])
+    first = {
+        route.path.split("/")[2]
+        for route in app.routes
+        if getattr(route, "path", "").startswith("/api/")
+    }
+    assert first
+    assert first <= RESERVED_IDS
+
+
+def _metadata(*names: str) -> MetaData:
+    md = MetaData()
+    for name in names:
+        Table(name, md, Column("id", Integer, primary_key=True))
+    return md
+
+
+def test_metadata_unlisted_rogue_table_rejected() -> None:
+    with pytest.raises(PluginRegistryError, match="rogue"):
+        validate_metadata(_metadata("fake_items", "rogue"), {"fake"})
+
+
+def test_metadata_prefixed_tables_accepted() -> None:
+    validate_metadata(_metadata("fake_items", "other_things"), {"fake", "other"})
+
+
+def test_metadata_prefix_needs_separator() -> None:
+    with pytest.raises(PluginRegistryError, match="fakeitems"):
+        validate_metadata(_metadata("fakeitems"), {"fake"})
+
+
+def test_create_app_rejects_rogue_table_in_global_metadata() -> None:
+    table = Table("rogue", SQLModel.metadata, Column("id", Integer, primary_key=True))
+    try:
+        with pytest.raises(PluginRegistryError, match="rogue"):
+            create_app([FakePlugin("fake")])
+    finally:
+        SQLModel.metadata.remove(table)
