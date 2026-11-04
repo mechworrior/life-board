@@ -79,6 +79,23 @@ def test_non_api_prefix_paths_are_not_api(client: TestClient) -> None:
         assert response.status_code == 404
 
 
+def test_trailing_slash_redirect_keeps_https_behind_proxy(client: TestClient) -> None:
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    # Caddy sets X-Forwarded-Proto; the entrypoint must let uvicorn trust it.
+    entrypoint = (Path(__file__).parents[2] / "deploy/docker/entrypoint.sh").read_text()
+    assert "--proxy-headers" in entrypoint
+    assert "--forwarded-allow-ips='*'" in entrypoint
+
+    proxied = TestClient(
+        ProxyHeadersMiddleware(client.app, trusted_hosts="*"), follow_redirects=False
+    )
+    headers = {"Host": "board.example", "X-Forwarded-Proto": "https"}
+    response = proxied.get("/api/plugins/", headers=headers)
+    assert response.status_code == 307
+    assert response.headers["location"] == "https://board.example/api/plugins"
+
+
 def test_head_on_streamed_get_ends_response_once() -> None:
     import asyncio
 
