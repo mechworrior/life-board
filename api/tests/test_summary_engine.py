@@ -2,6 +2,7 @@ import contextlib
 import logging
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -294,6 +295,52 @@ def test_hung_reader_does_not_block_writer(
         engine.dispose()
     with get_engine().connect() as conn:
         assert conn.execute(text("select count(*) from probe")).scalar() == 4
+
+
+def test_hung_query_is_interrupted_at_the_deadline(
+    probe_table: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A reader that never finishes pins the WAL, which then grows without bound.
+    endless = (
+        "with recursive c(x) as (select 1 union all select x + 1 from c) "
+        "select count(*) from c, probe"
+    )
+    entered = threading.Event()
+
+    async def reader(ctx: Ctx) -> Summary:
+        entered.set()
+        ctx.session.execute(text(endless)).scalar()
+        return Summary(metrics={})
+
+    with get_engine().begin() as conn:
+        conn.execute(text("insert into probe values (1)"))
+    writer = sqlite3.connect(get_settings().data_dir / "lifeboard.db", timeout=0)
+    writer.isolation_level = None
+
+    def checkpoint_busy() -> int:
+        writer.execute("insert into probe (id) values (null)")
+        return writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.5)
+    caplog.set_level(logging.WARNING, logger="lifeboard")
+    client = TestClient(create_app([FakePlugin("aa", ctx_handler=reader)]))
+    out: list[str] = []
+    request = threading.Thread(
+        target=lambda: out.append(client.get("/api/summaries").json()["results"]["aa"]["kind"])
+    )
+    try:
+        request.start()
+        assert entered.wait(2)
+        time.sleep(0.2)
+        assert checkpoint_busy() == 1  # control: the reader pins the WAL
+        request.join(timeout=3)
+        assert out == ["timeout"]
+        assert _until(lambda: "aa" not in plugin_routes._inflight)
+        assert checkpoint_busy() == 0
+        late = "summary failed for plugin aa after its deadline: OperationalError\n"
+        assert _until(lambda: any(r.getMessage().startswith(late) for r in caplog.records))
+    finally:
+        writer.close()
 
 
 class _SpySession(Session):

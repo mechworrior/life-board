@@ -1,9 +1,11 @@
 """Database engine and session dependency."""
 
+import contextlib
 import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from contextvars import ContextVar
 from functools import lru_cache
 
 from sqlalchemy import event
@@ -76,6 +78,37 @@ def get_engine() -> Engine:
     return engine
 
 
+class OpenConnections:
+    """The raw connections one summary call has open, so another thread can interrupt them."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open: list[sqlite3.Connection] = []
+
+    def add(self, dbapi_connection: sqlite3.Connection) -> None:
+        with self._lock:
+            self._open.append(dbapi_connection)
+
+    def discard(self, dbapi_connection: sqlite3.Connection) -> None:
+        with self._lock:
+            if dbapi_connection in self._open:
+                self._open.remove(dbapi_connection)
+
+    def interrupt(self) -> None:
+        """Abort their running statements (ending the read that pins the WAL)."""
+        # Under the lock: the close listener discards a connection before closing it.
+        with self._lock:
+            for dbapi_connection in self._open:
+                with contextlib.suppress(sqlite3.ProgrammingError):
+                    dbapi_connection.interrupt()
+
+
+# Set by the summary worker thread; connections it opens register here.
+summary_connections: ContextVar[OpenConnections | None] = ContextVar(
+    "summary_connections", default=None
+)
+
+
 @lru_cache
 def get_summary_engine() -> Engine:
     """Read-only engine for plugin summaries: a write raises instead of taking the lock."""
@@ -92,6 +125,13 @@ def get_summary_engine() -> Engine:
         cursor.close()
         # query_only alone can be switched off again; the authorizer refuses that and any write.
         dbapi_connection.set_authorizer(_read_only)
+        if (connections := summary_connections.get()) is not None:
+            connections.add(dbapi_connection)
+
+    @event.listens_for(engine, "close")
+    def _closed(dbapi_connection, _record) -> None:
+        if (connections := summary_connections.get()) is not None:
+            connections.discard(dbapi_connection)
 
     return engine
 

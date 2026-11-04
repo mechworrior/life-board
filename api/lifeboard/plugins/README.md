@@ -30,6 +30,8 @@ most two calls at once (`MAX_CALLS_PER_PLUGIN`), each for a different range; a r
 third range reports `busy` at once. The shell only ever asks for the default range. After the
 deadline the response reports `timeout` and the thread is abandoned, not killed; until it
 ends, further requests for that range report `busy`, and it still counts against the cap.
+At the deadline its running SQL statements are interrupted (a reader left open would pin the
+WAL), so a query in progress then raises and the call ends as `failed`, logged as late.
 Never block forever or rely on cancellation to stop you. Any exception from `summary()`, including `SystemExit` and
 `CancelledError`, is reported as `failed`, and logged even if it comes after the deadline.
 

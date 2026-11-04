@@ -9,7 +9,7 @@ import logging
 import threading
 import time
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -19,7 +19,7 @@ from pydantic import BaseModel, BeforeValidator, Field
 from pydantic_core import to_jsonable_python
 from sqlmodel import Session
 
-from lifeboard.core.db import get_summary_engine
+from lifeboard.core.db import OpenConnections, get_summary_engine, summary_connections
 from lifeboard.core.plugin import Ctx, DateRange, ServerPlugin, Summary
 from lifeboard.core.settings import Settings, get_settings
 
@@ -41,6 +41,7 @@ class _Call:
     started: float  # time.monotonic()
     key: _Key
     timed_out: bool = False  # set under _inflight_lock by the first waiter that times out
+    connections: OpenConnections = field(default_factory=OpenConnections)
 
     def deadline(self) -> float:
         return self.started + SUMMARY_TIMEOUT_S
@@ -148,7 +149,7 @@ def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: E
         else:
             call.future.set_exception(error)
     if error is not None:
-        late = time.monotonic() > call.deadline()
+        late = call.timed_out or time.monotonic() > call.deadline()
         what = "returned invalid data" if isinstance(error, PluginInvalid) else "failed"
         logger.log(
             logging.WARNING if late else logging.ERROR,
@@ -179,6 +180,7 @@ def _acquire(
         _inflight.setdefault(plugin.id, {})[key] = call
 
     def worker() -> None:
+        summary_connections.set(call.connections)
         try:
             _finish(plugin.id, call, _run_plugin(plugin, window, settings), None)
         except Exception as exc:  # PluginFailed or PluginInvalid
@@ -244,6 +246,7 @@ async def _summarise(
         return _error("busy")
     done = call.future.done()
     if not (started or done) and time.monotonic() >= call.deadline():
+        call.connections.interrupt()  # again, in case it started another query since
         logger.warning("summary still running for plugin %s", plugin.id)
         return _error("busy")
     # Join the running call; shield it so one waiter's timeout or disconnect cancels
@@ -256,6 +259,8 @@ async def _summarise(
         with _inflight_lock:
             first, call.timed_out = not call.timed_out, True
         if first:  # once per call, not per waiter
+            # End its queries: a reader left running pins the WAL, which then keeps growing.
+            call.connections.interrupt()
             logger.warning("summary timed out for plugin %s", plugin.id)
         return _error("timeout")
     except Exception as exc:  # already logged by the worker

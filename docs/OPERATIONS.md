@@ -1,0 +1,34 @@
+# Operations
+
+## Database files
+
+The database is `$DATA_DIR/lifeboard.db` (`/data` in Docker). It runs in WAL mode, so next to
+it are `lifeboard.db-wal` (committed changes not yet copied into the main file) and
+`lifeboard.db-shm` (the WAL index). Both belong to the database: leave them on the `/data`
+volume and never delete them while the app runs.
+
+The app switches the file to WAL on every new connection if it is not already, so a file
+created by `make migrate` or restored from a backup in another journal mode is converted on
+first use.
+
+## Backups (M6)
+
+With WAL, a plain `cp lifeboard.db` can miss committed data, which may still be only in
+`-wal`, and can copy a file that is mid-write. Back up with SQLite itself, which takes a
+consistent snapshot while the app keeps running:
+
+    sqlite3 /data/lifeboard.db ".backup /backups/lifeboard-$(date +%F).db"
+
+or, from SQL:
+
+    VACUUM INTO '/backups/lifeboard-2026-01-01.db';
+
+To restore, stop the app, replace `lifeboard.db`, delete any old `-wal`/`-shm` next to it,
+and start the app again.
+
+## WAL growth
+
+A checkpoint copies the WAL back into the main file, but cannot reset it past a reader that
+is still running. A summary that overruns its deadline has its running queries interrupted
+so it does not pin the WAL; if `lifeboard.db-wal` keeps growing anyway, look for a long-lived
+reader (the logs name plugins whose summaries time out).
