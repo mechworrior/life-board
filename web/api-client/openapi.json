@@ -209,6 +209,15 @@
             "title": "Error",
             "type": "string"
           },
+          "kind": {
+            "enum": [
+              "failed",
+              "timeout",
+              "invalid"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "status": {
             "const": "error",
             "title": "Status",
@@ -217,6 +226,7 @@
         },
         "required": [
           "status",
+          "kind",
           "error"
         ],
         "title": "SummaryError",

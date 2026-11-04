@@ -162,6 +162,11 @@ export interface components {
             /** Error */
             error: string;
             /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "failed" | "timeout" | "invalid";
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
