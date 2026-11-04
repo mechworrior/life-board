@@ -264,3 +264,17 @@ it("logout clears cached data", async () => {
   await screen.findByRole("heading", loginHeading);
   expect(queryClient.getQueryData(["summaries"])).toBeUndefined();
 });
+
+it("a 502 from /api/auth/me shows a retry screen that recovers", async () => {
+  stubApi({ meStatus: 502 });
+  renderApp("/");
+  expect(
+    await screen.findByText("Life-Board can't reach the server"),
+  ).toBeInTheDocument();
+  stubApi({ meStatus: 200 });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByRole("navigation", { name: "Primary" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Life-Board can't reach the server")).toBeNull();
+});
