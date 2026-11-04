@@ -19,7 +19,7 @@ export function useQuickActionSheet(plugins: ResolvedPlugin[]) {
     : undefined;
   const element = action ? (
     <Sheet open onClose={close} title={action.label}>
-      <PluginErrorBoundary message="This action failed to load">
+      <PluginErrorBoundary lazy message="This action failed to load">
         <Suspense fallback={<p className="text-sm">Loading...</p>}>
           <action.Sheet />
         </Suspense>

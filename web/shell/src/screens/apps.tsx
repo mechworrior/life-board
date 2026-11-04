@@ -43,7 +43,7 @@ export function AppPage({ id }: { id: string }) {
       ? plugin.web.MobilePage
       : plugin.web.Page;
   return (
-    <PluginErrorBoundary key={id} message="This app failed to load">
+    <PluginErrorBoundary lazy key={id} message="This app failed to load">
       <Suspense fallback={<p className="text-sm">Loading...</p>}>
         <Page />
       </Suspense>

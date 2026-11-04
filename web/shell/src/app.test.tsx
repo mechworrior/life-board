@@ -127,15 +127,18 @@ function renderApp({
     history: createMemoryHistory({ initialEntries: [path] }),
   });
   const Root = strict ? StrictMode : Fragment;
-  render(
+  const tree = () => (
     <Root>
       <QueryClientProvider client={client}>
         <PluginsProvider plugins={webPlugins}>
           <RouterProvider router={router} />
         </PluginsProvider>
       </QueryClientProvider>
-    </Root>,
+    </Root>
   );
+  const { rerender } = render(tree());
+  // Re-renders the provider with a fresh element (no bail-out) and equal props.
+  return { rerender: () => rerender(tree()) };
 }
 
 afterEach(() => {
@@ -156,7 +159,7 @@ it("phone home renders tiles, quick actions and tabs; the action opens its Sheet
     expect(tabs.getByRole("link", { name: label })).toBeInTheDocument();
   }
 
-  fireEvent.click(screen.getByRole("button", { name: "Send ping" }));
+  fireEvent.click(screen.getByRole("button", { name: "Dummy: Send ping" }));
   const dialog = await screen.findByRole("dialog", { name: "Send ping" });
   expect(dialog).toBeVisible();
   expect(await within(dialog).findByLabelText("Note")).toBeInTheDocument();
@@ -425,7 +428,7 @@ it("a throwing Tile shows the error state and the other tiles still render (phon
   renderApp({ webPlugins: [dummyWeb, mk("bad", { Tile: boom })] });
   expect(await screen.findByText("Pings")).toBeInTheDocument();
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Summary unavailable",
+    "This tile failed to render",
   );
 });
 
@@ -464,7 +467,7 @@ it("a throwing quick-action Sheet shows the error state in the dialog", async ()
   });
   stubApi({ plugins: [info("bad")], results: { bad: okSummary(0) } });
   renderApp({ webPlugins: [p] });
-  fireEvent.click(await screen.findByRole("button", { name: "Go" }));
+  fireEvent.click(await screen.findByRole("button", { name: "BAD: Go" }));
   const dialog = await screen.findByRole("dialog", { name: "Go" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "This action failed to load",
@@ -574,8 +577,12 @@ it("each registry mismatch warns exactly once per load", async () => {
     plugins: [info("a"), info("server-only")],
     results: { a: okSummary(0) },
   });
-  renderApp({ desktop: true, webPlugins: [mk("a"), mk("web-only")] });
+  const app = renderApp({
+    desktop: true,
+    webPlugins: [mk("a"), mk("web-only")],
+  });
   await screen.findByText("Nothing needs attention.");
+  app.rerender();
   const count = (needle: string) =>
     warn.mock.calls.filter(([m]) => String(m).includes(needle)).length;
   expect(count("server-only")).toBe(1);
@@ -599,7 +606,9 @@ it("an unknown URL shows a friendly not-found page with a link home", async () =
 it("Tab and Shift+Tab cycle within the open Sheet", async () => {
   stubApi();
   renderApp();
-  fireEvent.click(await screen.findByRole("button", { name: "Send ping" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Dummy: Send ping" }),
+  );
   const dialog = await screen.findByRole("dialog", { name: "Send ping" });
   const close = within(dialog).getByRole("button", { name: "Close" });
   const send = await within(dialog).findByRole("button", { name: "Send" });
@@ -616,7 +625,9 @@ it("Tab and Shift+Tab cycle within the open Sheet", async () => {
 it("closing the Sheet returns focus to the button that opened it", async () => {
   stubApi();
   renderApp();
-  const opener = await screen.findByRole("button", { name: "Send ping" });
+  const opener = await screen.findByRole("button", {
+    name: "Dummy: Send ping",
+  });
   for (const close of [
     () => fireEvent.keyDown(document, { key: "Escape" }),
     () =>
@@ -638,7 +649,9 @@ it("closing the Sheet returns focus to the button that opened it", async () => {
 it("the Close button has focus right after the Sheet opens", async () => {
   stubApi();
   renderApp();
-  fireEvent.click(await screen.findByRole("button", { name: "Send ping" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Dummy: Send ping" }),
+  );
   const dialog = await screen.findByRole("dialog", { name: "Send ping" });
   expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
 });
@@ -646,7 +659,9 @@ it("the Close button has focus right after the Sheet opens", async () => {
 it("Tab from outside the open Sheet moves focus into it", async () => {
   stubApi();
   renderApp();
-  const outside = await screen.findByRole("button", { name: "Send ping" });
+  const outside = await screen.findByRole("button", {
+    name: "Dummy: Send ping",
+  });
   fireEvent.click(outside);
   const dialog = await screen.findByRole("dialog", { name: "Send ping" });
   const close = within(dialog).getByRole("button", { name: "Close" });
@@ -678,15 +693,16 @@ it("an error boundary's Retry recovers once the child stops throwing", async () 
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("a failed chunk load offers Reload, which reloads the page", async () => {
+// A rejected React.lazy import stays rejected, so lazy surfaces only Reload,
+// whatever the error says.
+it.each([
+  "Failed to fetch dynamically imported module",
+  "something else entirely",
+])("a lazy Page failing with %j offers Reload only", async (message) => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const reload = vi.fn();
   vi.stubGlobal("location", { ...window.location, reload });
-  const Gone = lazy(() =>
-    Promise.reject(
-      new TypeError("Failed to fetch dynamically imported module"),
-    ),
-  );
+  const Gone = lazy(() => Promise.reject(new TypeError(message)));
   stubApi({ plugins: [info("a")], results: { a: okSummary(0) } });
   renderApp({
     desktop: true,
@@ -698,6 +714,32 @@ it("a failed chunk load offers Reload, which reloads the page", async () => {
   fireEvent.click(button);
   expect(reload).toHaveBeenCalledTimes(1);
   vi.unstubAllGlobals();
+});
+
+it("a failing lazy MobilePage and quick-action Sheet offer Reload only", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const Bad = lazy(async () => ({ default: boom as () => never }));
+  const p = mk("a", {
+    MobilePage: Bad,
+    quickActions: [
+      { id: "go", label: "Go", icon: Smile, Sheet: Bad, worksOffline: false },
+    ],
+  });
+  stubApi({ plugins: [info("a")], results: { a: okSummary(0) } });
+  renderApp({ path: "/apps/a", webPlugins: [p] });
+  expect(
+    await screen.findByRole("button", { name: "Reload" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  cleanup();
+
+  renderApp({ webPlugins: [p] });
+  fireEvent.click(await screen.findByRole("button", { name: "A: Go" }));
+  const dialog = await screen.findByRole("dialog", { name: "Go" });
+  expect(
+    await within(dialog).findByRole("button", { name: "Reload" }),
+  ).toBeInTheDocument();
+  expect(within(dialog).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 it("navigating from a failed app page to a healthy one renders the healthy one", async () => {
@@ -800,4 +842,56 @@ it("a launcher link announces its attention count", async () => {
       name: "Dummy, 2 items need attention",
     }),
   ).toBeInTheDocument();
+});
+
+it("phone quick actions with the same label are told apart by plugin", async () => {
+  const qa = {
+    id: "go",
+    label: "Go",
+    icon: Smile,
+    Sheet: GenericPage,
+    worksOffline: false,
+  };
+  stubApi({
+    plugins: [info("a"), info("b")],
+    results: { a: okSummary(0), b: okSummary(0) },
+  });
+  renderApp({
+    webPlugins: [
+      mk("a", { quickActions: [qa] }),
+      mk("b", { quickActions: [qa] }),
+    ],
+  });
+  expect(await screen.findByRole("button", { name: "A: Go" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "B: Go" })).toBeVisible();
+});
+
+it("a tile's Retry is not nested in a link, and the tile still opens the app", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  flaky.failing = true;
+  stubApi({ plugins: [info("a")], results: { a: okSummary(0) } });
+  renderApp({ webPlugins: [mk("a", { Tile: Flaky })] });
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(retry.closest("a")).toBeNull();
+  const tiles = within(screen.getByRole("region", { name: "Tiles" }));
+  expect(tiles.getByRole("link", { name: /A/ })).toHaveAttribute(
+    "href",
+    "/apps/a",
+  );
+});
+
+it("a render failure and a failed fetch show different tile messages", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  stubApi({
+    plugins: [info("bad"), info("gone")],
+    results: {
+      bad: okSummary(0),
+      gone: { status: "error", kind: "failed", error: "Summary failed" },
+    },
+  });
+  renderApp({ webPlugins: [mk("bad", { Tile: boom }), mk("gone")] });
+  const alerts = await screen.findAllByRole("alert");
+  expect(alerts).toHaveLength(2);
+  expect(alerts[0]).toHaveTextContent("This tile failed to render");
+  expect(alerts[1]).toHaveTextContent("Summary unavailable");
 });

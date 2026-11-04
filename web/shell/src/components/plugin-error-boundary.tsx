@@ -21,47 +21,38 @@ export function ErrorState({
   );
 }
 
-// A rejected React.lazy import stays rejected, so retrying cannot recover it.
-function isChunkError(error: unknown) {
-  const text = error instanceof Error ? `${error.name} ${error.message}` : "";
-  return /ChunkLoadError|dynamically imported module|Loading chunk|Importing a module script/i.test(
-    text,
-  );
-}
-
 interface Props {
   message: string;
+  // React.lazy caches a rejected import and the shell can't re-call the
+  // loader, so lazy surfaces can only Reload; non-lazy ones can Retry.
+  lazy?: boolean;
   children: ReactNode;
 }
 
 // Keeps one plugin's render error from blanking the rest of the shell.
-export class PluginErrorBoundary extends Component<
-  Props,
-  { error: unknown; failed: boolean }
-> {
-  state = { error: null as unknown, failed: false };
+export class PluginErrorBoundary extends Component<Props, { failed: boolean }> {
+  state = { failed: false };
 
-  static getDerivedStateFromError(error: unknown) {
-    return { error, failed: true };
+  static getDerivedStateFromError() {
+    return { failed: true };
   }
 
   render() {
     if (!this.state.failed) return this.props.children;
-    const chunk = isChunkError(this.state.error);
+    const { lazy = false } = this.props;
     return (
       <ErrorState message={this.props.message}>
         <Button
           type="button"
           size="sm"
           variant="outline"
-          onClick={(e) => {
-            // Tiles sit inside a Link; don't navigate.
-            e.preventDefault();
-            if (chunk) window.location.reload();
-            else this.setState({ error: null, failed: false });
+          className="relative z-10"
+          onClick={() => {
+            if (lazy) window.location.reload();
+            else this.setState({ failed: false });
           }}
         >
-          {chunk ? "Reload" : "Retry"}
+          {lazy ? "Reload" : "Retry"}
         </Button>
       </ErrorState>
     );

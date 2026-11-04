@@ -25,7 +25,7 @@ function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
     return <p className="text-sm text-foreground/60">Loading...</p>;
   if (isError || !result || result.status === "error") return <ErrorState />;
   return (
-    <PluginErrorBoundary message="Summary unavailable">
+    <PluginErrorBoundary message="This tile failed to render">
       <plugin.web.Tile summary={result.summary} />
     </PluginErrorBoundary>
   );
@@ -34,7 +34,11 @@ function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
 function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   const sheet = useQuickActionSheet(plugins);
   const actions = plugins.flatMap((p) =>
-    (p.web.quickActions ?? []).map((a) => ({ pluginId: p.web.id, action: a })),
+    (p.web.quickActions ?? []).map((a) => ({
+      pluginId: p.web.id,
+      pluginName: p.name,
+      action: a,
+    })),
   );
   return (
     <div className="space-y-6">
@@ -43,10 +47,11 @@ function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
           aria-label="Quick actions"
           className="flex gap-2 overflow-x-auto"
         >
-          {actions.map(({ pluginId, action }) => (
+          {actions.map(({ pluginId, pluginName, action }) => (
             <Button
               key={`${pluginId}/${action.id}`}
               variant="outline"
+              aria-label={`${pluginName}: ${action.label}`}
               onClick={() => sheet.open({ pluginId, actionId: action.id })}
             >
               <action.icon />
@@ -57,22 +62,22 @@ function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
       )}
       <section aria-label="Tiles" className="space-y-3">
         {plugins.map((p) => (
-          <Link
-            key={p.web.id}
-            to="/apps/$id"
-            params={{ id: p.web.id }}
-            className="block"
-          >
-            <Card>
-              <CardHeader>
-                <p.web.icon className="size-4" />
+          // The header link stretches over the card; Retry sits above it.
+          <Card key={p.web.id} className="relative">
+            <CardHeader>
+              <p.web.icon className="size-4" />
+              <Link
+                to="/apps/$id"
+                params={{ id: p.web.id }}
+                className="after:absolute after:inset-0"
+              >
                 <CardTitle>{p.name}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <TileBody plugin={p} />
-              </CardContent>
-            </Card>
-          </Link>
+              </Link>
+            </CardHeader>
+            <CardContent>
+              <TileBody plugin={p} />
+            </CardContent>
+          </Card>
         ))}
       </section>
       {sheet.element}
