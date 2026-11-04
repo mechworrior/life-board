@@ -1,8 +1,8 @@
 import pytest
-from fastapi.testclient import TestClient
 
 from lifeboard.core.registry import PLUGINS, PluginRegistryError, validate_plugins
 from lifeboard.main import create_app
+from tests.clients import auth_client
 from tests.fakes import FakePlugin
 
 
@@ -11,7 +11,7 @@ def stub_table(name: str) -> type:
 
 
 def test_plugin_router_mounted_under_prefix() -> None:
-    client = TestClient(create_app([FakePlugin("fake")]))
+    client = auth_client(create_app([FakePlugin("fake")]))
     response = client.get("/api/fake/ping")
     assert response.status_code == 200
     assert response.json() == {"pong": "fake"}

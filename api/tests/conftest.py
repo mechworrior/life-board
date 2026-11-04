@@ -2,7 +2,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sqlmodel import SQLModel
 
+import lifeboard.core.auth_models  # noqa: F401
 from lifeboard.core.db import get_engine
 from lifeboard.core.settings import get_settings
 
@@ -23,3 +25,8 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     _clear_caches()
     yield tmp_path
     _clear_caches()
+
+
+@pytest.fixture
+def tables() -> None:
+    SQLModel.metadata.create_all(get_engine())

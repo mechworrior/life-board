@@ -5,10 +5,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
 from lifeboard.core import registry
+from lifeboard.core.auth import require_auth
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
 from lifeboard.core.settings import get_settings, require_secrets
@@ -30,7 +31,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     plugins = registry.PLUGINS if plugins is None else plugins
     registry.validate_plugins(plugins)
-    app = FastAPI(title="Life-Board", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="Life-Board",
+        version="0.1.0",
+        lifespan=lifespan,
+        dependencies=[Depends(require_auth)],  # default-deny /api, see core/auth.py
+    )
 
     @app.get("/api/health", response_model=Health)
     async def health() -> Health:

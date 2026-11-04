@@ -2,16 +2,16 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fastapi.testclient import TestClient
 
 from lifeboard.core import plugin_routes
 from lifeboard.core.plugin import DateRange, Summary
 from lifeboard.main import create_app
+from tests.clients import auth_client
 from tests.fakes import FakePlugin
 
 
 def test_list_plugins() -> None:
-    response = TestClient(create_app()).get("/api/plugins")
+    response = auth_client(create_app()).get("/api/plugins")
     assert response.status_code == 200
     assert {
         "id": "dummy",
@@ -21,13 +21,13 @@ def test_list_plugins() -> None:
 
 
 def test_dummy_hello() -> None:
-    response = TestClient(create_app()).get("/api/dummy/hello")
+    response = auth_client(create_app()).get("/api/dummy/hello")
     assert response.status_code == 200
     assert "message" in response.json()
 
 
 def test_summaries_default_range() -> None:
-    body = TestClient(create_app()).get("/api/summaries").json()
+    body = auth_client(create_app()).get("/api/summaries").json()
     result = body["results"]["dummy"]
     assert result["status"] == "ok"
     assert result["summary"]["metrics"] == {"pings": 3, "streak_days": 5}
@@ -36,14 +36,14 @@ def test_summaries_default_range() -> None:
 
 def test_summaries_echo_range() -> None:
     params = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"}
-    body = TestClient(create_app()).get("/api/summaries", params=params).json()
+    body = auth_client(create_app()).get("/api/summaries", params=params).json()
     assert body["range"]["start"].startswith("2026-01-01T00:00:00")
     assert body["range"]["end"].startswith("2026-01-02T00:00:00")
 
 
 def test_summaries_start_after_end_is_422() -> None:
     params = {"start": "2026-01-03T00:00:00Z", "end": "2026-01-02T00:00:00Z"}
-    response = TestClient(create_app()).get("/api/summaries", params=params)
+    response = auth_client(create_app()).get("/api/summaries", params=params)
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert isinstance(detail, list)
@@ -54,7 +54,7 @@ def test_summaries_start_after_end_is_422() -> None:
 
 def test_summary_error_isolated() -> None:
     app = create_app([FakePlugin("good"), FakePlugin("bad", fail=True)])
-    response = TestClient(app).get("/api/summaries")
+    response = auth_client(app).get("/api/summaries")
     assert response.status_code == 200
     results = response.json()["results"]
     assert results["good"]["status"] == "ok"
@@ -66,7 +66,7 @@ def test_summary_error_does_not_leak_exception_text() -> None:
         raise RuntimeError("secret-token-123")
 
     app = create_app([FakePlugin("bad", handler=handler)])
-    response = TestClient(app).get("/api/summaries")
+    response = auth_client(app).get("/api/summaries")
     assert response.status_code == 200
     assert "secret-token-123" not in response.text
 
@@ -78,7 +78,7 @@ def test_summary_timeout_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.05)
     app = create_app([FakePlugin("good"), FakePlugin("slow", handler=slow)])
-    response = TestClient(app).get("/api/summaries")
+    response = auth_client(app).get("/api/summaries")
     assert response.status_code == 200
     results = response.json()["results"]
     assert results["good"]["status"] == "ok"
@@ -94,7 +94,7 @@ def test_unserialisable_metrics_isolated() -> None:
         return Summary(metrics={"x": object()})
 
     app = create_app([FakePlugin("good"), FakePlugin("bad", handler=bad)])
-    response = TestClient(app).get("/api/summaries")
+    response = auth_client(app).get("/api/summaries")
     assert response.status_code == 200
     results = response.json()["results"]
     assert results["good"]["status"] == "ok"
@@ -107,7 +107,7 @@ def test_unserialisable_metrics_isolated() -> None:
 
 def _ranges_for(params: dict[str, str]) -> DateRange:
     plugin = FakePlugin("good")
-    response = TestClient(create_app([plugin])).get("/api/summaries", params=params)
+    response = auth_client(create_app([plugin])).get("/api/summaries", params=params)
     assert response.status_code == 200, response.text
     (window,) = plugin.ranges
     return window
