@@ -1,27 +1,36 @@
 """Shared routes that expose the plugin registry and summaries."""
 
 import asyncio
+import contextlib
+import contextvars
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import threading
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 from pydantic_core import to_jsonable_python
 from sqlmodel import Session
 
-from lifeboard.core.db import get_engine
+from lifeboard.core.db import get_summary_engine
 from lifeboard.core.plugin import Ctx, DateRange, ServerPlugin, Summary
 from lifeboard.core.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
 SUMMARY_TIMEOUT_S = 5.0
-# Own pool so a hung plugin thread cannot starve anything else.
-_EXECUTOR = ThreadPoolExecutor(max_workers=32, thread_name_prefix="summary")
+
+# Plugin id -> future of the summary still running for it (at most one per plugin).
+_inflight: dict[str, asyncio.Future[Summary]] = {}
+_inflight_lock = threading.Lock()
+
+
+def reset_inflight() -> None:
+    with _inflight_lock:
+        _inflight.clear()
 
 
 def _utc(value: datetime) -> datetime:
@@ -35,23 +44,61 @@ def _range_error(loc: str, msg: str, value: str) -> RequestValidationError:
     )
 
 
-class _PluginCancelled(Exception):
-    """A plugin raised CancelledError; reported as an ordinary failure."""
+class PluginFailed(Exception):
+    """summary() raised; BaseExceptions (SystemExit, CancelledError, ...) end up here too."""
 
 
 def _run_plugin(plugin: ServerPlugin, window: DateRange, settings: Settings) -> Summary:
-    # Worker thread: own event loop and own session per plugin.
-    session = Session(get_engine())
+    # Worker thread: own event loop and own read-only session per call.
     try:
-        return asyncio.run(plugin.summary(Ctx(session=session, settings=settings), window))
-    except asyncio.CancelledError as exc:
-        session.rollback()
-        raise _PluginCancelled from exc
-    except BaseException:
-        session.rollback()
-        raise
-    finally:
-        session.close()
+        session = Session(get_summary_engine())
+        try:
+            return asyncio.run(plugin.summary(Ctx(session=session, settings=settings), window))
+        finally:
+            session.rollback()
+            session.close()
+    except BaseException as exc:
+        raise PluginFailed(type(exc).__name__) from exc
+
+
+def _start(
+    plugin: ServerPlugin, window: DateRange, settings: Settings
+) -> asyncio.Future[Summary] | None:
+    """Start summary() on a daemon thread; None if the plugin's previous call still runs."""
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future[Summary] = loop.create_future()
+    with _inflight_lock:
+        if plugin.id in _inflight:
+            return None
+        _inflight[plugin.id] = fut
+
+    def settle(result: Summary | None, error: BaseException | None) -> None:
+        if fut.done():
+            return
+        if error is None:
+            fut.set_result(result)
+        else:
+            fut.set_exception(error)
+
+    def worker() -> None:
+        result, error = None, None
+        try:
+            result = _run_plugin(plugin, window, settings)
+        except BaseException as exc:
+            error = exc
+        # Clear before handing back, so the next request can start a new call.
+        with _inflight_lock:
+            if _inflight.get(plugin.id) is fut:
+                del _inflight[plugin.id]
+        # RuntimeError: the loop has closed (shutdown) and nobody is waiting.
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(settle, result, error)
+
+    context = contextvars.copy_context()
+    threading.Thread(
+        target=context.run, args=(worker,), name=f"summary-{plugin.id}", daemon=True
+    ).start()
+    return fut
 
 
 class PluginInfo(BaseModel):
@@ -67,7 +114,7 @@ class SummaryOk(BaseModel):
 
 class SummaryError(BaseModel):
     status: Literal["error"]
-    kind: Literal["failed", "timeout", "invalid"]
+    kind: Literal["failed", "timeout", "invalid", "busy"]
     error: str
 
 
@@ -77,6 +124,24 @@ SummaryResult = Annotated[SummaryOk | SummaryError, Field(discriminator="status"
 class Summaries(BaseModel):
     range: DateRange
     results: dict[str, SummaryResult]
+
+
+def _iso_only(value: object) -> object:
+    # Pydantic would read a bare number as a Unix timestamp.
+    try:
+        float(str(value))
+    except ValueError:
+        return value
+    raise ValueError("expected an ISO-8601 datetime, not a number")
+
+
+QueryDatetime = Annotated[datetime | None, BeforeValidator(_iso_only)]
+
+
+def _finite_int(text: str) -> int:
+    value = int(text)
+    float(value)  # OverflowError if a JS double can't hold it
+    return value
 
 
 def _window(start: datetime | None, end: datetime | None) -> DateRange:
@@ -106,18 +171,18 @@ def build_router(plugins: list[ServerPlugin]) -> APIRouter:
     @router.get("/api/summaries", response_model=Summaries)
     async def summaries(
         settings: Annotated[Settings, Depends(get_settings)],
-        start: datetime | None = None,
-        end: datetime | None = None,
+        start: QueryDatetime = None,
+        end: QueryDatetime = None,
     ) -> Summaries:
         window = _window(start, end)
-        loop = asyncio.get_running_loop()
 
         async def run(plugin: ServerPlugin) -> SummaryOk | SummaryError:
+            fut = _start(plugin, window, settings)
+            if fut is None:
+                logger.warning("summary still running for plugin %s", plugin.id)
+                return SummaryError(status="error", kind="busy", error="Summary still running")
             try:
-                summary = await asyncio.wait_for(
-                    loop.run_in_executor(_EXECUTOR, _run_plugin, plugin, window, settings),
-                    timeout=SUMMARY_TIMEOUT_S,
-                )
+                summary = await asyncio.wait_for(asyncio.shield(fut), SUMMARY_TIMEOUT_S)
             except TimeoutError:
                 logger.warning("summary timed out for plugin %s", plugin.id)
                 return SummaryError(status="error", kind="timeout", error="Summary timed out")
@@ -127,7 +192,8 @@ def build_router(plugins: list[ServerPlugin]) -> APIRouter:
             try:
                 ok = SummaryOk(status="ok", summary=Summary.model_validate(summary))
                 # Fail here, not while serialising; NaN/inf are not valid JSON.
-                json.dumps(ok.model_dump(), allow_nan=False, default=to_jsonable_python)
+                dumped = json.dumps(ok.model_dump(), allow_nan=False, default=to_jsonable_python)
+                json.loads(dumped, parse_int=_finite_int)
             except Exception:
                 logger.exception("summary returned invalid data for plugin %s", plugin.id)
                 return SummaryError(

@@ -47,12 +47,20 @@ def validate_plugins(plugins: list[ServerPlugin]) -> None:
             tables.add(name)
 
 
-def validate_metadata(metadata: MetaData, plugin_ids: set[str]) -> None:
-    """Every table Alembic would create must be core-owned or carry a plugin prefix."""
+def validate_metadata(metadata: MetaData, plugins: list[ServerPlugin]) -> None:
+    """Every table Alembic would create is core-owned or listed by the plugin its prefix names."""
+    owned: dict[str, set[str]] = {}
+    for plugin in plugins:
+        owned.setdefault(plugin.id, set()).update(
+            getattr(table, "__tablename__", "") for table in plugin.tables
+        )
     for name in metadata.tables:
         if name in CORE_TABLES:
             continue
-        if not any(name.startswith(f"{pid}_") for pid in plugin_ids):
+        prefix, sep, _ = name.partition("_")
+        if not sep or prefix not in owned:
             raise PluginRegistryError(
                 f"table {name!r} is not core-owned and has no registered plugin prefix"
             )
+        if name not in owned[prefix]:
+            raise PluginRegistryError(f"table {name!r} is not listed in plugin {prefix!r} tables")

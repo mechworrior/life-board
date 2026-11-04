@@ -23,9 +23,7 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     plugins = registry.PLUGINS if plugins is None else plugins
     registry.validate_plugins(plugins)
     # Importing the registry loads every real plugin's tables into the metadata.
-    registry.validate_metadata(
-        SQLModel.metadata, {p.id for p in plugins} | {p.id for p in registry.PLUGINS}
-    )
+    registry.validate_metadata(SQLModel.metadata, [*plugins, *registry.PLUGINS])
     app = FastAPI(title="Life-Board", version="0.1.0")
     app.add_middleware(ApiHttpMiddleware)
 
