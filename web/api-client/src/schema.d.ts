@@ -38,7 +38,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/library/items/{item_id}": {
+    "/api/library/check-owned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Check Owned
+         * @description Is this book already owned, lent or wanted?
+         */
+        get: operations["get_check_owned_api_library_check_owned_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Collections
+         * @description Live collections ordered by sort_order, then name.
+         */
+        get: operations["list_collections_api_library_collections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/collections/{collection_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -46,6 +86,50 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /**
+         * Put Collection
+         * @description Idempotent last-write-wins upsert of one collection.
+         */
+        put: operations["put_collection_api_library_collections__collection_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Items
+         * @description Items matching the filters, ordered by series, volume and title.
+         */
+        get: operations["list_items_api_library_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Item
+         * @description One item, deleted or not.
+         */
+        get: operations["get_item_api_library_items__item_id__get"];
         /**
          * Put Item
          * @description Idempotent last-write-wins upsert of one item.
@@ -70,6 +154,26 @@ export interface paths {
          * @description Look up an ISBN in NDL without touching any item.
          */
         get: operations["get_lookup_api_library_lookup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/series-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Series Status
+         * @description Owned volumes of a series and the gaps below the highest.
+         */
+        get: operations["get_series_status_api_library_series_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -171,6 +275,16 @@ export interface components {
             /** Title Yomi */
             title_yomi?: string | null;
         };
+        /** CheckOwnedResponse */
+        CheckOwnedResponse: {
+            /** Items */
+            items: components["schemas"]["LibraryItemOut"][];
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "owned" | "different_edition" | "lent" | "wishlist" | "not_found";
+        };
         /** Creator */
         Creator: {
             /** Name */
@@ -213,6 +327,66 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /**
+         * LibraryCollectionIn
+         * @description Body of PUT /collections/{id}.
+         */
+        LibraryCollectionIn: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Deleted At */
+            deleted_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** LibraryCollectionList */
+        LibraryCollectionList: {
+            /** Collections */
+            collections: components["schemas"]["LibraryCollectionOut"][];
+        };
+        /** LibraryCollectionOut */
+        LibraryCollectionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Deleted At */
+            deleted_at: string | null;
+            /** Description */
+            description: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Received At
+             * Format: date-time
+             */
+            received_at: string;
+            /** Sort Order */
+            sort_order: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * LibraryItemIn
@@ -275,6 +449,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** LibraryItemList */
+        LibraryItemList: {
+            /** Items */
+            items: components["schemas"]["LibraryItemOut"][];
         };
         /** LibraryItemOut */
         LibraryItemOut: {
@@ -370,6 +549,19 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** SeriesStatus */
+        SeriesStatus: {
+            /** Gaps */
+            gaps: number[];
+            /** Highest */
+            highest: number | null;
+            /** Other Volumes */
+            other_volumes: string[];
+            /** Owned Volumes */
+            owned_volumes: number[];
+            /** Series */
+            series: string;
         };
         /** Summaries */
         Summaries: {
@@ -477,6 +669,161 @@ export interface operations {
             };
         };
     };
+    get_check_owned_api_library_check_owned_get: {
+        parameters: {
+            query?: {
+                isbn?: string | null;
+                title?: string | null;
+                creator?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckOwnedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_collections_api_library_collections_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryCollectionList"];
+                };
+            };
+        };
+    };
+    put_collection_api_library_collections__collection_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryCollectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryCollectionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_items_api_library_items_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                status?: ("owned" | "wishlist" | "lent" | "gone") | null;
+                collection_id?: string | null;
+                series?: string | null;
+                updated_since?: string | null;
+                include_deleted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryItemList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_item_api_library_items__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     put_item_api_library_items__item_id__put: {
         parameters: {
             query?: never;
@@ -530,6 +877,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LookupResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_series_status_api_library_series_status_get: {
+        parameters: {
+            query: {
+                series: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesStatus"];
                 };
             };
             /** @description Validation Error */
