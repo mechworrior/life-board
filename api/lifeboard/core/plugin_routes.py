@@ -1,13 +1,16 @@
 """Shared routes that expose the plugin registry and summaries."""
 
 import asyncio
+import concurrent.futures
 import contextlib
 import contextvars
 import json
 import logging
 import threading
+import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.exceptions import RequestValidationError
@@ -22,9 +25,27 @@ from lifeboard.core.settings import Settings, get_settings
 logger = logging.getLogger(__name__)
 
 SUMMARY_TIMEOUT_S = 5.0
+# Largest integer a JS number holds exactly (Number.MAX_SAFE_INTEGER).
+MAX_SAFE_INT = 2**53 - 1
 
-# Plugin id -> future of the summary still running for it (at most one per plugin).
-_inflight: dict[str, asyncio.Future[Summary]] = {}
+# (start, end) as requested; None is the default range.
+_Key = tuple[datetime | None, datetime | None]
+
+
+@dataclass
+class _Call:
+    """One summary() call; its future resolves to plain JSON data from the worker thread."""
+
+    future: concurrent.futures.Future[dict[str, Any]]
+    started: float  # time.monotonic()
+    key: _Key
+
+    def deadline(self) -> float:
+        return self.started + SUMMARY_TIMEOUT_S
+
+
+# Plugin id -> the summary call still running for it (at most one per plugin).
+_inflight: dict[str, _Call] = {}
 _inflight_lock = threading.Lock()
 
 
@@ -48,57 +69,97 @@ class PluginFailed(Exception):
     """summary() raised; BaseExceptions (SystemExit, CancelledError, ...) end up here too."""
 
 
-def _run_plugin(plugin: ServerPlugin, window: DateRange, settings: Settings) -> Summary:
+class PluginInvalid(Exception):
+    """summary() returned something that is not a finite, JSON-safe Summary."""
+
+
+def _safe_int(text: str) -> int:
+    value = int(text)
+    if abs(value) > MAX_SAFE_INT:
+        raise ValueError("integer too large for a JS number")
+    return value
+
+
+def _plain(summary: object) -> dict[str, Any]:
+    """Validate and round-trip through JSON, so only plain data leaves the worker."""
+    try:
+        dumped = Summary.model_validate(summary).model_dump()
+        # Python-mode dump: the JSON mode would turn NaN/inf into null instead of failing.
+        text = json.dumps(dumped, allow_nan=False, default=to_jsonable_python)
+        return json.loads(text, parse_int=_safe_int)
+    except BaseException as exc:
+        raise PluginInvalid(type(exc).__name__) from exc
+
+
+def _run_plugin(plugin: ServerPlugin, window: DateRange, settings: Settings) -> dict[str, Any]:
     # Worker thread: own event loop and own read-only session per call.
     try:
         session = Session(get_summary_engine())
         try:
-            return asyncio.run(plugin.summary(Ctx(session=session, settings=settings), window))
+            summary = asyncio.run(plugin.summary(Ctx(session=session, settings=settings), window))
+            # Before the rollback expires any ORM objects the summary holds.
+            return _plain(summary)
         finally:
             session.rollback()
             session.close()
+    except PluginInvalid:
+        raise
     except BaseException as exc:
         raise PluginFailed(type(exc).__name__) from exc
 
 
-def _start(
-    plugin: ServerPlugin, window: DateRange, settings: Settings
-) -> asyncio.Future[Summary] | None:
-    """Start summary() on a daemon thread; None if the plugin's previous call still runs."""
-    loop = asyncio.get_running_loop()
-    fut: asyncio.Future[Summary] = loop.create_future()
+def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: Exception | None):
+    # Clear before settling, so the next request starts a new call.
     with _inflight_lock:
-        if plugin.id in _inflight:
-            return None
-        _inflight[plugin.id] = fut
-
-    def settle(result: Summary | None, error: BaseException | None) -> None:
-        if fut.done():
-            return
+        if _inflight.get(plugin_id) is call:
+            del _inflight[plugin_id]
+    if error is not None:
+        late = time.monotonic() > call.deadline()
+        what = "returned invalid data" if isinstance(error, PluginInvalid) else "failed"
+        logger.log(
+            logging.WARNING if late else logging.ERROR,
+            "summary %s for plugin %s%s: %s",
+            what,
+            plugin_id,
+            " after its deadline" if late else "",
+            error,
+            exc_info=error,
+        )
+    with contextlib.suppress(concurrent.futures.InvalidStateError):
         if error is None:
-            fut.set_result(result)
+            call.future.set_result(result)
         else:
-            fut.set_exception(error)
+            call.future.set_exception(error)
+
+
+def _acquire(
+    plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
+) -> tuple[_Call, bool]:
+    """The plugin's in-flight call, or a new one on a daemon thread (True if new)."""
+    with _inflight_lock:
+        call = _inflight.get(plugin.id)
+        if call is not None:
+            return call, False
+        call = _Call(concurrent.futures.Future(), time.monotonic(), key)
+        _inflight[plugin.id] = call
 
     def worker() -> None:
-        result, error = None, None
         try:
-            result = _run_plugin(plugin, window, settings)
-        except BaseException as exc:
-            error = exc
-        # Clear before handing back, so the next request can start a new call.
-        with _inflight_lock:
-            if _inflight.get(plugin.id) is fut:
-                del _inflight[plugin.id]
-        # RuntimeError: the loop has closed (shutdown) and nobody is waiting.
-        with contextlib.suppress(RuntimeError):
-            loop.call_soon_threadsafe(settle, result, error)
+            _finish(plugin.id, call, _run_plugin(plugin, window, settings), None)
+        except Exception as exc:  # PluginFailed or PluginInvalid
+            _finish(plugin.id, call, None, exc)
 
     context = contextvars.copy_context()
-    threading.Thread(
+    thread = threading.Thread(
         target=context.run, args=(worker,), name=f"summary-{plugin.id}", daemon=True
-    ).start()
-    return fut
+    )
+    try:
+        thread.start()
+    except Exception as exc:
+        failed = PluginFailed(type(exc).__name__)
+        failed.__cause__ = exc
+        _finish(plugin.id, call, None, failed)
+    return call, True
 
 
 class PluginInfo(BaseModel):
@@ -126,6 +187,50 @@ class Summaries(BaseModel):
     results: dict[str, SummaryResult]
 
 
+_ERRORS = {
+    "failed": "Summary failed",
+    "timeout": "Summary timed out",
+    "invalid": "Summary returned invalid data",
+    "busy": "Summary still running",
+}
+
+
+def _error(kind: Literal["failed", "timeout", "invalid", "busy"]) -> SummaryError:
+    return SummaryError(status="error", kind=kind, error=_ERRORS[kind])
+
+
+async def _summarise(
+    plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
+) -> SummaryOk | SummaryError:
+    deadline = time.monotonic() + SUMMARY_TIMEOUT_S
+    while True:
+        call, started = _acquire(plugin, key, window, settings)
+        done = call.future.done()
+        if not (started or done) and time.monotonic() >= call.deadline():
+            logger.warning("summary still running for plugin %s", plugin.id)
+            return _error("busy")
+        # Join the running call; shield it so one waiter's timeout or disconnect cancels
+        # only that waiter. wrap_future also bridges a call started on another event loop.
+        waiter = asyncio.shield(asyncio.wrap_future(call.future))
+        try:
+            remaining = min(deadline, call.deadline()) - time.monotonic()
+            data = await asyncio.wait_for(waiter, None if done else remaining)
+        except TimeoutError:
+            logger.warning("summary timed out for plugin %s", plugin.id)
+            return _error("timeout")
+        except Exception as exc:  # already logged by the worker
+            if call.key != key:
+                continue
+            return _error("invalid" if isinstance(exc, PluginInvalid) else "failed")
+        if call.key != key:
+            continue  # that call was for another range; now start ours
+        try:
+            return SummaryOk.model_validate({"status": "ok", "summary": data})
+        except Exception:
+            logger.exception("summary returned invalid data for plugin %s", plugin.id)
+            return _error("invalid")
+
+
 def _iso_only(value: object) -> object:
     # Pydantic would read a bare number as a Unix timestamp.
     try:
@@ -136,12 +241,6 @@ def _iso_only(value: object) -> object:
 
 
 QueryDatetime = Annotated[datetime | None, BeforeValidator(_iso_only)]
-
-
-def _finite_int(text: str) -> int:
-    value = int(text)
-    float(value)  # OverflowError if a JS double can't hold it
-    return value
 
 
 def _window(start: datetime | None, end: datetime | None) -> DateRange:
@@ -175,33 +274,8 @@ def build_router(plugins: list[ServerPlugin]) -> APIRouter:
         end: QueryDatetime = None,
     ) -> Summaries:
         window = _window(start, end)
-
-        async def run(plugin: ServerPlugin) -> SummaryOk | SummaryError:
-            fut = _start(plugin, window, settings)
-            if fut is None:
-                logger.warning("summary still running for plugin %s", plugin.id)
-                return SummaryError(status="error", kind="busy", error="Summary still running")
-            try:
-                summary = await asyncio.wait_for(asyncio.shield(fut), SUMMARY_TIMEOUT_S)
-            except TimeoutError:
-                logger.warning("summary timed out for plugin %s", plugin.id)
-                return SummaryError(status="error", kind="timeout", error="Summary timed out")
-            except Exception:
-                logger.exception("summary failed for plugin %s", plugin.id)
-                return SummaryError(status="error", kind="failed", error="Summary failed")
-            try:
-                ok = SummaryOk(status="ok", summary=Summary.model_validate(summary))
-                # Fail here, not while serialising; NaN/inf are not valid JSON.
-                dumped = json.dumps(ok.model_dump(), allow_nan=False, default=to_jsonable_python)
-                json.loads(dumped, parse_int=_finite_int)
-            except Exception:
-                logger.exception("summary returned invalid data for plugin %s", plugin.id)
-                return SummaryError(
-                    status="error", kind="invalid", error="Summary returned invalid data"
-                )
-            return ok
-
-        results = await asyncio.gather(*(run(p) for p in plugins))
+        key = (window.start if start else None, window.end if end else None)
+        results = await asyncio.gather(*(_summarise(p, key, window, settings) for p in plugins))
         return Summaries(
             range=window, results={p.id: r for p, r in zip(plugins, results, strict=True)}
         )

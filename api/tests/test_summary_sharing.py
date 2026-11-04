@@ -1,0 +1,153 @@
+"""Concurrent requests share the one in-flight summary call per plugin."""
+
+import asyncio
+import threading
+import time
+from collections.abc import Iterator
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from lifeboard.core import plugin_routes
+from lifeboard.core.plugin import DateRange, Summary
+from lifeboard.main import create_app
+from tests.fakes import FakePlugin
+
+
+@pytest.fixture
+def gate() -> Iterator[threading.Event]:
+    event = threading.Event()
+    yield event
+    event.set()
+
+
+def _slow(seconds: float, calls: list[int], fail: bool = False):
+    async def slow(_: DateRange) -> Summary:
+        calls.append(1)
+        time.sleep(seconds)
+        if fail:
+            raise RuntimeError("boom")
+        return Summary(metrics={"n": len(calls)})
+
+    return slow
+
+
+async def _gather(app, n: int) -> list[httpx.Response]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        return await asyncio.gather(*(client.get("/api/summaries") for _ in range(n)))
+
+
+@pytest.mark.parametrize("n", [2, 50])
+def test_concurrent_requests_on_one_loop_share_the_call(n: int) -> None:
+    calls: list[int] = []
+    app = create_app([FakePlugin("aa", handler=_slow(0.3, calls))])
+    responses = asyncio.run(_gather(app, n))
+    results = [r.json()["results"]["aa"] for r in responses]
+    assert [r["status"] for r in results] == ["ok"] * n
+    assert {r["summary"]["metrics"]["n"] for r in results} == {1}
+    assert len(calls) == 1
+
+
+def test_concurrent_requests_across_loops_share_the_call() -> None:
+    calls: list[int] = []
+    app = create_app([FakePlugin("aa", handler=_slow(0.3, calls))])
+    out: list[dict] = []
+
+    def hit() -> None:
+        out.append(TestClient(app).get("/api/summaries").json()["results"]["aa"])
+
+    threads = [threading.Thread(target=hit) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    assert [r["status"] for r in out] == ["ok"] * 8
+    assert len(calls) == 1
+
+
+def test_sequential_requests_each_call_the_plugin() -> None:
+    calls: list[int] = []
+    client = TestClient(create_app([FakePlugin("aa", handler=_slow(0.05, calls))]))
+    for _ in range(3):
+        assert client.get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
+    assert len(calls) == 3
+
+
+def test_request_for_another_range_runs_its_own_call() -> None:
+    calls: list[int] = []
+    plugin = FakePlugin("aa", handler=_slow(0.3, calls))
+    app = create_app([plugin])
+    week = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-08T00:00:00Z"}
+
+    async def run() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            return await asyncio.gather(
+                client.get("/api/summaries"),
+                client.get("/api/summaries", params=week),
+                client.get("/api/summaries", params=week),
+            )
+
+    responses = asyncio.run(run())
+    assert [r.json()["results"]["aa"]["status"] for r in responses] == ["ok"] * 3
+    assert len(calls) == 2
+    assert [r.start.isoformat() for r in plugin.ranges].count("2026-01-01T00:00:00+00:00") == 1
+    week_metrics = {r.json()["results"]["aa"]["summary"]["metrics"]["n"] for r in responses[1:]}
+    assert week_metrics == {2}
+
+
+def test_shared_failure_reaches_every_waiter() -> None:
+    calls: list[int] = []
+    app = create_app([FakePlugin("aa", handler=_slow(0.3, calls, fail=True))])
+    responses = asyncio.run(_gather(app, 3))
+    assert [r.json()["results"]["aa"]["kind"] for r in responses] == ["failed"] * 3
+    assert len(calls) == 1
+
+
+def test_joiner_of_a_hung_call_times_out_at_its_deadline(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    async def hang(_: DateRange) -> Summary:
+        gate.wait()
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.4)
+    app = create_app([FakePlugin("aa", handler=hang)])
+
+    async def staggered() -> tuple[list[str], float]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            first = asyncio.create_task(client.get("/api/summaries"))
+            await asyncio.sleep(0.2)
+            started = time.monotonic()
+            second = await client.get("/api/summaries")
+            elapsed = time.monotonic() - started
+            kinds = [(await first).json()["results"]["aa"]["kind"]]
+            kinds.append(second.json()["results"]["aa"]["kind"])
+            third = await client.get("/api/summaries")
+            kinds.append(third.json()["results"]["aa"]["kind"])
+            return kinds, elapsed
+
+    kinds, elapsed = asyncio.run(staggered())
+    # The joiner waits only for what is left of the call's deadline, then the call is overdue.
+    assert kinds == ["timeout", "timeout", "busy"]
+    assert elapsed < 0.4
+
+
+def test_cancelled_waiter_does_not_cancel_the_shared_call() -> None:
+    calls: list[int] = []
+    app = create_app([FakePlugin("aa", handler=_slow(0.4, calls))])
+
+    async def run() -> dict:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            first = asyncio.create_task(client.get("/api/summaries"))
+            second = asyncio.create_task(client.get("/api/summaries"))
+            await asyncio.sleep(0.1)
+            first.cancel()  # e.g. the client disconnected
+            return (await second).json()["results"]["aa"]
+
+    assert asyncio.run(run())["status"] == "ok"
+    assert len(calls) == 1
