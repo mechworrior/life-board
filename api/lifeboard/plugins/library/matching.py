@@ -17,6 +17,7 @@ from lifeboard.plugins.library.models import (
 )
 from lifeboard.plugins.library.ndl import parse_opensearch
 from lifeboard.plugins.library.normalize import (
+    MAX_VOLUME,
     normalize_isbn,
     normalize_name,
     normalize_text,
@@ -26,8 +27,10 @@ from lifeboard.plugins.library.normalize import (
 
 Verdict = Literal["owned", "different_edition", "lent", "wishlist", "not_found"]
 
+# A trailing number counts as a volume only when set apart: space, 第N巻 / N巻, or parens.
 _TRAILING_VOLUME = re.compile(
-    r"^(?P<series>.+?)\s*(?:[(（](?P<paren>\d+)[)）]|第?(?P<num>\d+)巻?)$"
+    r"^(?P<series>.+?)(?:\s*\((?P<paren>\d{1,4})\)|\s*第(?P<dai>\d{1,4})巻?"
+    r"|\s*(?P<kan>\d{1,4})巻|\s+(?P<ws>\d{1,4}))$"
 )
 
 
@@ -74,7 +77,8 @@ def _split_title_volume(title: str) -> tuple[str, int] | None:
     m = _TRAILING_VOLUME.match(unicodedata.normalize("NFKC", title).strip())
     if not m:
         return None
-    return m["series"], int(m["paren"] or m["num"])
+    vol = int(m["paren"] or m["dai"] or m["kan"] or m["ws"])
+    return (m["series"], vol) if vol <= MAX_VOLUME else None
 
 
 def _text_fields(item: LibraryItem) -> list[str]:
@@ -116,6 +120,8 @@ def check_owned(
 ) -> CheckOwnedResult:
     """Decide whether a book is already owned, lent, wanted or unknown."""
     live = [i for i in items if i.deleted_at is None and i.status in ("owned", "lent", "wishlist")]
+    title = title if title and normalize_text(title) else None
+    creator = creator if creator and normalize_name(creator) else None
     isbn13 = normalize_isbn(isbn) if isbn else None
 
     if isbn13:
@@ -137,7 +143,7 @@ def check_owned(
             and parse_volume(idx) == vol
         ]
         if found:
-            if isbn13:
+            if isbn13 and any(i.status != "wishlist" for i in found):
                 return CheckOwnedResult(verdict="different_edition", matches=[i.id for i in found])
             return _status_verdict(found)
 

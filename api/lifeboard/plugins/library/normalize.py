@@ -42,7 +42,15 @@ def normalize_isbn(s: str) -> str | None:
     return None
 
 
+_VOLUME_NUMBER = r"第?(\d{1,4})巻?"
+_VOLUME = re.compile(rf"^(?:\(\s*{_VOLUME_NUMBER}\s*\)|{_VOLUME_NUMBER})$")
+MAX_VOLUME = 999
+
+
 def parse_volume(s: str) -> int | None:
-    """Integer volume number from strings like "24", "第24巻" or "(24)"."""
-    m = re.search(r"\d+", unicodedata.normalize("NFKC", s))
-    return int(m.group()) if m else None
+    """Volume number of an index that is only a number: "24", "第24巻" or "(24)", up to 999."""
+    m = _VOLUME.match(unicodedata.normalize("NFKC", s).strip())
+    if not m:
+        return None
+    n = int(m.group(1) or m.group(2))
+    return n if n <= MAX_VOLUME else None

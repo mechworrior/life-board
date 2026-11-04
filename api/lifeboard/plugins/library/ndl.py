@@ -197,6 +197,7 @@ async def lookup(session: Session, client: NdlClient, isbn13: str) -> LookupResu
         record = parse_opensearch(cached.raw, isbn13)
         if record is not None:
             return _result(isbn13, record)
+    session.rollback()  # no transaction open across the network call
     try:
         raw = await client.fetch_isbn(isbn13)
         record = parse_opensearch(raw, isbn13)
@@ -216,18 +217,27 @@ async def lookup(session: Session, client: NdlClient, isbn13: str) -> LookupResu
 
 async def retry_pending(session: Session, client: NdlClient) -> int:
     """Fill metadata for live items whose lookup is pending; returns how many resolved."""
-    stmt = select(LibraryItem.id).where(
+    stmt = select(LibraryItem.id, LibraryItem.isbn13).where(
         col(LibraryItem.metadata_pending).is_(True),
         col(LibraryItem.deleted_at).is_(None),
         col(LibraryItem.isbn13).is_not(None),
     )
+    pending = [(item_id, isbn) for item_id, isbn in session.exec(stmt) if isbn]
+    session.rollback()
     resolved = 0
-    for item_id in list(session.exec(stmt)):
-        item = session.get(LibraryItem, item_id)
-        if item is None or not item.isbn13:
-            continue
-        result = await lookup(session, client, item.isbn13)
+    for item_id, isbn13 in pending:
+        result = await lookup(session, client, isbn13)
         if result.status != "found":
+            continue
+        # Re-read after the await: the item may have changed while we fetched.
+        item = session.get(LibraryItem, item_id, populate_existing=True)
+        if (
+            item is None
+            or item.isbn13 != isbn13
+            or not item.metadata_pending
+            or item.deleted_at is not None
+        ):
+            session.rollback()
             continue
         item.lookup_metadata = result.metadata
         item.metadata_source = "ndl"
@@ -235,6 +245,6 @@ async def retry_pending(session: Session, client: NdlClient) -> int:
         item.metadata_pending = False
         session.add(item)
         index_item(session, item)
+        session.commit()
         resolved += 1
-    session.commit()
     return resolved

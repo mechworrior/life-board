@@ -64,3 +64,15 @@ def test_normalize_isbn10_with_x_check_digit() -> None:
 )
 def test_parse_volume(raw: str, expected: int | None) -> None:
     assert parse_volume(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw", ["2024年版", "99999999", "1000", "上巻", "2巻目", "Vol.3", "3 4", "(24", "1Q84"]
+)
+def test_parse_volume_rejects_non_volume_indexes(raw: str) -> None:
+    assert parse_volume(raw) is None
+
+
+def test_parse_volume_accepts_up_to_999() -> None:
+    assert parse_volume("999") == 999
+    assert parse_volume("（007）") == 7

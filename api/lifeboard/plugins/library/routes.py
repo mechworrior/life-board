@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, delete, select
 
 from lifeboard.core.db import get_session
@@ -33,7 +34,12 @@ from lifeboard.plugins.library.models import (
     to_out,
 )
 from lifeboard.plugins.library.ndl import NdlClient, get_ndl_client, lookup, parse_opensearch
-from lifeboard.plugins.library.normalize import normalize_isbn, normalize_text, parse_volume
+from lifeboard.plugins.library.normalize import (
+    normalize_isbn,
+    normalize_name,
+    normalize_text,
+    parse_volume,
+)
 from lifeboard.plugins.library.retry_job import lifespan
 
 router = APIRouter(lifespan=lifespan)
@@ -74,6 +80,17 @@ def _fill_lookup(session: Session, row: LibraryItem) -> None:
 def put_item(item_id: uuid.UUID, body: LibraryItemIn, session: SessionDep) -> LibraryItemOut:
     """Idempotent last-write-wins upsert of one item."""
     isbn = _clean_isbn(body.isbn13)
+    try:
+        return _upsert_item(item_id, body, isbn, session)
+    except IntegrityError:
+        # A concurrent first PUT of the same id won; redo against its row.
+        session.rollback()
+        return _upsert_item(item_id, body, isbn, session)
+
+
+def _upsert_item(
+    item_id: uuid.UUID, body: LibraryItemIn, isbn: str | None, session: Session
+) -> LibraryItemOut:
     key = str(item_id)
     row = session.get(LibraryItem, key)
     if row is not None and body.updated_at <= row.updated_at:
@@ -246,8 +263,8 @@ def get_check_owned(
 ) -> CheckOwnedResponse:
     """Is this book already owned, lent or wanted?"""
     isbn13 = _clean_isbn(isbn)
-    title = (title or "").strip() or None
-    creator = (creator or "").strip() or None
+    title = title if title and normalize_text(title) else None
+    creator = creator if creator and normalize_name(creator) else None
     if not (isbn13 or title or creator):
         raise HTTPException(status_code=422, detail="give an isbn, title or creator")
     return check_owned_response(session, isbn=isbn13, title=title, creator=creator)

@@ -166,3 +166,38 @@ def test_tools_over_database(library_session, ndl_xml) -> None:
     )
     assert status.owned_volumes == [1, 24]
     assert status.gaps == list(range(2, 24))
+
+
+def test_series_status_ignores_non_volume_indexes() -> None:
+    items = [
+        _item("a", series="Almanac", series_index="2024年版"),
+        _item("b", series="Almanac", series_index="99999999"),
+        _item("c", series="Almanac", series_index="2"),
+    ]
+    status = series_status(items, "Almanac")
+    assert status.owned_volumes == [2]
+    assert status.gaps == [1]
+    assert status.other_volumes == ["2024年版", "99999999"]
+
+
+def test_title_normalizing_to_nothing_is_not_given() -> None:
+    items = [_item("a", title="Dune")]
+    assert check_owned(items, title="・").verdict == "not_found"
+    assert check_owned(items, creator=" ・ ").verdict == "not_found"
+    assert check_owned(items, title="・", creator="Dune").verdict == "not_found"
+
+
+def test_title_with_embedded_number_is_not_split() -> None:
+    items = [_item("a", title="Other", series="1Q", series_index="84")]
+    assert check_owned(items, title="1Q84").verdict == "not_found"
+    assert check_owned(items, title="1Q 84").verdict == "owned"
+    assert check_owned(items, title="1Q第84巻").verdict == "owned"
+    assert check_owned(items, title="1Q（84）").verdict == "owned"
+
+
+def test_wishlist_copy_of_another_edition_is_wishlist() -> None:
+    wish = _item("w", "wishlist", series="S", series_index="3")
+    assert check_owned([wish], isbn=EXPANSION, series="S", volume=3).verdict == "wishlist"
+    lent = _item("l", "lent", series="S", series_index="3")
+    result = check_owned([wish, lent], isbn=EXPANSION, series="S", volume=3)
+    assert result.verdict == "different_edition"

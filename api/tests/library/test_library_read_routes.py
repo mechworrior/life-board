@@ -252,3 +252,9 @@ def test_series_status_gaps(client) -> None:
     assert client.get("/api/library/series-status").status_code == 422
     empty = client.get("/api/library/series-status", params={"series": "none"}).json()
     assert empty["owned_volumes"] == [] and empty["highest"] is None
+
+
+def test_check_owned_empty_after_normalizing_is_422(client) -> None:
+    _add(client, title="Dune")
+    assert _check(client, title="・").status_code == 422
+    assert _check(client, creator="・", title=" ").status_code == 422

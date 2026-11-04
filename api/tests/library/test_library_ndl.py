@@ -1,9 +1,12 @@
 import asyncio
+import sqlite3
+import uuid
 from datetime import UTC, datetime
 
 import httpx
 from sqlmodel import select
 
+from lifeboard.core.settings import get_settings
 from lifeboard.plugins.library.models import (
     Creator,
     LibraryItem,
@@ -175,3 +178,72 @@ def test_retry_pending_fills_metadata_only(library_session, make_ndl_client) -> 
         other = library_session.get(LibraryItem, item_id)
         assert other is not None
         assert other.metadata_pending is True
+
+
+def _put_via_other_session(item_id: str, isbn: str, minutes: int) -> None:
+    from datetime import timedelta
+
+    from sqlmodel import Session
+
+    from lifeboard.core.db import get_engine
+    from lifeboard.plugins.library.models import LibraryItemIn
+    from lifeboard.plugins.library.routes import put_item
+
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    body = LibraryItemIn(
+        status="owned",
+        title="My Title",
+        isbn13=isbn,
+        created_at=t0,
+        updated_at=t0 + timedelta(minutes=minutes),
+    )
+    with Session(get_engine()) as other:
+        put_item(uuid.UUID(item_id), body, other)
+
+
+def test_retry_pending_skips_item_whose_isbn_changed_during_fetch(
+    library_session, make_ndl_client, ndl_xml
+) -> None:
+    item_id = str(uuid.uuid4())
+    library_session.add(_item(item_id, VOL22))
+    library_session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        isbn = request.url.params["isbn"]
+        if isbn == VOL22:
+            _put_via_other_session(item_id, NONE, 5)
+        return httpx.Response(200, text=ndl_xml(isbn))
+
+    resolved = asyncio.run(retry_pending(library_session, make_ndl_client(handler)))
+    assert resolved == 0
+    row = library_session.get(LibraryItem, item_id, populate_existing=True)
+    assert row is not None
+    assert row.isbn13 == NONE
+    assert row.metadata_pending is True
+    assert row.lookup_metadata is None
+
+
+def test_retry_pending_holds_no_write_lock_while_fetching(
+    library_session, make_ndl_client, ndl_xml
+) -> None:
+    ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    library_session.add(_item(ids[0], VOL22))
+    library_session.add(_item(ids[1], SHANGRILA))
+    library_session.commit()
+    outcomes: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if len(outcomes) < 2:
+            conn = sqlite3.connect(get_settings().data_dir / "lifeboard.db", timeout=0.2)
+            try:
+                conn.execute("UPDATE library_items SET notes = 'x'")
+                conn.commit()
+                outcomes.append("ok")
+            except sqlite3.OperationalError as e:
+                outcomes.append(str(e))
+            finally:
+                conn.close()
+        return httpx.Response(200, text=ndl_xml(request.url.params["isbn"]))
+
+    assert asyncio.run(retry_pending(library_session, make_ndl_client(handler))) == 2
+    assert outcomes == ["ok", "ok"]
