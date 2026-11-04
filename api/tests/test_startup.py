@@ -344,6 +344,33 @@ def test_lookalike_at_sign_never_shows_the_password(
     assert "hunt" not in caplog.text and "ter2" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "public_url",
+    [
+        "https://ghp_TOKENhunter2:x%40host.example",  # urlsplit reads the userinfo as the host
+        "https://ghp_TOKENhunter2:x%40HOST.example",
+        "https://user:pw%40x@host",
+        "https://ghp_TOKENhunter2:x＠host.example",
+        "https://ghp_TOKENhunter2:x﹫host.example",
+        "https://ghp_TOKENhunter2:notaport",
+    ],
+)
+def test_redact_url_never_shows_a_username_read_as_the_host(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, public_url: str
+) -> None:
+    assert redact_url(public_url) == "<PUBLIC_URL>"
+    with pytest.raises(ConfigError) as e:
+        require_config(Settings(public_url=public_url))
+    monkeypatch.setenv("PUBLIC_URL", public_url)
+    get_settings.cache_clear()
+    client = TestClient(create_app(), base_url="https://testserver")  # no `with`: no lifespan
+    with caplog.at_level(logging.ERROR, logger="lifeboard.core.auth"):
+        assert client.get("/api/health").status_code == 500
+    for text in (str(e.value), caplog.text):
+        assert "PUBLIC_URL" in text
+        assert not any(frag in text.lower() for frag in ("ghp_", "token", "hunter2", "user:", "pw"))
+
+
 def test_startup_refuses_bad_public_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PUBLIC_URL", "localhost")
     get_settings.cache_clear()

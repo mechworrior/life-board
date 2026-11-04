@@ -35,10 +35,21 @@ def redact_url(url: str) -> str:
     """Only scheme://host of the URL, for messages and logs, with everything up to its last '@'
     masked as ***@ (userinfo may itself contain '/', '?' or '#'), else '<PUBLIC_URL>'. Never the
     rest: after a look-alike '@' (%40, U+FF20, U+FE6B) a password can sit in the port or path."""
+    # With a look-alike '@' or a non-numeric port, urlsplit may read userinfo as the host.
+    if re.search("%40|[\uff20\ufe6b]", url, flags=re.IGNORECASE):
+        return "<PUBLIC_URL>"
     masked = re.sub(r"^([^:/?#]*://)?.*@", r"\1***@", url, flags=re.DOTALL)
     try:
         parts = urlsplit(masked)
         host = parts.hostname or ""
+        hostport = parts.netloc.rpartition("@")[2]
+        port = (
+            hostport.rpartition("]")[2].lstrip(":")
+            if "]" in hostport
+            else hostport.partition(":")[2]
+        )
+        if not port.isascii() or not port.isdigit() and port:
+            return "<PUBLIC_URL>"
     except ValueError:
         return "<PUBLIC_URL>"
     if not parts.scheme or not host or not all(c.isalnum() or c in ".-_:" for c in host):
