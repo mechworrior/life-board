@@ -14,9 +14,12 @@ shows their notifications, and exposes their data to an AI agent over MCP.
 - **Packaging:** Docker Compose (`deploy/docker/`): `app` (uvicorn serves the API and the built SPA) and
   `caddy` (HTTPS: local CA for `localhost`, Let's Encrypt for a real domain). Images build for amd64 + arm64.
 - **Config:** env vars only, all documented in `.env.example`. No cloud SDKs in app code.
-  `SESSION_SECRET` and `MCP_TOKEN` are required (32 to 1024 printable ASCII chars, about 128
-  bits estimated from length and character classes, at least 8 distinct, neither containing
-  the other ignoring case, surrounding whitespace stripped); startup refuses otherwise.
+  `SESSION_SECRET` and `MCP_TOKEN` are required (32 to 1024 printable ASCII chars, surrounding
+  whitespace stripped, neither containing the other ignoring case); startup refuses otherwise.
+  Each needs at least 16 distinct chars (8 if only digits, or hex in one case),
+  at least 39 chars if digits only, and must not be one block repeated (`abcdabcd...`).
+  Not checked: keyboard walks, dictionary words and passphrases (the operator's job); a base32
+  value is refused about 1 time in 400 (too few distinct chars).
   Also refused as too similar: shared prefix+suffix or block over half (reversals not caught).
   Generate with `secrets.token_urlsafe(32)` or `openssl rand -hex 32`.
   `make dev` and `make up` generate throwaway values when they are unset.
