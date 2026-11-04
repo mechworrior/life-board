@@ -32,7 +32,7 @@ from lifeboard.core.auth import (
     resolve_session,
     set_session_cookie,
 )
-from lifeboard.core.auth_models import CoreSession, utcnow
+from lifeboard.core.auth_models import CoreCredential, CoreSession, utcnow
 from lifeboard.core.db import get_engine
 from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
@@ -213,6 +213,30 @@ def test_cookie_is_signed_with_session_secret(tables: None) -> None:
         assert sig == _sign(token)
         row = db.exec(select(CoreSession)).one()
     assert row.token_hash == hashlib.sha256(token.encode()).hexdigest()
+
+
+def test_session_of_a_deleted_passkey_is_rejected(tables: None) -> None:
+    with Session(get_engine()) as db:
+        db.add(
+            CoreCredential(
+                credential_id="gone",
+                public_key=b"k",
+                aaguid="a",
+                credential_device_type="single_device",
+                credential_backed_up=False,
+                user_verified=True,
+            )
+        )
+        db.commit()
+        tied, untied = create_session(db, "gone"), create_session(db)
+    assert _get_with_cookie(tied) == 200
+    with Session(get_engine()) as db:
+        db.delete(db.exec(select(CoreCredential)).one())
+        db.commit()
+    assert _get_with_cookie(tied) == 401
+    assert _get_with_cookie(untied) == 200  # NULL: from before sessions were tied to a passkey
+    with Session(get_engine()) as db:
+        assert [r.credential_id for r in db.exec(select(CoreSession)).all()] == [None]
 
 
 def _age_session(**changes: timedelta) -> str:

@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import logging
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import Request, Response
 from sqlalchemy import delete, or_
@@ -17,7 +17,7 @@ from starlette.requests import cookie_parser
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from lifeboard.core.auth_models import CoreSession, utcnow
+from lifeboard.core.auth_models import CoreCredential, CoreSession, utcnow
 from lifeboard.core.db import get_engine
 from lifeboard.core.settings import ConfigError, get_settings, require_config, require_secrets
 
@@ -69,8 +69,9 @@ def _token_from_cookie(cookie: str | None) -> str | None:
     return token
 
 
-def create_session(db: Session) -> str:
-    """Store a new session, sweeping expired ones, and return the signed cookie value."""
+def _add_session(db: Session, credential_id: str | None) -> tuple[str, datetime]:
+    """Add a new session to the open transaction, sweeping expired ones; return the signed
+    cookie value and its expiry. The caller commits."""
     token = secrets.token_urlsafe(32)
     now = utcnow()
     db.exec(
@@ -81,16 +82,35 @@ def create_session(db: Session) -> str:
             )
         )
     )
+    expires_at = now + SESSION_MAX_AGE
     db.add(
         CoreSession(
             token_hash=hash_token(token),
             created_at=now,
             last_seen_at=now,
-            expires_at=now + SESSION_MAX_AGE,
+            expires_at=expires_at,
+            credential_id=credential_id,
         )
     )
+    return f"{token}.{_sign(token)}", expires_at
+
+
+def create_session(db: Session, credential_id: str | None = None) -> str:
+    """Store a new session, sweeping expired ones, and return the signed cookie value."""
+    value, _ = _add_session(db, credential_id)
     db.commit()
-    return f"{token}.{_sign(token)}"
+    return value
+
+
+def rotate_session(db: Session, old_cookie: str | None, credential_id: str) -> tuple[str, datetime]:
+    """Replace the caller's session (if any) with one tied to credential_id, committing it with
+    whatever the caller already changed in the open transaction."""
+    old = _find(db, old_cookie)
+    if old is not None:
+        db.delete(old)
+    value, expires_at = _add_session(db, credential_id)
+    db.commit()
+    return value, expires_at
 
 
 def _find(db: Session, cookie: str | None) -> CoreSession | None:
@@ -100,12 +120,21 @@ def _find(db: Session, cookie: str | None) -> CoreSession | None:
     return db.exec(select(CoreSession).where(CoreSession.token_hash == hash_token(token))).first()
 
 
+def _credential_exists(db: Session, credential_id: str) -> bool:
+    query = select(CoreCredential.id).where(CoreCredential.credential_id == credential_id)
+    return db.exec(query).first() is not None
+
+
 def resolve_session(db: Session, cookie: str | None) -> CoreSession | None:
     row = _find(db, cookie)
     if row is None:
         return None
     now = utcnow()
-    if now >= row.expires_at or now - row.last_seen_at >= SESSION_IDLE:
+    if (
+        now >= row.expires_at
+        or now - row.last_seen_at >= SESSION_IDLE
+        or (row.credential_id is not None and not _credential_exists(db, row.credential_id))
+    ):
         db.delete(row)
         db.commit()
         return None

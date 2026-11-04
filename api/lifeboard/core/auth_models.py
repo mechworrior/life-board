@@ -45,6 +45,8 @@ class CoreSession(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     last_seen_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime  # absolute
+    # base64url id of the passkey that created it; NULL for sessions from before it was stored.
+    credential_id: str | None = None
 
 
 class CoreUsedFlow(SQLModel, table=True):

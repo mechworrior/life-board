@@ -97,6 +97,21 @@ def test_upgrade_from_released_auth_tables(data_dir: Path) -> None:
             conn.execute("insert into core_owner (id, user_handle) values (2, x'00')")
 
 
+def test_upgrade_keeps_sessions_untied(data_dir: Path) -> None:
+    config = _config()
+    command.upgrade(config, "f33490c21f62")
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        conn.execute(
+            "insert into core_session (token_hash, created_at, last_seen_at, expires_at)"
+            " values ('h', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '2026-02-01 00:00:00')"
+        )
+    command.upgrade(config, "head")
+    command.check(config)
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        rows = conn.execute("select token_hash, credential_id from core_session").fetchall()
+    assert rows == [("h", None)]
+
+
 def test_downgrade_to_base(data_dir: Path) -> None:
     config = _config()
     command.upgrade(config, "head")

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -807,3 +807,70 @@ def test_failed_reset_registration_keeps_the_old_passkeys(client: TestClient) ->
     # Re-registering the same credential is a 409, and must not delete anything.
     assert register(client, setup_token(reset_passkeys=True)).status_code == 409
     assert _credential_ids() == ["cred-1"]
+
+
+def _login_racing_a_reset(client: TestClient, commits: int) -> tuple[Any, list[str]]:
+    """Log in with cred-1 while a --reset-passkeys redeem for cred-3 lands after verification:
+    straight away (commits=0) or once the login has committed `commits` times since."""
+    reset_client = TestClient(client.app, base_url=str(client.base_url))
+    reset_client.headers[CSRF_HEADER] = "1"
+    token = setup_token(reset_passkeys=True)
+    reset_cookies: list[str] = []
+    state = {"armed": False, "left": commits}
+
+    def reset() -> None:
+        state["armed"] = False
+        response = register(reset_client, token, "cred-3")
+        assert response.status_code == 200, response.text
+        reset_cookies.append(response.cookies[SESSION_COOKIE])
+
+    def after_commit(_: Any) -> None:
+        if state["armed"]:
+            state["left"] -= 1
+            if state["left"] == 0:
+                reset()
+
+    class PausingWebAuthn(FakeWebAuthn):
+        def verify_authentication(self, credential: Any, **kwargs: Any) -> Any:
+            verified = super().verify_authentication(credential, **kwargs)
+            if commits == 0:
+                reset()
+            else:
+                state["armed"] = True
+            return verified
+
+    client.app.dependency_overrides[get_webauthn] = PausingWebAuthn  # type: ignore[attr-defined]
+    event.listen(Session, "after_commit", after_commit)
+    try:
+        response = login(client, 1)
+    finally:
+        event.remove(Session, "after_commit", after_commit)
+    return response, reset_cookies
+
+
+@pytest.mark.parametrize("commits", [0, 1, 2])
+def test_login_racing_a_passkey_reset_keeps_no_session(client: TestClient, commits: int) -> None:
+    assert register(client, setup_token()).status_code == 200
+    client.cookies.clear()
+    response, reset_cookies = _login_racing_a_reset(client, commits)
+    assert len(reset_cookies) == 1, "the reset never ran"
+    if commits < 2:  # the reset landed before the login's write: refused outright
+        assert response.status_code == 401
+    else:
+        assert response.status_code == 200
+        stolen = response.cookies[SESSION_COOKIE]
+        assert _cookie_client(client, stolen).get("/api/auth/me").status_code == 401
+    assert _cookie_client(client, reset_cookies[0]).get("/api/auth/me").status_code == 200
+    assert _credential_ids() == ["cred-3"]
+
+
+def test_sessions_are_tied_to_the_passkey_used(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    assert register(client, setup_token(), "cred-2").status_code == 200
+    assert login(client, 1).status_code == 200
+    with Session(get_engine()) as db:
+        assert [r.credential_id for r in db.exec(select(CoreSession)).all()] == ["cred-1"]
+    client.cookies.clear()
+    assert register(client, setup_token(), "cred-3").status_code == 200
+    with Session(get_engine()) as db:
+        assert [r.credential_id for r in db.exec(select(CoreSession)).all()] == ["cred-3"]

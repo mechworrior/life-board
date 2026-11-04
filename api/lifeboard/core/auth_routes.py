@@ -17,11 +17,10 @@ from lifeboard.core.auth import (
     SESSION_COOKIE,
     b64url,
     clear_session_cookie,
-    create_session,
     current_session,
     delete_session,
     hash_token,
-    resolve_session,
+    rotate_session,
     set_session_cookie,
 )
 from lifeboard.core.auth_models import (
@@ -180,14 +179,12 @@ def _claim_flow(db: Session, flow_id: str, expires_at: datetime) -> None:
         raise _failed() from e
 
 
-def _start_session(db: Session, request: Request, response: Response) -> Me:
-    # Rotate: the caller's old session (if any) dies with the new sign-in.
-    delete_session(db, request.cookies.get(SESSION_COOKIE))
-    value = create_session(db)
+def _start_session(db: Session, request: Request, response: Response, credential_id: str) -> Me:
+    # Rotate: the caller's old session (if any) dies with the new sign-in. Commits the open
+    # transaction, so the caller's changes land together with the session.
+    value, expires_at = rotate_session(db, request.cookies.get(SESSION_COOKIE), credential_id)
     set_session_cookie(response, value)
-    row = resolve_session(db, value)
-    assert row is not None
-    return Me(expires_at=row.expires_at)
+    return Me(expires_at=expires_at)
 
 
 @router.post(
@@ -267,11 +264,13 @@ def register_finish(
         db.rollback()
         raise HTTPException(status_code=409, detail="Passkey already registered") from e
     if setup.reset_passkeys:  # a device may be stolen: only the new passkey survives
+        # Their sessions go explicitly, even though every session goes below.
+        others = select(CoreCredential.credential_id).where(col(CoreCredential.id) != credential.id)
+        db.exec(delete(CoreSession).where(col(CoreSession.credential_id).in_(others)))
         db.exec(delete(CoreCredential).where(col(CoreCredential.id) != credential.id))
     # A setup token is also the recovery path: sign out every existing session.
     db.exec(delete(CoreSession))
-    db.commit()
-    return _start_session(db, request, response)
+    return _start_session(db, request, response, verified.credential_id)
 
 
 @router.post("/login/begin", response_model=LoginBeginResponse, response_model_exclude_none=True)
@@ -323,15 +322,26 @@ def login_finish(
     sign_count = verified.new_sign_count
     if (sign_count or credential.sign_count) and sign_count <= credential.sign_count:
         raise _failed()
+    pk, credential_id = credential.id, credential.credential_id
     _claim_flow(db, body.flow_id, flow_expires_at)
-    credential.sign_count = sign_count
-    credential.credential_backed_up = verified.credential_backed_up
-    credential.credential_device_type = verified.credential_device_type
-    credential.user_verified = verified.user_verified
-    credential.last_used_at = utcnow()
-    db.add(credential)
-    db.commit()
-    return _start_session(db, request, response)
+    # Conditional and in one transaction with the new session: if a passkey reset deleted this
+    # credential since it was read, no session is created.
+    updated = db.exec(
+        update(CoreCredential)
+        .where(col(CoreCredential.id) == pk)
+        .values(
+            sign_count=sign_count,
+            credential_backed_up=verified.credential_backed_up,
+            credential_device_type=verified.credential_device_type,
+            user_verified=verified.user_verified,
+            last_used_at=utcnow(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise _failed()
+    return _start_session(db, request, response, credential_id)
 
 
 @router.post("/logout", status_code=204)
