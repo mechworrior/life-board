@@ -1,5 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+} from "react";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { api } from "@/lib/api";
 import type { WebPlugin } from "./plugin";
@@ -11,25 +17,27 @@ export interface ResolvedPlugin {
   description: string;
 }
 
-const WebPluginsContext = createContext<WebPlugin[]>(registry);
+interface PluginsState {
+  plugins: ResolvedPlugin[];
+  isLoading: boolean;
+  isError: boolean;
+}
 
+const PluginsContext = createContext<PluginsState>({
+  plugins: [],
+  isLoading: true,
+  isError: false,
+});
+
+// Web registry joined once with GET /api/plugins by id. Unmatched entries are
+// skipped and duplicate web ids keep the first; each problem warns once.
 export function PluginsProvider({
-  plugins = registry,
+  plugins: web = registry,
   children,
 }: {
   plugins?: WebPlugin[];
   children: ReactNode;
 }) {
-  return (
-    <WebPluginsContext.Provider value={plugins}>
-      {children}
-    </WebPluginsContext.Provider>
-  );
-}
-
-// Web registry joined with GET /api/plugins by id; unmatched entries are skipped.
-export function usePlugins() {
-  const web = useContext(WebPluginsContext);
   const query = useQuery({
     queryKey: ["plugins"],
     queryFn: async () => {
@@ -39,26 +47,45 @@ export function usePlugins() {
     },
   });
   const server = query.data;
-  const plugins = useMemo(() => {
-    if (!server) return [];
-    const webIds = new Set(web.map((p) => p.id));
-    for (const s of server) {
-      if (!webIds.has(s.id)) {
-        console.warn(`Server plugin "${s.id}" has no web plugin; skipping`);
-      }
-    }
+  const { plugins, warnings } = useMemo(() => {
     const resolved: ResolvedPlugin[] = [];
+    const warnings: string[] = [];
+    if (!server) return { plugins: resolved, warnings };
+    const seen = new Set<string>();
     for (const p of web) {
+      if (seen.has(p.id)) {
+        warnings.push(`Duplicate web plugin "${p.id}"; keeping the first`);
+        continue;
+      }
+      seen.add(p.id);
       const s = server.find((x) => x.id === p.id);
       if (!s) {
-        console.warn(`Web plugin "${p.id}" has no server plugin; skipping`);
+        warnings.push(`Web plugin "${p.id}" has no server plugin; skipping`);
         continue;
       }
       resolved.push({ web: p, name: s.name, description: s.description });
     }
-    return resolved;
+    for (const s of server) {
+      if (!seen.has(s.id)) {
+        warnings.push(`Server plugin "${s.id}" has no web plugin; skipping`);
+      }
+    }
+    return { plugins: resolved, warnings };
   }, [web, server]);
-  return { plugins, isLoading: query.isPending, isError: query.isError };
+  useEffect(() => {
+    for (const w of warnings) console.warn(w);
+  }, [warnings]);
+  const value = useMemo(
+    () => ({ plugins, isLoading: query.isPending, isError: query.isError }),
+    [plugins, query.isPending, query.isError],
+  );
+  return (
+    <PluginsContext.Provider value={value}>{children}</PluginsContext.Provider>
+  );
+}
+
+export function usePlugins() {
+  return useContext(PluginsContext);
 }
 
 // Plugins visible on the current surface (phone vs desktop).

@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useState } from "react";
+import { PluginErrorBoundary } from "@/components/plugin-error-boundary";
 import { Sheet } from "@/components/ui/sheet";
 import type { ResolvedPlugin } from "@/plugins-context";
 
@@ -18,9 +19,11 @@ export function useQuickActionSheet(plugins: ResolvedPlugin[]) {
     : undefined;
   const element = action ? (
     <Sheet open onClose={close} title={action.label}>
-      <Suspense fallback={<p className="text-sm">Loading...</p>}>
-        <action.Sheet />
-      </Suspense>
+      <PluginErrorBoundary>
+        <Suspense fallback={<p className="text-sm">Loading...</p>}>
+          <action.Sheet />
+        </Suspense>
+      </PluginErrorBoundary>
     </Sheet>
   ) : null;
   return { open: setTarget, element };
