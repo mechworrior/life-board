@@ -311,8 +311,10 @@ def test_sign_count_regression_rejected(client: TestClient) -> None:
 
 def test_zero_sign_count_authenticators_allowed(client: TestClient) -> None:
     assert register(client, setup_token()).status_code == 200
-    assert login(client, 0).status_code == 200
-    assert login(client, 0).status_code == 200
+    for _ in range(3):
+        assert login(client, 0).status_code == 200
+    with Session(get_engine()) as db:
+        assert db.exec(select(CoreCredential)).one().sign_count == 0
 
 
 def test_default_verifier_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -874,3 +876,32 @@ def test_sessions_are_tied_to_the_passkey_used(client: TestClient) -> None:
     assert register(client, setup_token(), "cred-3").status_code == 200
     with Session(get_engine()) as db:
         assert [r.credential_id for r in db.exec(select(CoreSession)).all()] == ["cred-3"]
+
+
+def test_a_stale_concurrent_login_cannot_lower_the_sign_count(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    assert login(client, 5).status_code == 200
+    client.cookies.clear()
+    other = TestClient(client.app, base_url=str(client.base_url))
+    other.headers[CSRF_HEADER] = "1"
+    paused: list[bool] = []
+    finished: list[int] = []
+
+    class PausingWebAuthn(FakeWebAuthn):
+        def verify_authentication(self, credential: Any, **kwargs: Any) -> Any:
+            verified = super().verify_authentication(credential, **kwargs)
+            if not paused:  # login A (count 6) pauses here while login B (count 7) completes
+                paused.append(True)
+                finished.append(login(other, 7).status_code)
+            return verified
+
+    client.app.dependency_overrides[get_webauthn] = PausingWebAuthn  # type: ignore[attr-defined]
+    response = login(client, 6)
+    assert finished == [200]
+    assert response.status_code == 401
+    assert client.cookies.get(SESSION_COOKIE) is None
+    with Session(get_engine()) as db:
+        assert db.exec(select(CoreCredential)).one().sign_count == 7
+    client.app.dependency_overrides[get_webauthn] = FakeWebAuthn  # type: ignore[attr-defined]
+    assert login(client, 7).status_code == 401
+    assert login(client, 8).status_code == 200

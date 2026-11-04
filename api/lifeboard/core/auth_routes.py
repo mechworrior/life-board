@@ -325,10 +325,17 @@ def login_finish(
     pk, credential_id = credential.id, credential.credential_id
     _claim_flow(db, body.flow_id, flow_expires_at)
     # Conditional and in one transaction with the new session: if a passkey reset deleted this
-    # credential since it was read, no session is created.
+    # credential, or a concurrent login stored a higher count, since it was read, no session is
+    # created.
     updated = db.exec(
         update(CoreCredential)
-        .where(col(CoreCredential.id) == pk)
+        .where(
+            col(CoreCredential.id) == pk,
+            # 0/0 only for an authenticator that has never counted.
+            col(CoreCredential.sign_count) < sign_count
+            if sign_count
+            else col(CoreCredential.sign_count) == 0,
+        )
         .values(
             sign_count=sign_count,
             credential_backed_up=verified.credential_backed_up,
