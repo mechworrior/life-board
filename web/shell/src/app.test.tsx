@@ -160,7 +160,9 @@ it("phone home renders tiles, quick actions and tabs; the action opens its Sheet
   }
 
   fireEvent.click(screen.getByRole("button", { name: "Dummy: Send ping" }));
-  const dialog = await screen.findByRole("dialog", { name: "Send ping" });
+  const dialog = await screen.findByRole("dialog", {
+    name: "Dummy · Send ping",
+  });
   expect(dialog).toBeVisible();
   expect(await within(dialog).findByLabelText("Note")).toBeInTheDocument();
   fireEvent.keyDown(document, { key: "Escape" });
@@ -180,7 +182,7 @@ it("desktop home shows the badge count and attention list; the quick item opens 
 
   fireEvent.click(await screen.findByText("Send today's ping"));
   expect(
-    await screen.findByRole("dialog", { name: "Send ping" }),
+    await screen.findByRole("dialog", { name: "Dummy · Send ping" }),
   ).toBeVisible();
 });
 
@@ -347,7 +349,7 @@ it("an attention item opens the quick action it names, not the first", async () 
   });
   renderApp({ desktop: true, webPlugins: [p] });
   fireEvent.click(await screen.findByText("Do two"));
-  const dialog = await screen.findByRole("dialog", { name: "Action two" });
+  const dialog = await screen.findByRole("dialog", { name: "Q · Action two" });
   expect(await within(dialog).findByText("sheet two")).toBeInTheDocument();
 });
 
@@ -468,7 +470,7 @@ it("a throwing quick-action Sheet shows the error state in the dialog", async ()
   stubApi({ plugins: [info("bad")], results: { bad: okSummary(0) } });
   renderApp({ webPlugins: [p] });
   fireEvent.click(await screen.findByRole("button", { name: "BAD: Go" }));
-  const dialog = await screen.findByRole("dialog", { name: "Go" });
+  const dialog = await screen.findByRole("dialog", { name: "BAD · Go" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "This action failed to load",
   );
@@ -609,7 +611,9 @@ it("Tab and Shift+Tab cycle within the open Sheet", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Dummy: Send ping" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "Send ping" });
+  const dialog = await screen.findByRole("dialog", {
+    name: "Dummy · Send ping",
+  });
   const close = within(dialog).getByRole("button", { name: "Close" });
   const send = await within(dialog).findByRole("button", { name: "Send" });
 
@@ -639,7 +643,7 @@ it("closing the Sheet returns focus to the button that opened it", async () => {
   ]) {
     opener.focus();
     fireEvent.click(opener);
-    await screen.findByRole("dialog", { name: "Send ping" });
+    await screen.findByRole("dialog", { name: "Dummy · Send ping" });
     close();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(opener).toHaveFocus();
@@ -652,7 +656,9 @@ it("the Close button has focus right after the Sheet opens", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Dummy: Send ping" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "Send ping" });
+  const dialog = await screen.findByRole("dialog", {
+    name: "Dummy · Send ping",
+  });
   expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
 });
 
@@ -663,7 +669,9 @@ it("Tab from outside the open Sheet moves focus into it", async () => {
     name: "Dummy: Send ping",
   });
   fireEvent.click(outside);
-  const dialog = await screen.findByRole("dialog", { name: "Send ping" });
+  const dialog = await screen.findByRole("dialog", {
+    name: "Dummy · Send ping",
+  });
   const close = within(dialog).getByRole("button", { name: "Close" });
   const send = await within(dialog).findByRole("button", { name: "Send" });
 
@@ -735,7 +743,7 @@ it("a failing lazy MobilePage and quick-action Sheet offer Reload only", async (
 
   renderApp({ webPlugins: [p] });
   fireEvent.click(await screen.findByRole("button", { name: "A: Go" }));
-  const dialog = await screen.findByRole("dialog", { name: "Go" });
+  const dialog = await screen.findByRole("dialog", { name: "A · Go" });
   expect(
     await within(dialog).findByRole("button", { name: "Reload" }),
   ).toBeInTheDocument();
@@ -1053,4 +1061,42 @@ it("phone quick actions show the plugin name visibly", async () => {
   expect(screen.getByRole("button", { name: "B: Go" }).textContent).toMatch(
     /B\s*·?\s*Go/,
   );
+});
+
+it("the quick-action Sheet title carries the plugin name on phone and desktop", async () => {
+  for (const desktop of [false, true]) {
+    stubApi({
+      plugins: [info("a")],
+      results: {
+        a: {
+          status: "ok",
+          summary: {
+            metrics: {},
+            attention: [
+              { id: "x", title: "Do go", action: "quick", quick_action: "go" },
+            ],
+          },
+        },
+      },
+    });
+    const qa = {
+      id: "go",
+      label: "Go",
+      icon: Smile,
+      Sheet: lazy(async () => ({ default: () => <p>s</p> })),
+      worksOffline: false,
+    };
+    renderApp({
+      desktop,
+      webPlugins: [mk("a", { quickActions: [qa] })],
+    });
+    fireEvent.click(
+      desktop
+        ? await screen.findByText("Do go")
+        : await screen.findByRole("button", { name: "A: Go" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "A · Go" });
+    expect(within(dialog).getByText("A · Go")).toBeVisible();
+    cleanup();
+  }
 });
