@@ -25,7 +25,7 @@ function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
     return <p className="text-sm text-foreground/60">Loading...</p>;
   if (isError || !result || result.status === "error") return <ErrorState />;
   return (
-    <PluginErrorBoundary>
+    <PluginErrorBoundary message="Summary unavailable">
       <plugin.web.Tile summary={result.summary} />
     </PluginErrorBoundary>
   );
@@ -87,11 +87,20 @@ function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
     <Link
       to="/apps/$id"
       params={{ id: plugin.web.id }}
+      aria-label={
+        count > 0
+          ? `${plugin.name}, ${count} ${count === 1 ? "item needs" : "items need"} attention`
+          : undefined
+      }
       className="relative flex flex-col items-center gap-2 rounded-xl border p-5 text-sm font-medium shadow-xs transition-colors hover:bg-accent"
     >
       <plugin.web.icon className="size-8" />
       {plugin.name}
-      {count > 0 && <Badge className="absolute top-2 right-2">{count}</Badge>}
+      {count > 0 && (
+        <Badge className="absolute top-2 right-2" aria-hidden="true">
+          {count}
+        </Badge>
+      )}
       {result?.status === "error" && (
         <span className="flex items-center gap-1 text-xs text-destructive">
           <TriangleAlert className="size-3" />

@@ -1,10 +1,15 @@
 # Adding a web plugin
 
-1. Copy `web/plugins/dummy` to `web/plugins/<id>`. `<id>` must equal the
-   server plugin id (route prefix `/api/<id>`).
+1. Copy `web/plugins/dummy` to `web/plugins/<id>` (without `node_modules`).
+   `<id>` must equal the server plugin id (route prefix `/api/<id>`) and the
+   folder name: the alias maps `@lifeboard/plugin-<id>` to
+   `web/plugins/<id>/src`, so a folder `notes-app` with package
+   `@lifeboard/plugin-notes` fails with TS2307.
 2. In the new `package.json`, set `"name": "@lifeboard/plugin-<id>"` and keep
    only the dependencies the plugin needs.
-3. Run `pnpm install` in `web/` to link the plugin's dependencies.
+3. Run `pnpm install` in `web/` to link the plugin's dependencies, and commit
+   the updated `web/pnpm-lock.yaml`. Without it CI's `--frozen-lockfile`
+   fails with `ERR_PNPM_PACKAGE_MANAGER_NO_IMPORTER`.
 4. Add one line to `web/shell/src/registry.ts`:
    `import <id> from "@lifeboard/plugin-<id>";` and add it to `plugins`.
 

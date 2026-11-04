@@ -6,6 +6,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -13,7 +14,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Smile } from "lucide-react";
-import { lazy } from "react";
+import { Fragment, lazy, StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { WebPlugin } from "./plugin";
 import { PluginsProvider } from "./plugins-context";
@@ -57,14 +58,23 @@ const other: WebPlugin = {
   Page: lazy(async () => ({ default: () => <p>other page</p> })),
 };
 
-// Evaluates "(min-width: Npx)" against a configurable viewport width.
+// Evaluates "(min-width: Npx)" against a configurable viewport width and
+// fires `change` on registered listeners when the width is set.
+let viewport = 375;
+const mediaListeners = new Set<() => void>();
+window.matchMedia = ((query: string) => ({
+  get matches() {
+    return viewport >= Number(/min-width:\s*(\d+)px/.exec(query)?.[1]);
+  },
+  media: query,
+  addEventListener: (_: string, fn: () => void) => mediaListeners.add(fn),
+  removeEventListener: (_: string, fn: () => void) => mediaListeners.delete(fn),
+})) as unknown as typeof window.matchMedia;
 function setWidth(width: number) {
-  window.matchMedia = ((query: string) => ({
-    matches: width >= Number(/min-width:\s*(\d+)px/.exec(query)?.[1]),
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  })) as unknown as typeof window.matchMedia;
+  viewport = width;
+  act(() => {
+    for (const fn of mediaListeners) fn();
+  });
 }
 const setDesktop = (desktop: boolean) => setWidth(desktop ? 1024 : 375);
 
@@ -100,11 +110,15 @@ function renderApp({
   width,
   path = "/",
   webPlugins,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  strict = false,
 }: {
   desktop?: boolean;
   width?: number;
   path?: string;
   webPlugins?: WebPlugin[];
+  client?: QueryClient;
+  strict?: boolean;
 } = {}) {
   if (width === undefined) setDesktop(desktop);
   else setWidth(width);
@@ -112,16 +126,15 @@ function renderApp({
     routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
   });
+  const Root = strict ? StrictMode : Fragment;
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <PluginsProvider plugins={webPlugins}>
-        <RouterProvider router={router} />
-      </PluginsProvider>
-    </QueryClientProvider>,
+    <Root>
+      <QueryClientProvider client={client}>
+        <PluginsProvider plugins={webPlugins}>
+          <RouterProvider router={router} />
+        </PluginsProvider>
+      </QueryClientProvider>
+    </Root>,
   );
 }
 
@@ -426,7 +439,7 @@ it("a throwing Page shows the error state inside the layout (desktop)", async ()
     webPlugins: [mk("bad", { Page: Bad })],
   });
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Summary unavailable",
+    "This app failed to load",
   );
   expect(
     within(screen.getByRole("navigation", { name: "Apps" })).getByRole("link", {
@@ -453,7 +466,9 @@ it("a throwing quick-action Sheet shows the error state in the dialog", async ()
   renderApp({ webPlugins: [p] });
   fireEvent.click(await screen.findByRole("button", { name: "Go" }));
   const dialog = await screen.findByRole("dialog", { name: "Go" });
-  expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "This action failed to load",
+  );
 });
 
 // ---- B3: loading and error states ----
@@ -594,4 +609,195 @@ it("Tab and Shift+Tab cycle within the open Sheet", async () => {
   expect(close).toHaveFocus();
   fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
   expect(send).toHaveFocus();
+});
+
+// ---- review round 2 ----
+
+it("closing the Sheet returns focus to the button that opened it", async () => {
+  stubApi();
+  renderApp();
+  const opener = await screen.findByRole("button", { name: "Send ping" });
+  for (const close of [
+    () => fireEvent.keyDown(document, { key: "Escape" }),
+    () =>
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Close",
+        }),
+      ),
+  ]) {
+    opener.focus();
+    fireEvent.click(opener);
+    await screen.findByRole("dialog", { name: "Send ping" });
+    close();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opener).toHaveFocus();
+  }
+});
+
+it("the Close button has focus right after the Sheet opens", async () => {
+  stubApi();
+  renderApp();
+  fireEvent.click(await screen.findByRole("button", { name: "Send ping" }));
+  const dialog = await screen.findByRole("dialog", { name: "Send ping" });
+  expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
+});
+
+it("Tab from outside the open Sheet moves focus into it", async () => {
+  stubApi();
+  renderApp();
+  const outside = await screen.findByRole("button", { name: "Send ping" });
+  fireEvent.click(outside);
+  const dialog = await screen.findByRole("dialog", { name: "Send ping" });
+  const close = within(dialog).getByRole("button", { name: "Close" });
+  const send = await within(dialog).findByRole("button", { name: "Send" });
+
+  outside.focus();
+  fireEvent.keyDown(document, { key: "Tab" });
+  expect(close).toHaveFocus();
+  outside.focus();
+  fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+  expect(send).toHaveFocus();
+});
+
+const flaky = { failing: true };
+const Flaky = () => {
+  if (flaky.failing) throw new Error("exploded");
+  return <p>recovered tile</p>;
+};
+
+it("an error boundary's Retry recovers once the child stops throwing", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  flaky.failing = true;
+  stubApi({ plugins: [info("a")], results: { a: okSummary(0) } });
+  renderApp({ webPlugins: [mk("a", { Tile: Flaky })] });
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  flaky.failing = false;
+  fireEvent.click(retry);
+  expect(await screen.findByText("recovered tile")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("a failed chunk load offers Reload, which reloads the page", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...window.location, reload });
+  const Gone = lazy(() =>
+    Promise.reject(
+      new TypeError("Failed to fetch dynamically imported module"),
+    ),
+  );
+  stubApi({ plugins: [info("a")], results: { a: okSummary(0) } });
+  renderApp({
+    desktop: true,
+    path: "/apps/a",
+    webPlugins: [mk("a", { Page: Gone })],
+  });
+  const button = await screen.findByRole("button", { name: "Reload" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.click(button);
+  expect(reload).toHaveBeenCalledTimes(1);
+  vi.unstubAllGlobals();
+});
+
+it("navigating from a failed app page to a healthy one renders the healthy one", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const Bad = lazy(async () => ({ default: boom as () => never }));
+  const Good = lazy(async () => ({ default: () => <p>b page body</p> }));
+  stubApi({
+    plugins: [info("a"), info("b")],
+    results: { a: okSummary(0), b: okSummary(0) },
+  });
+  renderApp({
+    desktop: true,
+    path: "/apps/a",
+    webPlugins: [mk("a", { Page: Bad }), mk("b", { Page: Good })],
+  });
+  await screen.findByRole("alert");
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "Apps" })).getByRole("link", {
+      name: /B/,
+    }),
+  );
+  expect(await screen.findByText("b page body")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("the layout follows a live viewport change", async () => {
+  stubApi();
+  renderApp({ width: 375 });
+  expect(await screen.findByRole("region", { name: "Tiles" })).toBeVisible();
+  setWidth(1024);
+  expect(await screen.findByRole("region", { name: "Apps" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Tiles" })).toBeNull();
+  setWidth(375);
+  expect(await screen.findByRole("region", { name: "Tiles" })).toBeVisible();
+});
+
+it("a failed refetch shows the error state even though stale data remains", async () => {
+  stubApi();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  renderApp({ client });
+  expect(await screen.findByText("Pings")).toBeInTheDocument();
+
+  stubApi({ fail: ["summaries"] });
+  await act(() => client.invalidateQueries({ queryKey: ["summaries"] }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Summary unavailable",
+  );
+  expect(screen.queryByText("Pings")).toBeNull();
+});
+
+it("registry warnings fire once each, not on every render (StrictMode)", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  stubApi({
+    plugins: [info("a"), info("server-only")],
+    results: {
+      a: {
+        status: "ok",
+        summary: {
+          metrics: {},
+          attention: [
+            {
+              id: "x",
+              title: "Mystery",
+              action: "quick",
+              quick_action: "ghost",
+            },
+          ],
+        },
+      },
+    },
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  renderApp({
+    desktop: true,
+    strict: true,
+    client,
+    webPlugins: [mk("a"), mk("web-only")],
+  });
+  await screen.findByText("Mystery");
+  // Unrelated re-renders: refetches that return identical data.
+  await act(() => client.invalidateQueries());
+  await screen.findByText("Mystery");
+  const count = (needle: string) =>
+    warn.mock.calls.filter(([m]) => String(m).includes(needle)).length;
+  expect(count("server-only")).toBe(1);
+  expect(count("web-only")).toBe(1);
+  expect(count("ghost")).toBe(1);
+});
+
+it("a launcher link announces its attention count", async () => {
+  stubApi();
+  renderApp({ desktop: true });
+  const launcher = within(await screen.findByRole("region", { name: "Apps" }));
+  expect(
+    await launcher.findByRole("link", {
+      name: "Dummy, 2 items need attention",
+    }),
+  ).toBeInTheDocument();
 });
