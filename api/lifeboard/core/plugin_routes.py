@@ -11,6 +11,7 @@ import time
 import traceback
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends
@@ -86,12 +87,22 @@ def _safe_int(text: str) -> int:
     return value
 
 
+def _jsonable(value: object) -> object:
+    # Pydantic would send a non-finite Decimal as the string "NaN", and a naive datetime
+    # without an offset.
+    if isinstance(value, Decimal) and not value.is_finite():
+        raise ValueError("non-finite Decimal")
+    if isinstance(value, datetime):
+        value = _utc(value)
+    return to_jsonable_python(value)
+
+
 def _plain(summary: object) -> dict[str, Any]:
     """Validate and round-trip through JSON, so only plain data leaves the worker."""
     try:
         dumped = Summary.model_validate(summary).model_dump()
         # Python-mode dump: the JSON mode would turn NaN/inf into null instead of failing.
-        text = json.dumps(dumped, allow_nan=False, default=to_jsonable_python)
+        text = json.dumps(dumped, allow_nan=False, default=_jsonable)
         return json.loads(text, parse_int=_safe_int)
     except BaseException as exc:
         raise PluginInvalid(type(exc).__name__) from exc
