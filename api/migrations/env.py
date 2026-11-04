@@ -13,8 +13,20 @@ from lifeboard.core.settings import get_settings
 
 config = context.config
 target_metadata = SQLModel.metadata
-# FTS5 and rtree shadow tables.
-_SHADOW = ("_data", "_idx", "_content", "_docsize", "_config", "_node", "_parent", "_rowid")
+# FTS3/4, FTS5 and rtree shadow tables.
+_SHADOW = (
+    "_data",
+    "_idx",
+    "_content",
+    "_docsize",
+    "_config",
+    "_segments",
+    "_segdir",
+    "_stat",
+    "_node",
+    "_parent",
+    "_rowid",
+)
 
 
 def _is_fts(name: str) -> bool:

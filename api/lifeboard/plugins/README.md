@@ -15,7 +15,7 @@
      `make migration m="<id> tables"`, then review and commit the new file in
      `api/migrations/versions`. It upgrades the database first, then autogenerates, against
      `DATA_DIR` (default `<repo>/data`, the same as `make migrate`).
-   - Autogenerate ignores tables that exist only in the database. Create an FTS5 (or other
+   - Autogenerate ignores tables that exist only in the database. Create an FTS3/4/5 or rtree (or other
      virtual) table in a migration with `op.execute("CREATE VIRTUAL TABLE ...")`; it and its
      shadow tables are left alone. The same goes for a removed plugin's tables: write their
      `op.drop_table` by hand.
