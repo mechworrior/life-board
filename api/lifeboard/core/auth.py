@@ -9,6 +9,7 @@ from datetime import timedelta
 from fastapi import Request, Response
 from sqlalchemy import delete, or_
 from sqlmodel import Session, col, select
+from starlette._utils import get_route_path
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.requests import cookie_parser
@@ -31,7 +32,8 @@ SESSION_STATE_KEY = "lifeboard_session"
 # Outside /api but still need a session.
 DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 
-# Exact request paths reachable without a session. Everything else under /api needs one.
+# Exact routing paths (root_path stripped) reachable without a session. Everything else under
+# /api needs one.
 PUBLIC_API_PATHS = frozenset(
     {
         "/api/health",
@@ -150,23 +152,27 @@ def _resolve_in_thread(cookie: str | None) -> CoreSession | None:
 
 
 class AuthMiddleware:
-    """Default-deny for /api and the API docs, on the raw path, before any routing.
+    """Default-deny for /api and the API docs, on the routing path (root_path stripped), before
+    any routing.
 
     Covers every route type (plain Starlette routes, mounts, websockets), so a plugin cannot
     opt out by accident. Only exact PUBLIC_API_PATHS skip the session check; unsafe methods
-    under /api always need the CSRF header.
+    under /api always need the CSRF header, and websockets need the site's own Origin.
     """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket") or not (
-            _under_api(scope["path"]) or scope["path"] in DOCS_PATHS
-        ):
+        # The path routing matches on: scope["path"] includes root_path in current Starlette.
+        path = get_route_path(scope) if scope["type"] in ("http", "websocket") else ""
+        if not (_under_api(path) or path in DOCS_PATHS):
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
+        if scope["type"] == "websocket" and headers.get("origin") != get_settings().origin:
+            await send({"type": "websocket.close", "code": 1008})  # cross-site websocket
+            return
         cookie = cookie_parser(headers.get("cookie", "")).get(SESSION_COOKIE)
         session = await run_in_threadpool(_resolve_in_thread, cookie) if cookie else None
         scope.setdefault("state", {})[SESSION_STATE_KEY] = session
@@ -175,13 +181,13 @@ class AuthMiddleware:
             if session is None:
                 await send({"type": "websocket.close", "code": 1008})
                 return
-        elif session is None and scope["path"] not in PUBLIC_API_PATHS:
+        elif session is None and path not in PUBLIC_API_PATHS:
             response = JSONResponse({"detail": "Not authenticated"}, status_code=401)
             await response(scope, receive, send)
             return
         elif (
             scope["method"] in UNSAFE_METHODS
-            and _under_api(scope["path"])
+            and _under_api(path)
             and headers.get(CSRF_HEADER) != "1"
         ):
             response = JSONResponse({"detail": "Missing CSRF header"}, status_code=403)

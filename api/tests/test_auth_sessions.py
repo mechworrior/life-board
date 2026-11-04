@@ -1,19 +1,28 @@
 import base64
 import hashlib
 import hmac
+import os
 import re
 import secrets
+import socket
+import subprocess
+import sys
+import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import FastAPI, Response
 from fastapi.routing import APIRoute, APIWebSocketRoute
+from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 from starlette.routing import BaseRoute, Mount, Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
 from lifeboard.core import auth
 from lifeboard.core.auth import (
+    CSRF_HEADER,
     PUBLIC_API_PATHS,
     SESSION_COOKIE,
     create_session,
@@ -23,10 +32,13 @@ from lifeboard.core.auth import (
 )
 from lifeboard.core.auth_models import CoreSession, utcnow
 from lifeboard.core.db import get_engine
+from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
-from tests.clients import anon_client, auth_client
-from tests.conftest import TEST_SESSION_SECRET
+from tests.clients import BASE_URL, anon_client, auth_client
+from tests.conftest import TEST_MCP_TOKEN, TEST_SESSION_SECRET
 from tests.fakes import FakePlugin, raw_routes_plugin
+
+API_DIR = Path(__file__).resolve().parent.parent
 
 
 def _all_routes(app: FastAPI) -> list[tuple[str, str, set[str]]]:
@@ -109,7 +121,7 @@ def test_raw_routes_need_a_session() -> None:
     authed = auth_client(app)
     assert authed.get("/api/raw/raw").text == "raw"
     assert authed.get("/api/raw/mounted/x").json() == {"mounted": "/api/raw/mounted/x"}
-    with authed.websocket_connect("/api/raw/ws") as ws:
+    with authed.websocket_connect("/api/raw/ws", headers={"Origin": "https://localhost"}) as ws:
         assert ws.receive_text() == "hi"
 
 
@@ -341,3 +353,80 @@ def test_idle_expiry_boundary(tables: None, monkeypatch: pytest.MonkeyPatch) -> 
         assert resolve_session(db, alive) is not None
         _freeze(monkeypatch, t0 + timedelta(days=7))
         assert resolve_session(db, dead) is None
+
+
+def test_root_path_does_not_bypass_auth() -> None:
+    app = create_app([raw_routes_plugin()])
+    anon = anon_client(app)
+    client = TestClient(app, base_url=BASE_URL, root_path="/lb")
+    assert client.get("/lb/api/health").status_code == 200
+    assert client.get("/lb/api/plugins").status_code == 401
+    assert client.get("/lb/docs").status_code == 401
+    assert client.post("/lb/api/auth/logout").status_code == 403  # public, but no CSRF header
+    client.cookies = auth_client(app).cookies
+    assert client.get("/lb/api/plugins").status_code == 200
+    assert client.post("/lb/api/raw/raw").status_code == 403
+    assert client.post("/lb/api/raw/raw", headers={CSRF_HEADER: "1"}).text == "raw"
+    with pytest.raises(WebSocketDisconnect), anon.websocket_connect("/api/raw/ws"):
+        pass
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_uvicorn_root_path_does_not_bypass_auth(data_dir: Path, tables: None) -> None:
+    port = _free_port()
+    env = os.environ | {
+        "DATA_DIR": str(data_dir),
+        "SESSION_SECRET": TEST_SESSION_SECRET,
+        "MCP_TOKEN": TEST_MCP_TOKEN,
+    }
+    args = ["-m", "uvicorn", "lifeboard.main:app", "--root-path", "/lb", "--port", str(port)]
+    proc = subprocess.Popen(
+        [sys.executable, *args],
+        cwd=API_DIR,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                if httpx.get(f"{base}/api/health", timeout=1).status_code == 200:
+                    break
+            except httpx.TransportError:
+                pass
+            assert proc.poll() is None, "uvicorn exited"
+            assert time.monotonic() < deadline, "uvicorn did not start"
+            time.sleep(0.1)
+        # uvicorn prepends --root-path to the request path (it expects a proxy that strips the
+        # prefix), so /api/plugins is what reaches the plugins route; /lb/api/... matches nothing.
+        assert httpx.get(f"{base}/api/plugins").status_code == 401
+        assert httpx.get(f"{base}/lb/api/plugins").status_code in (401, 404)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", None, "https://localhost:444", ""])
+def test_websocket_needs_the_site_origin(origin: str | None) -> None:
+    client = auth_client(create_app([raw_routes_plugin()]))
+    headers = {} if origin is None else {"Origin": origin}
+    with (
+        pytest.raises(WebSocketDisconnect) as e,
+        client.websocket_connect("/api/raw/ws", headers=headers),
+    ):
+        pass
+    assert e.value.code == 1008
+
+
+def test_websocket_with_site_origin_and_session_is_accepted() -> None:
+    assert get_settings().origin == "https://localhost"
+    client = auth_client(create_app([raw_routes_plugin()]))
+    with client.websocket_connect("/api/raw/ws", headers={"Origin": "https://localhost"}) as ws:
+        assert ws.receive_text() == "hi"

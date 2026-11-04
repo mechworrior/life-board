@@ -57,11 +57,12 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
 
 ## Auth
 
-- Default-deny: `AuthMiddleware` (`api/lifeboard/core/auth.py`) checks the raw request path
-  before routing, so every route type under `/api` (and `/docs`, `/redoc`, `/openapi.json`)
-  needs a session cookie unless the path is exactly in `PUBLIC_API_PATHS`. New routes, mounts
-  and websockets are protected automatically.
+- Default-deny: `AuthMiddleware` (`api/lifeboard/core/auth.py`) checks the routing path
+  (root_path stripped) before routing, so every route type under `/api` (and `/docs`, `/redoc`,
+  `/openapi.json`) needs a session cookie unless the path is exactly in `PUBLIC_API_PATHS`.
+  New routes, mounts and websockets are protected automatically.
 - Unsafe methods (POST/PUT/PATCH/DELETE) under `/api` also need the header `X-Lifeboard-CSRF: 1`.
+  Websockets under `/api` also need `Origin` equal to the site origin (from `PUBLIC_URL`).
 - Passkeys (WebAuthn) only. Every passkey registration needs a one-time setup token from
   `make issue-setup-token`, even when signed in (first passkey, another device, or recovery).
   Signing in replaces the caller's previous session.
