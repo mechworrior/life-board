@@ -3,6 +3,8 @@
 Personal dashboard that hosts small apps as plugins (Library, GitHub, Food, Fitness, later Email),
 shows their notifications, and exposes their data to an AI agent over MCP.
 
+Read `docs/ROADMAP.md` before starting milestone work; the plan doc wins if they disagree.
+
 ## Stack
 
 - **Backend** (`api/`): Python 3.12+, FastAPI, uv project, SQLite via SQLModel, Alembic, pytest, ruff.
