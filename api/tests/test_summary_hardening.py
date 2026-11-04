@@ -281,7 +281,10 @@ def test_failure_after_the_deadline_is_logged(
     assert _until(
         lambda: any(
             r.levelno == logging.WARNING
-            and r.getMessage() == "summary failed for plugin aa after its deadline: ValueError"
+            and r.getMessage().startswith(
+                "summary failed for plugin aa after its deadline: ValueError\n"
+            )
+            and ", in late\n" in r.getMessage()
             for r in caplog.records
         )
     )

@@ -8,6 +8,7 @@ import json
 import logging
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -108,28 +109,49 @@ def _run_plugin(plugin: ServerPlugin, window: DateRange, settings: Settings) -> 
         raise PluginFailed(type(exc).__name__) from exc
 
 
+def _describe(exc: BaseException | None) -> str:
+    """Type names and frames of exc and its causes.
+
+    Never str() or repr(): a plugin's exception (or a ValidationError quoting its value) can
+    hang there, and logging would hang holding the handler lock the event loop logs through.
+    """
+    parts: list[str] = []
+    while exc is not None and len(parts) < 5:
+        frames = traceback.format_list(traceback.extract_tb(exc.__traceback__))
+        parts.append(f"{type(exc).__module__}.{type(exc).__qualname__}\n{''.join(frames)}")
+        exc = exc.__cause__
+    return "caused by ".join(parts)
+
+
 def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: Exception | None):
     # Clear before settling, so the next request starts a new call.
     with _inflight_lock:
         if _inflight.get(plugin_id) is call:
             del _inflight[plugin_id]
+    detail = ""
     if error is not None:
-        late = time.monotonic() > call.deadline()
-        what = "returned invalid data" if isinstance(error, PluginInvalid) else "failed"
-        logger.log(
-            logging.WARNING if late else logging.ERROR,
-            "summary %s for plugin %s%s: %s",
-            what,
-            plugin_id,
-            " after its deadline" if late else "",
-            error,
-            exc_info=error,
-        )
+        cause = error.__cause__
+        detail = _describe(cause) if cause is not None else ""
+        # Waiters get a bare copy: nothing the plugin made reaches the event loop.
+        error = type(error)(type(cause).__qualname__ if cause is not None else "")
+    # Settle before logging, so a slow log never delays the response.
     with contextlib.suppress(concurrent.futures.InvalidStateError):
         if error is None:
             call.future.set_result(result)
         else:
             call.future.set_exception(error)
+    if error is not None:
+        late = time.monotonic() > call.deadline()
+        what = "returned invalid data" if isinstance(error, PluginInvalid) else "failed"
+        logger.log(
+            logging.WARNING if late else logging.ERROR,
+            "summary %s for plugin %s%s: %s\nTraceback (frames only):\n%s",
+            what,
+            plugin_id,
+            " after its deadline" if late else "",
+            error.args[0],
+            detail,
+        )
 
 
 def _acquire(
