@@ -55,3 +55,12 @@ def test_log_level_is_case_insensitive(
     monkeypatch.setenv("LOG_LEVEL", "Warning")
     create_app([])
     assert lifeboard_logger.level == logging.WARNING
+
+
+@pytest.mark.parametrize(("value", "level"), [(" info ", logging.INFO), ("  ", logging.INFO)])
+def test_log_level_ignores_surrounding_whitespace(
+    lifeboard_logger: logging.Logger, monkeypatch: pytest.MonkeyPatch, value: str, level: int
+) -> None:
+    monkeypatch.setenv("LOG_LEVEL", value)
+    create_app([])
+    assert lifeboard_logger.level == level

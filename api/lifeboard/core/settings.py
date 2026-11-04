@@ -26,7 +26,9 @@ class Settings:
         default_factory=lambda: os.environ.get("BACKUP_S3_ENDPOINT", "")
     )
     backup_s3_bucket: str = field(default_factory=lambda: os.environ.get("BACKUP_S3_BUCKET", ""))
-    log_level: str = field(default_factory=lambda: os.environ.get("LOG_LEVEL") or "INFO")
+    log_level: str = field(
+        default_factory=lambda: os.environ.get("LOG_LEVEL", "").strip() or "INFO"
+    )
 
     def __post_init__(self) -> None:
         if self.log_level.upper() not in LOG_LEVELS:
