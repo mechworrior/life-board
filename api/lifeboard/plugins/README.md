@@ -2,7 +2,7 @@
 
 1. Copy `api/lifeboard/plugins/dummy` to `api/lifeboard/plugins/<id>`. `<id>` is a lowercase
    slug with no `_` (`^[a-z][a-z0-9]*$`) and not one of the reserved ids (`plugins`,
-   `summaries`, `health`, `sync`, `auth`, `alembic`, `sqlite`).
+   `summaries`, `health`, `sync`, `auth`, `core`, `mcp`, `alembic`, `sqlite`).
 2. Set `id`, `name` and `description` on the plugin class. Its router is mounted at `/api/<id>`.
    Rename the copied response models too (`DummyHello` -> `<Id>Hello`): OpenAPI schema names
    come from class names, and two models with the same name do not fail; both are silently

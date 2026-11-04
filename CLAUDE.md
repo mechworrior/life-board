@@ -20,6 +20,7 @@ Read `docs/ROADMAP.md` before starting milestone work; the plan doc wins if they
   whitespace stripped, neither containing the other ignoring case); startup refuses otherwise.
   Each needs at least 16 distinct chars (8 if only digits, or hex in one case),
   at least 39 chars if digits only, and must not be one block repeated (`abcdabcd...`).
+  This is a typo guard, not a guarantee: structured low-entropy values can still pass.
   Not checked: keyboard walks, dictionary words and passphrases (the operator's job); a base32
   value is refused about 1 time in 350 (too few distinct chars).
   Also refused as too similar: shared prefix+suffix or block over half (reversals not caught).
