@@ -94,9 +94,10 @@ def _decimal(value: Decimal) -> int | float:
     # Pydantic would send a Decimal (from Numeric columns and SUM) as a string, "NaN" included.
     if not value.is_finite():
         raise ValueError("non-finite Decimal")
+    # Checked before int(): 1e999999 would be a huge int. Past 2^53 a float loses digits too.
+    if abs(value) > MAX_SAFE_INT:
+        raise ValueError("Decimal too large for a JS number")
     if value == value.to_integral_value():
-        if abs(value) > MAX_SAFE_INT:  # before int(): 1e999999 would be a huge int
-            raise ValueError("integer too large for a JS number")
         return int(value)
     number = float(value)
     if not math.isfinite(number):
