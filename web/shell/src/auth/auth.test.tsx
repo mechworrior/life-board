@@ -31,10 +31,12 @@ function stubApi({
   meStatus = 401,
   summariesStatus = 200,
   finishStatus = 200,
+  logoutStatus = 204,
 }: {
   meStatus?: number;
   summariesStatus?: number;
   finishStatus?: number;
+  logoutStatus?: number; // 0 = network error
 } = {}) {
   const calls: Calls = [];
   let signedOut = false;
@@ -43,6 +45,9 @@ function stubApi({
     const text = input.method === "GET" ? "" : await input.clone().text();
     calls.push({ path: pathname, body: text ? JSON.parse(text) : undefined });
     if (pathname === "/api/auth/logout") {
+      if (logoutStatus === 0) throw new TypeError("network down");
+      if (logoutStatus !== 204)
+        return new Response("", { status: logoutStatus });
       signedOut = true;
       return new Response(null, { status: 204 });
     }
@@ -311,3 +316,18 @@ it.each([
   expect(router.state.location.pathname).toBe(expected);
   expect(screen.queryByText("Sign in to Life-Board")).toBeNull();
 });
+
+it.each([500, 0])(
+  "a failed logout (status %i) shows an alert and keeps the session",
+  async (logoutStatus) => {
+    stubApi({ meStatus: 200, logoutStatus });
+    const router = renderApp("/settings");
+    const queryClient = router.options.context.queryClient;
+    fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sign-out failed",
+    );
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(queryClient.getQueryData(meQueryOptions.queryKey)).toEqual(me);
+  },
+);

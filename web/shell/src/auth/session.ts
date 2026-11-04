@@ -64,6 +64,8 @@ export function useRegister() {
   });
 }
 
+// Throws on a network error or non-2xx so the caller keeps the session.
 export async function logout() {
-  await api.POST("/api/auth/logout");
+  const { response } = await api.POST("/api/auth/logout");
+  if (!response.ok) throw new Error(`sign-out failed (${response.status})`);
 }
