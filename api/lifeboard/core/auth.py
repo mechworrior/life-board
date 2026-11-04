@@ -1,17 +1,21 @@
-"""Browser sessions, default-deny /api protection and CSRF header check."""
+"""Browser sessions, default-deny /api protection (AuthMiddleware) and CSRF header check."""
 
 import base64
 import hashlib
 import hmac
 import secrets
 from datetime import timedelta
-from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Request, Response
 from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
+from starlette.requests import cookie_parser
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lifeboard.core.auth_models import CoreSession, utcnow
-from lifeboard.core.db import get_session
+from lifeboard.core.db import get_engine
 from lifeboard.core.settings import get_settings
 
 SESSION_COOKIE = "__Host-lifeboard_session"
@@ -22,7 +26,11 @@ LAST_SEEN_RESOLUTION = timedelta(minutes=5)
 CSRF_HEADER = "X-Lifeboard-CSRF"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
-# Route templates reachable without a session. Everything else under /api needs one.
+SESSION_STATE_KEY = "lifeboard_session"
+# Outside /api but still need a session.
+DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
+
+# Exact request paths reachable without a session. Everything else under /api needs one.
 PUBLIC_API_PATHS = frozenset(
     {
         "/api/health",
@@ -118,26 +126,56 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
 
 
-def current_session(
-    request: Request, db: Annotated[Session, Depends(get_session)]
-) -> CoreSession | None:
-    return resolve_session(db, request.cookies.get(SESSION_COOKIE))
+def current_session(request: Request) -> CoreSession | None:
+    """The session AuthMiddleware resolved for this request, if any."""
+    return request.scope.get("state", {}).get(SESSION_STATE_KEY)
 
 
-def _is_public(request: Request) -> bool:
-    # scope["route"] is the original route, whose path omits include_router prefixes, so the
-    # request path must also equal the template (public templates have no parameters).
-    template = getattr(request.scope.get("route"), "path", None)
-    return template in PUBLIC_API_PATHS and request.scope["path"] == template
+def _under_api(path: str) -> bool:
+    return path == "/api" or path.startswith("/api/")
 
 
-def require_auth(
-    request: Request, session: Annotated[CoreSession | None, Depends(current_session)]
-) -> None:
-    """App-level dependency: default-deny every /api route not in PUBLIC_API_PATHS."""
-    if not request.scope["path"].startswith("/api/"):
-        return
-    if session is None and not _is_public(request):
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    if request.method in UNSAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
-        raise HTTPException(status_code=403, detail="Missing CSRF header")
+def _resolve_in_thread(cookie: str | None) -> CoreSession | None:
+    with Session(get_engine()) as db:
+        return resolve_session(db, cookie)
+
+
+class AuthMiddleware:
+    """Default-deny for /api and the API docs, on the raw path, before any routing.
+
+    Covers every route type (plain Starlette routes, mounts, websockets), so a plugin cannot
+    opt out by accident. Only exact PUBLIC_API_PATHS skip the session check; unsafe methods
+    under /api always need the CSRF header.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket") or not (
+            _under_api(scope["path"]) or scope["path"] in DOCS_PATHS
+        ):
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        cookie = cookie_parser(headers.get("cookie", "")).get(SESSION_COOKIE)
+        session = await run_in_threadpool(_resolve_in_thread, cookie) if cookie else None
+        scope.setdefault("state", {})[SESSION_STATE_KEY] = session
+
+        if scope["type"] == "websocket":
+            if session is None:
+                await send({"type": "websocket.close", "code": 1008})
+                return
+        elif session is None and scope["path"] not in PUBLIC_API_PATHS:
+            response = JSONResponse({"detail": "Not authenticated"}, status_code=401)
+            await response(scope, receive, send)
+            return
+        elif (
+            scope["method"] in UNSAFE_METHODS
+            and _under_api(scope["path"])
+            and headers.get(CSRF_HEADER) != "1"
+        ):
+            response = JSONResponse({"detail": "Missing CSRF header"}, status_code=403)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

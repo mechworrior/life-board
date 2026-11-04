@@ -3,6 +3,11 @@ import json
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter
+from pydantic import BaseModel
+from starlette.requests import Request
+from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.types import Receive, Scope, Send
+from starlette.websockets import WebSocket
 
 from lifeboard.core.auth import b64url
 from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
@@ -49,6 +54,38 @@ class FakePlugin:
             metrics={"n": 1},
             attention=[AttentionItem(id="a", title="A", action="open")],
         )
+
+
+class Echo(BaseModel):
+    text: str
+
+
+async def _raw(_: Request) -> PlainTextResponse:
+    return PlainTextResponse("raw")
+
+
+async def _mounted(scope: Scope, receive: Receive, send: Send) -> None:
+    await JSONResponse({"mounted": scope["path"]})(scope, receive, send)
+
+
+async def _ws(websocket: WebSocket) -> None:
+    await websocket.accept()
+    await websocket.send_text("hi")
+    await websocket.close()
+
+
+def raw_routes_plugin(id: str = "raw") -> FakePlugin:
+    """A plugin whose router also has a plain Starlette route, a Mount, a websocket and a body."""
+    plugin = FakePlugin(id)
+    plugin.router.add_route("/raw", _raw, methods=["GET", "POST"])
+    plugin.router.mount("/mounted", _mounted)
+    plugin.router.add_websocket_route("/ws", _ws)
+
+    @plugin.router.post("/echo")
+    async def echo(body: Echo) -> Echo:
+        return body
+
+    return plugin
 
 
 TEST_MARKER = "lifeboard-test"

@@ -1,13 +1,16 @@
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import timedelta
 
 import pytest
 from fastapi import FastAPI, Response
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIWebSocketRoute
 from sqlmodel import Session, select
+from starlette.routing import BaseRoute, Mount, Route, WebSocketRoute
+from starlette.websockets import WebSocketDisconnect
 
 from lifeboard.core import auth
 from lifeboard.core.auth import (
@@ -23,18 +26,36 @@ from lifeboard.core.db import get_engine
 from lifeboard.main import create_app
 from tests.clients import anon_client, auth_client
 from tests.conftest import TEST_SESSION_SECRET
-from tests.fakes import FakePlugin
+from tests.fakes import FakePlugin, raw_routes_plugin
+
+
+def _all_routes(app: FastAPI) -> list[tuple[str, str, set[str]]]:
+    """(kind, path, methods) for every route, walking included routers and mounts."""
+    flat: list[BaseRoute] = []
+    for route in app.routes:
+        if hasattr(route, "effective_route_contexts"):
+            for c in route.effective_route_contexts():
+                if c.starlette_route is None:  # APIRoute: the context carries the prefixed path
+                    flat.append(APIRoute(c.path_format, c.endpoint, methods=list(c.methods)))
+                else:
+                    flat.append(c.starlette_route)
+        else:
+            flat.append(route)
+    out = []
+    for route in flat:
+        if isinstance(route, WebSocketRoute | APIWebSocketRoute):
+            out.append(("ws", route.path_format, set()))
+        elif isinstance(route, Route):
+            out.append(("http", route.path_format, set(route.methods or ())))
+        elif isinstance(route, Mount):
+            out.append(("http", route.path_format, {"GET", "POST"}))
+        else:
+            raise AssertionError(f"unhandled route type {type(route)!r}")
+    return out
 
 
 def _api_routes(app: FastAPI) -> list[tuple[str, set[str]]]:
-    # FastAPI keeps included routers nested; walk their effective (prefixed) routes too.
-    out = []
-    for route in app.routes:
-        if isinstance(route, APIRoute):
-            out.append((route.path, route.methods))
-        elif hasattr(route, "effective_route_contexts"):
-            out += [(c.path_format, c.methods) for c in route.effective_route_contexts()]
-    return [(path, methods) for path, methods in out if path.startswith("/api")]
+    return [(p, m) for kind, p, m in _all_routes(app) if kind == "http" and p.startswith("/api")]
 
 
 def _protected_requests(app: FastAPI) -> list[tuple[str, str]]:
@@ -42,24 +63,72 @@ def _protected_requests(app: FastAPI) -> list[tuple[str, str]]:
     for path, methods in _api_routes(app):
         if path in PUBLIC_API_PATHS:
             continue
-        url = path.replace("{path:path}", "anything")
+        url = re.sub(r"\{[^}]+\}", "anything", path)
         out += [(method, url) for method in sorted(methods)]
     return out
 
 
-@pytest.mark.parametrize("plugins", [None, [FakePlugin("x")]], ids=["registry", "fake"])
+@pytest.mark.parametrize(
+    "plugins", [None, [FakePlugin("x")], [raw_routes_plugin()]], ids=["registry", "fake", "raw"]
+)
 def test_every_non_public_api_route_requires_auth(plugins: list | None) -> None:
     app = create_app(plugins)
     requests = _protected_requests(app)
     urls = {url for _, url in requests}
     assert {"/api/plugins", "/api/summaries", "/api/auth/me", "/api/anything"} <= urls
-    assert ("/api/dummy/hello" if plugins is None else "/api/x/ping") in urls
     client = anon_client(app)
     for method, url in requests:
-        response = client.request(method, url)
+        response = client.request(method, url, headers={"X-Lifeboard-CSRF": "1"})
         assert response.status_code == 401, (method, url)
         if method != "HEAD":
             assert response.json() == {"detail": "Not authenticated"}
+    for kind, path, _ in _all_routes(app):
+        if kind == "ws":
+            with pytest.raises(WebSocketDisconnect), client.websocket_connect(path):
+                pass
+
+
+def test_route_walk_sees_raw_routes() -> None:
+    routes = {(kind, path) for kind, path, _ in _all_routes(create_app([raw_routes_plugin()]))}
+    assert {
+        ("http", "/api/raw/ping"),
+        ("http", "/api/raw/raw"),
+        ("http", "/api/raw/mounted/{path}"),
+        ("http", "/api/raw/echo"),
+        ("ws", "/api/raw/ws"),
+    } <= routes
+
+
+def test_raw_routes_need_a_session() -> None:
+    app = create_app([raw_routes_plugin()])
+    anon = anon_client(app)
+    assert anon.get("/api/raw/raw").status_code == 401
+    assert anon.get("/api/raw/mounted/x").status_code == 401
+    with pytest.raises(WebSocketDisconnect), anon.websocket_connect("/api/raw/ws"):
+        pass
+    authed = auth_client(app)
+    assert authed.get("/api/raw/raw").text == "raw"
+    assert authed.get("/api/raw/mounted/x").json() == {"mounted": "/api/raw/mounted/x"}
+    with authed.websocket_connect("/api/raw/ws") as ws:
+        assert ws.receive_text() == "hi"
+
+
+def test_malformed_body_on_protected_post_is_401() -> None:
+    client = anon_client(create_app([raw_routes_plugin()]))
+    response = client.post(
+        "/api/raw/echo",
+        content=b"{not json",
+        headers={"X-Lifeboard-CSRF": "1", "Content-Type": "application/json"},
+    )
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Not authenticated"}
+
+
+@pytest.mark.parametrize("path", ["/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"])
+def test_docs_need_a_session(path: str) -> None:
+    app = create_app()
+    assert anon_client(app).get(path).status_code == 401
+    assert auth_client(app).get(path).status_code == 200
 
 
 def test_plugin_route_shadowing_public_template_is_protected() -> None:

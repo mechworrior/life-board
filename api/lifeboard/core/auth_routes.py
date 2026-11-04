@@ -286,6 +286,6 @@ def logout(request: Request, db: Db) -> Response:
 
 @router.get("/me", response_model=Me)
 def me(session: MaybeSession) -> Me:
-    if session is None:  # require_auth already rejects this
+    if session is None:  # AuthMiddleware already rejects this
         raise HTTPException(status_code=401, detail="Not authenticated")
     return Me(expires_at=session.expires_at)
