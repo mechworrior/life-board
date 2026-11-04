@@ -201,13 +201,24 @@ def test_unicode_host_must_be_given_as_punycode() -> None:
         "http://user:hunter2-pw@example.com",
         "https://user:hunter2-pw@host:99999",
         "https://user:hunter2-pw@straße.de",
+        "https://u:hunter@2pw@example.com",  # masked up to the last '@'
+        "https://u:hunter2\n@example.com",  # even across a newline
     ],
 )
-def test_config_errors_redact_userinfo(public_url: str) -> None:
+def test_config_errors_redact_userinfo(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, public_url: str
+) -> None:
     with pytest.raises(ConfigError) as e:
         require_config(Settings(public_url=public_url))
-    assert "hunter2" not in str(e.value)
+    assert "hunter" not in str(e.value) and "2pw" not in str(e.value)
     assert "://***@" in str(e.value)
+    monkeypatch.setenv("PUBLIC_URL", public_url)
+    get_settings.cache_clear()
+    client = TestClient(create_app(), base_url="https://testserver")  # no `with`: no lifespan
+    with caplog.at_level(logging.ERROR, logger="lifeboard.core.auth"):
+        assert client.get("/api/health").status_code == 500
+    assert "PUBLIC_URL" in caplog.text
+    assert "hunter" not in caplog.text and "2pw" not in caplog.text
 
 
 @pytest.mark.parametrize(
