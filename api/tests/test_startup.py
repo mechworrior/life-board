@@ -1,11 +1,21 @@
+import base64
+import hashlib
+import hmac
+import json
 import os
+import secrets
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import Session, SQLModel
 
+from lifeboard.core.auth import CSRF_HEADER, SESSION_COOKIE, hash_token
+from lifeboard.core.auth_models import CoreSession, utcnow
+from lifeboard.core.db import get_engine
 from lifeboard.core.settings import (
     ConfigError,
     Settings,
@@ -151,3 +161,93 @@ def test_startup_refuses_bad_public_url(monkeypatch: pytest.MonkeyPatch) -> None
     get_settings.cache_clear()
     with pytest.raises(ConfigError, match="PUBLIC_URL"), TestClient(create_app()):
         pass
+
+
+@pytest.mark.parametrize(
+    ("secret", "token"),
+    [
+        (GOOD + "A", GOOD + "B"),
+        ("A" + GOOD, "B" + GOOD),
+        (GOOD[:17] + "-" * 11 + "XYZW", GOOD[:17] + "=" * 11 + "QRST"),  # 17 of 32 shared
+        ("X" + GOOD[::-1], "y" + GOOD[::-1].upper()),
+    ],
+)
+def test_near_duplicate_secrets_are_refused(secret: str, token: str) -> None:
+    with pytest.raises(ConfigError, match="too similar"):
+        require_secrets(Settings(session_secret=secret, mcp_token=token))
+
+
+def test_half_shared_prefix_is_accepted() -> None:
+    require_secrets(Settings(session_secret=GOOD[:16] + "ABCDEFGHIJKLMNOP", mcp_token=GOOD))
+
+
+def test_independent_random_secrets_are_accepted() -> None:
+    for _ in range(500):
+        s = Settings(session_secret=secrets.token_urlsafe(32), mcp_token=secrets.token_urlsafe(32))
+        require_secrets(s)
+
+
+def _micros_from_now() -> int:
+    return (utcnow() + timedelta(minutes=5) - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(
+        microseconds=1
+    )
+
+
+def _empty_key_mac(data: bytes) -> str:
+    digest = hmac.new(b"", data, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def test_without_lifespan_empty_secrets_never_serve(monkeypatch: pytest.MonkeyPatch) -> None:
+    # e.g. uvicorn --lifespan off: the startup check never runs.
+    monkeypatch.setenv("SESSION_SECRET", "")
+    get_settings.cache_clear()
+    SQLModel.metadata.create_all(get_engine())
+    raw = "forged"
+    with Session(get_engine()) as db:
+        now = utcnow()
+        db.add(
+            CoreSession(
+                token_hash=hash_token(raw),
+                created_at=now,
+                last_seen_at=now,
+                expires_at=now + timedelta(days=1),
+            )
+        )
+        db.commit()
+    # The flow key an empty SESSION_SECRET would give.
+    flow_key = hmac.new(b"", b"lifeboard-flow-v1", hashlib.sha256).digest()
+    payload = (
+        base64.urlsafe_b64encode(
+            json.dumps({"kind": "login", "challenge": "AA", "exp": _micros_from_now()}).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    flow_mac = (
+        base64.urlsafe_b64encode(hmac.new(flow_key, payload.encode(), hashlib.sha256).digest())
+        .decode()
+        .rstrip("=")
+    )
+
+    client = TestClient(create_app(), base_url="https://testserver")  # no `with`: no lifespan
+    client.headers[CSRF_HEADER] = "1"
+    client.cookies.set(SESSION_COOKIE, f"{raw}.{_empty_key_mac(raw.encode())}")
+    responses = [
+        client.get("/api/auth/me"),
+        client.get("/api/plugins"),
+        client.post("/api/auth/login/begin"),
+        client.post(
+            "/api/auth/login/finish",
+            json={
+                "flowId": f"{payload}.{flow_mac}",
+                "credential": {
+                    "id": "c",
+                    "rawId": "c",
+                    "type": "public-key",
+                    "response": {"clientDataJSON": "", "authenticatorData": "", "signature": ""},
+                },
+            },
+        ),
+    ]
+    assert [r.status_code for r in responses] == [500] * 4

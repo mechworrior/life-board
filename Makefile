@@ -81,12 +81,12 @@ $(DEV_SECRETS):
 		echo "SESSION_SECRET=$$($(GEN_SECRET))"; echo "MCP_TOKEN=$$($(GEN_SECRET))"; } > $@
 
 # An empty SESSION_SECRET=/MCP_TOKEN= in .env overrides the generated values. Also catches
-# `export KEY=`, KEY='' and KEY="   ".
-EMPTY_SECRET_RE = ^[[:space:]]*(export[[:space:]]+)?(SESSION_SECRET|MCP_TOKEN)[[:space:]]*=[[:space:]]*(\"[[:space:]]*\"|'[[:space:]]*')?[[:space:]]*$$
+# `export KEY=`, KEY='' and KEY="   ", a trailing ` # comment`, and KEY=${VAR} (often unset).
+EMPTY_SECRET_RE = ^[[:space:]]*(export[[:space:]]+)?(SESSION_SECRET|MCP_TOKEN)[[:space:]]*=[[:space:]]*(\"[[:space:]]*\"|'[[:space:]]*'|[$$][{][^}]*[}])?([[:space:]]+\#.*)?[[:space:]]*$$
 
 warn-empty-secrets:
 	@if [ -f .env ] && grep -Eq "$(EMPTY_SECRET_RE)" .env; then \
-		echo "warning: .env sets SESSION_SECRET or MCP_TOKEN to an empty value, which overrides"; \
+		echo "warning: .env sets SESSION_SECRET or MCP_TOKEN to an empty or \$${...} value, which overrides"; \
 		echo "  $(DEV_SECRETS); the app will refuse to start. Remove or comment out that line."; \
 	fi
 

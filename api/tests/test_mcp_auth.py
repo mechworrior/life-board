@@ -23,8 +23,10 @@ def client() -> TestClient:
     return TestClient(app, base_url="https://testserver")
 
 
-def test_correct_token(client: TestClient) -> None:
-    response = client.get("/mcp", headers={"Authorization": f"Bearer {TEST_MCP_TOKEN}"})
+@pytest.mark.parametrize("scheme", ["Bearer", "bearer", "BEARER", "bEaReR"])
+def test_correct_token(client: TestClient, scheme: str) -> None:
+    # RFC 7235: the auth scheme is case-insensitive.
+    response = client.get("/mcp", headers={"Authorization": f"{scheme} {TEST_MCP_TOKEN}"})
     assert response.status_code == 200
 
 

@@ -3,6 +3,7 @@
 import os
 from dataclasses import dataclass, field
 from functools import lru_cache
+from os.path import commonprefix
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -101,6 +102,11 @@ def require_secrets(settings: Settings) -> None:
         raise ConfigError("SESSION_SECRET and MCP_TOKEN must differ.")
     if secret in token or token in secret:
         raise ConfigError("Neither SESSION_SECRET nor MCP_TOKEN may contain the other.")
+    shared = max(len(commonprefix([secret, token])), len(commonprefix([secret[::-1], token[::-1]])))
+    if shared * 2 > min(len(secret), len(token)):
+        raise ConfigError(
+            "SESSION_SECRET and MCP_TOKEN are too similar; generate each one separately."
+        )
 
 
 @lru_cache

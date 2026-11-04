@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 from datetime import timedelta
 
@@ -18,7 +19,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lifeboard.core.auth_models import CoreSession, utcnow
 from lifeboard.core.db import get_engine
-from lifeboard.core.settings import get_settings
+from lifeboard.core.settings import ConfigError, get_settings, require_config, require_secrets
+
+logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "__Host-lifeboard_session"
 SESSION_MAX_AGE = timedelta(days=30)  # absolute
@@ -158,19 +161,44 @@ class AuthMiddleware:
     Covers every route type (plain Starlette routes, mounts, websockets), so a plugin cannot
     opt out by accident. Only exact PUBLIC_API_PATHS skip the session check; unsafe methods
     under /api always need the CSRF header, and websockets need the site's own Origin.
+
+    It also re-checks the startup config on the first request, so an app run without lifespan
+    (uvicorn --lifespan off) fails closed instead of signing with an empty key. Not in
+    create_app: the OpenAPI export imports the app without secrets.
     """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
+        self.config_ok = False
+
+    def _check_config(self) -> bool:
+        if not self.config_ok:
+            try:
+                require_secrets(get_settings())
+                require_config(get_settings())
+            except ConfigError:
+                logger.exception("refusing to serve: invalid configuration")
+                return False
+            self.config_ok = True
+        return True
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket") and not self._check_config():
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1011})
+            else:
+                await JSONResponse({"detail": "Server misconfigured"}, status_code=500)(
+                    scope, receive, send
+                )
+            return
         # The path routing matches on: scope["path"] includes root_path in current Starlette.
         path = get_route_path(scope) if scope["type"] in ("http", "websocket") else ""
         if not (_under_api(path) or path in DOCS_PATHS):
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
-        if scope["type"] == "websocket" and headers.get("origin") != get_settings().origin:
+        # Exactly one Origin: a second one could hide behind whichever a proxy or framework reads.
+        if scope["type"] == "websocket" and headers.getlist("origin") != [get_settings().origin]:
             await send({"type": "websocket.close", "code": 1008})  # cross-site websocket
             return
         cookie = cookie_parser(headers.get("cookie", "")).get(SESSION_COOKIE)

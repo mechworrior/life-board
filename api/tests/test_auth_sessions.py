@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -18,6 +19,7 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 from starlette.routing import BaseRoute, Mount, Route, WebSocketRoute
+from starlette.types import Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
 from lifeboard.core import auth
@@ -423,6 +425,45 @@ def test_websocket_needs_the_site_origin(origin: str | None) -> None:
     ):
         pass
     assert e.value.code == 1008
+
+
+@pytest.mark.parametrize(
+    ("origins", "accepted"),
+    [
+        ([b"https://localhost"], True),
+        ([b"https://localhost", b"https://evil.example"], False),
+        ([b"https://evil.example", b"https://localhost"], False),
+        ([b"https://localhost", b"https://localhost"], False),
+    ],
+)
+def test_websocket_needs_exactly_one_origin(
+    tables: None, origins: list[bytes], accepted: bool
+) -> None:
+    # Raw ASGI: TestClient folds repeated headers into one; real servers pass each one through.
+    with Session(get_engine()) as db:
+        cookie = f"{SESSION_COOKIE}={create_session(db)}".encode()
+    reached: list[bool] = []
+
+    async def inner(scope: Scope, receive: Receive, send: Send) -> None:
+        reached.append(True)
+
+    sent: list[Message] = []
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def receive() -> Message:
+        return {"type": "websocket.connect"}
+
+    scope = {
+        "type": "websocket",
+        "path": "/api/raw/ws",
+        "root_path": "",
+        "headers": [(b"cookie", cookie)] + [(b"origin", o) for o in origins],
+    }
+    asyncio.run(auth.AuthMiddleware(inner)(scope, receive, send))
+    assert bool(reached) is accepted
+    assert sent == ([] if accepted else [{"type": "websocket.close", "code": 1008}])
 
 
 def test_websocket_with_site_origin_and_session_is_accepted() -> None:

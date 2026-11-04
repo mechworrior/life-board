@@ -357,6 +357,16 @@ def test_finish_rotates_the_callers_session(client: TestClient) -> None:
     assert client.get("/api/auth/me").status_code == 200
 
 
+def test_login_rotates_the_callers_session(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    first = client.cookies.get(SESSION_COOKIE)
+    assert login(client, 1).status_code == 200  # sent with the first cookie
+    second = client.cookies.get(SESSION_COOKIE)
+    assert first != second
+    for value, expected in ((first, 401), (second, 200)):
+        assert _cookie_client(client, value).get("/api/auth/me").status_code == expected
+
+
 class SpyWebAuthn(FakeWebAuthn):
     calls: list[dict[str, Any]] = []
 
