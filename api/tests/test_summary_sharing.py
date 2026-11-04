@@ -98,6 +98,32 @@ def test_request_for_another_range_runs_its_own_call() -> None:
     assert week_metrics == {2}
 
 
+def test_failure_of_another_ranges_call_does_not_fail_ours() -> None:
+    week_start = "2026-01-01T00:00:00+00:00"
+
+    async def fail_default(range: DateRange) -> Summary:
+        time.sleep(0.3)
+        if range.start.isoformat() != week_start:
+            raise RuntimeError("boom")
+        return Summary(metrics={})
+
+    plugin = FakePlugin("aa", handler=fail_default)
+    app = create_app([plugin])
+    week = {"start": week_start, "end": "2026-01-08T00:00:00Z"}
+
+    async def run() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            return await asyncio.gather(
+                client.get("/api/summaries"), client.get("/api/summaries", params=week)
+            )
+
+    default, weekly = asyncio.run(run())
+    assert default.json()["results"]["aa"]["kind"] == "failed"
+    assert weekly.json()["results"]["aa"]["status"] == "ok"
+    assert sorted(r.start.isoformat() == week_start for r in plugin.ranges) == [False, True]
+
+
 def test_shared_failure_reaches_every_waiter() -> None:
     calls: list[int] = []
     app = create_app([FakePlugin("aa", handler=_slow(0.3, calls, fail=True))])
