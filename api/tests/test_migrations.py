@@ -1,9 +1,16 @@
+import os
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from alembic.util import CommandError
+from sqlalchemy import Column, Integer, Table
+from sqlmodel import SQLModel
 
 API_DIR = Path(__file__).resolve().parent.parent
 
@@ -20,7 +27,31 @@ def test_upgrade_head_creates_database(data_dir: Path) -> None:
     assert rows == [(head,)]
 
 
-def test_env_imports_plugin_registry() -> None:
-    # Plugin tables must be in SQLModel.metadata when Alembic runs.
-    source = (API_DIR / "migrations" / "env.py").read_text(encoding="utf-8")
-    assert "import lifeboard.core.registry" in source
+def test_env_loads_plugin_registry(data_dir: Path) -> None:
+    # Plugin tables must be in SQLModel.metadata when Alembic runs env.py.
+    script = f"""
+import sys
+from alembic import command
+from alembic.config import Config
+command.upgrade(Config(toml_file={str(API_DIR / "pyproject.toml")!r}), "head")
+print("lifeboard.core.registry" in sys.modules)
+"""
+    env = {**os.environ, "DATA_DIR": str(data_dir)}
+    out = subprocess.run(
+        [sys.executable, "-c", script], cwd=API_DIR, env=env, capture_output=True, text=True
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().splitlines()[-1] == "True"
+
+
+def test_autogenerate_sees_new_plugin_table(data_dir: Path) -> None:
+    config = Config(toml_file=str(API_DIR / "pyproject.toml"))
+    command.upgrade(config, "head")
+    command.check(config)  # control: nothing pending
+
+    table = Table("zz_things", SQLModel.metadata, Column("id", Integer, primary_key=True))
+    try:
+        with pytest.raises(CommandError, match="New upgrade operations detected"):
+            command.check(config)
+    finally:
+        SQLModel.metadata.remove(table)
