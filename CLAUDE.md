@@ -17,7 +17,9 @@ shows their notifications, and exposes their data to an AI agent over MCP.
   `SESSION_SECRET` and `MCP_TOKEN` are required (32 to 1024 printable ASCII chars, about 128
   bits estimated from length and character classes, at least 8 distinct, neither containing
   the other ignoring case, surrounding whitespace stripped); startup refuses otherwise.
-  Generate with `secrets.token_urlsafe(32)` or `openssl rand -hex 32`. `make dev` and `make up` generate throwaway values when they are unset.
+  Also refused as too similar: shared prefix+suffix or block over half (reversals not caught).
+  Generate with `secrets.token_urlsafe(32)` or `openssl rand -hex 32`.
+  `make dev` and `make up` generate throwaway values when they are unset.
 - Ask the user before adding dependencies beyond this stack or changing the plugin contract.
 
 ## Layout
