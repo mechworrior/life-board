@@ -44,3 +44,13 @@ class FakePlugin:
             metrics={"n": 1},
             attention=[AttentionItem(id="a", title="A", action="open")],
         )
+
+
+def system_exit_app():
+    """uvicorn --factory target: a plugin whose summary() raises SystemExit."""
+    from lifeboard.main import create_app
+
+    async def exit_(_: DateRange) -> Summary:
+        raise SystemExit(0)
+
+    return create_app([FakePlugin("good"), FakePlugin("bad", handler=exit_)])

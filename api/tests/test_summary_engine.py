@@ -1,0 +1,291 @@
+import contextlib
+import logging
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from collections.abc import Iterator
+from contextvars import ContextVar
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
+from sqlmodel import Session
+
+from lifeboard.core import plugin_routes
+from lifeboard.core.db import get_engine
+from lifeboard.core.plugin import Ctx, DateRange, Summary
+from lifeboard.core.settings import get_settings
+from lifeboard.main import create_app
+from tests.fakes import FakePlugin
+
+API_DIR = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def gate() -> Iterator[threading.Event]:
+    """Event a hung plugin waits on; set in teardown so no thread outlives the test."""
+    event = threading.Event()
+    yield event
+    event.set()
+
+
+def _hang_on(event: threading.Event):
+    async def hang(_: DateRange) -> Summary:
+        event.wait()
+        return Summary(metrics={})
+
+    return hang
+
+
+def _until(check, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.01)
+    return check()
+
+
+# T1: BaseException from a plugin is an ordinary failure.
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [lambda: SystemExit(0), KeyboardInterrupt, GeneratorExit],
+    ids=["SystemExit", "KeyboardInterrupt", "GeneratorExit"],
+)
+def test_base_exception_is_failed(exc) -> None:
+    async def boom(_: DateRange) -> Summary:
+        raise exc()
+
+    client = TestClient(create_app([FakePlugin("good"), FakePlugin("bad", handler=boom)]))
+    for _ in range(2):
+        response = client.get("/api/summaries")
+        assert response.status_code == 200
+        results = response.json()["results"]
+        assert results["good"]["status"] == "ok"
+        assert results["bad"] == {"status": "error", "kind": "failed", "error": "Summary failed"}
+    assert client.get("/api/health").json() == {"status": "ok"}
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _get(url: str) -> tuple[int, str]:
+    with urllib.request.urlopen(url, timeout=5) as response:
+        return response.status, response.read().decode()
+
+
+def test_system_exit_plugin_does_not_stop_uvicorn(data_dir: Path) -> None:
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "tests.fakes:system_exit_app", "--factory"]
+        + ["--port", str(port), "--log-level", "warning"],
+        cwd=API_DIR,
+        env={**os.environ, "DATA_DIR": str(data_dir)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+
+        def up() -> bool:
+            try:
+                return _get(f"{base}/api/health")[0] == 200
+            except OSError:
+                return False
+
+        assert _until(up, timeout=8), "uvicorn did not start"
+        status, body = _get(f"{base}/api/summaries")
+        assert status == 200
+        assert '"kind":"failed"' in body
+        assert _get(f"{base}/api/health") == (200, '{"status":"ok"}')
+        assert proc.poll() is None
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
+
+
+# T2: at most one call in flight per plugin.
+
+
+def test_hung_plugin_reports_busy_until_it_ends(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.2)
+    client = TestClient(
+        create_app([FakePlugin("good"), FakePlugin("hung", handler=_hang_on(gate))])
+    )
+    caplog.set_level(logging.WARNING, logger=plugin_routes.__name__)
+    kinds = []
+    for _ in range(40):
+        results = client.get("/api/summaries").json()["results"]
+        assert results["good"]["status"] == "ok"
+        kinds.append(results["hung"]["kind"])
+    assert kinds == ["timeout"] + ["busy"] * 39
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("timed out" in m and "hung" in m for m in messages)
+    assert sum("still running" in m and "hung" in m for m in messages) == 39
+
+    gate.set()
+    assert _until(lambda: "hung" not in plugin_routes._inflight)
+    assert client.get("/api/summaries").json()["results"]["hung"]["status"] == "ok"
+
+
+# T3: a hung summary thread does not block interpreter exit.
+
+
+def test_hung_summary_does_not_block_exit(data_dir: Path) -> None:
+    script = """
+import threading, time
+from fastapi.testclient import TestClient
+from lifeboard.core import plugin_routes
+from lifeboard.core.plugin import Summary
+from lifeboard.main import create_app
+from tests.fakes import FakePlugin
+
+async def hang(_):
+    threading.Event().wait()
+    return Summary(metrics={})
+
+plugin_routes.SUMMARY_TIMEOUT_S = 0.2
+app = create_app([FakePlugin("hung", handler=hang)])
+kind = TestClient(app).get("/api/summaries").json()["results"]["hung"]["kind"]
+print(kind, time.time(), flush=True)
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=API_DIR,
+        env={**os.environ, "DATA_DIR": str(data_dir)},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        out, _ = proc.communicate(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        pytest.fail("interpreter did not exit")
+    exited = time.time()
+    kind, printed = out.split()
+    assert kind == "timeout"
+    assert exited - float(printed) < 3
+
+
+# T4: summaries are read-only and clean up their session.
+
+
+@pytest.fixture
+def probe_table() -> None:
+    with get_engine().begin() as conn:
+        conn.execute(text("create table probe (id integer primary key)"))
+
+
+def test_summary_write_fails(probe_table: None) -> None:
+    async def writer(ctx: Ctx) -> Summary:
+        ctx.session.execute(text("insert into probe values (1)"))
+        ctx.session.commit()
+        return Summary(metrics={})
+
+    results = TestClient(create_app([FakePlugin("aa", ctx_handler=writer)])).get("/api/summaries")
+    assert results.json()["results"]["aa"]["kind"] == "failed"
+    with get_engine().connect() as conn:
+        assert conn.execute(text("select count(*) from probe")).scalar() == 0
+
+
+def test_hung_reader_does_not_block_writer(
+    probe_table: None, monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    entered = threading.Event()
+
+    async def reader(ctx: Ctx) -> Summary:
+        ctx.session.execute(text("select count(*) from probe")).scalar()
+        with contextlib.suppress(Exception):
+            ctx.session.execute(text("insert into probe values (1)"))
+        entered.set()
+        gate.wait()
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.2)
+    results = TestClient(create_app([FakePlugin("aa", ctx_handler=reader)])).get("/api/summaries")
+    assert results.json()["results"]["aa"]["kind"] == "timeout"
+    assert entered.is_set()
+
+    engine = create_engine(
+        get_settings().database_url, poolclass=NullPool, connect_args={"timeout": 1}
+    )
+    try:
+        with Session(engine) as session:
+            session.execute(text("insert into probe values (2)"))
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+class _SpySession(Session):
+    calls: list[str]
+
+    def rollback(self) -> None:
+        self.calls.append("rollback")
+        super().rollback()
+
+    def close(self) -> None:
+        self.calls.append("close")
+        super().close()
+
+
+@pytest.fixture
+def spy_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    calls: list[str] = []
+    monkeypatch.setattr(_SpySession, "calls", calls, raising=False)
+    monkeypatch.setattr(plugin_routes, "Session", _SpySession)
+    return calls
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_summary_session_rolled_back_and_closed(spy_calls: list[str], fail: bool) -> None:
+    results = TestClient(create_app([FakePlugin("aa", fail=fail)])).get("/api/summaries")
+    assert results.json()["results"]["aa"]["status"] == ("error" if fail else "ok")
+    assert _until(lambda: len(spy_calls) >= 2)
+    assert spy_calls[:2] == ["rollback", "close"]
+
+
+def test_hung_summary_session_closed_when_thread_ends(
+    spy_calls: list[str], monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.2)
+    app = create_app([FakePlugin("aa", handler=_hang_on(gate))])
+    assert TestClient(app).get("/api/summaries").json()["results"]["aa"]["kind"] == "timeout"
+    assert spy_calls == []
+    gate.set()
+    assert _until(lambda: len(spy_calls) >= 2)
+    assert spy_calls[:2] == ["rollback", "close"]
+
+
+# T5: context vars set by the request reach summary().
+
+_REQUEST_ID: ContextVar[str | None] = ContextVar("request_id", default=None)
+
+
+def test_context_vars_reach_summary() -> None:
+    async def read_var(_: DateRange) -> Summary:
+        return Summary(metrics={"request_id": _REQUEST_ID.get()})
+
+    app = create_app([FakePlugin("aa", handler=read_var)])
+
+    @app.middleware("http")
+    async def set_request_id(request, call_next):
+        _REQUEST_ID.set("req-1")
+        return await call_next(request)
+
+    result = TestClient(app).get("/api/summaries").json()["results"]["aa"]
+    assert result["summary"]["metrics"] == {"request_id": "req-1"}
