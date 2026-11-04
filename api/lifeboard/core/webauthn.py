@@ -17,9 +17,8 @@ verify_authentication_response); it must also pass tests/test_webauthn_contract.
 - VerifiedAuthentication: ``credential_device_type.value``.
 - Map every ``webauthn.helpers.exceptions.WebAuthnException`` subclass to ``WebAuthnError``.
 
-Real wiring: start from the reviewer's validated reference adapter and runner (reference copy kept
-outside the repo; see the M2 notes):
-C:/Users/Admin/AppData/Local/Temp/claude/E--code-mechworrior/8843927c-ab51-4479-823a-d18629790ec9/scratchpad/review-q/realcontract/test_real_contract.py
+Real wiring: start from the reviewer's validated reference adapter and runner, kept outside the
+repo (see the M2 notes).
 """
 
 from collections.abc import Sequence
