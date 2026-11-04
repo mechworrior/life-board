@@ -1025,6 +1025,63 @@ it("Retry after giving up fetches again and shows Still working if still busy", 
   }
 });
 
+// Summaries requests made after this call stay pending until resolved.
+function holdSummaries() {
+  const held: { req: Request; resolve: () => void }[] = [];
+  const base = fetchMock.getMockImplementation() as (
+    r: Request,
+  ) => Promise<Response>;
+  fetchMock.mockImplementation((r: Request) => {
+    if (new URL(r.url).pathname !== "/api/summaries") return base(r);
+    return new Promise<Response>((res, rej) => {
+      r.signal.addEventListener("abort", () => rej(new Error("aborted")));
+      held.push({ req: r, resolve: () => res(base(r) as Promise<Response>) });
+    });
+  });
+  return held;
+}
+
+async function giveUp() {
+  stubOne(errResult("busy"));
+  renderApp({ webPlugins: [mk("a")] });
+  expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(11000));
+  expect(await screen.findByText("Summary unavailable")).toBeInTheDocument();
+  return screen.getByRole("button", { name: "Retry" });
+}
+
+it("a double-click on Retry still restarts the busy count", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const retry = await giveUp();
+    const held = holdSummaries();
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(held).toHaveLength(2);
+    for (const h of held) await act(async () => h.resolve());
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    const before = summaryCalls();
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(summaryCalls()).toBeGreaterThan(before);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a cancelled summaries fetch is aborted", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const retry = await giveUp();
+    const held = holdSummaries();
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(held[0].req.signal.aborted).toBe(true);
+    expect(held[1].req.signal.aborted).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("an all-ok result is not refetched on a timer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

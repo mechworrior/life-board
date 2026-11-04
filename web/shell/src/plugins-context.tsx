@@ -48,8 +48,8 @@ export function PluginsProvider({
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["plugins"],
-    queryFn: async () => {
-      const { data, error } = await api.GET("/api/plugins");
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET("/api/plugins", { signal });
       if (error || !data) throw new Error("failed to load plugins");
       return data;
     },

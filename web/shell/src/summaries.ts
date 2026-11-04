@@ -45,11 +45,13 @@ export function useSummaries() {
   const client = useQueryClient();
   const query = useQuery<SummariesData>({
     queryKey: KEY,
-    queryFn: async () => {
-      const { data, error } = await api.GET("/api/summaries");
+    queryFn: async ({ signal }) => {
+      // Before any await: a cancelled fetch must not clear a later reset.
+      const reset = resetPending.delete(client);
+      const { data, error } = await api.GET("/api/summaries", { signal });
       if (error || !data) throw new Error("failed to load summaries");
       // Counted per fetch (here, not in render) so StrictMode can't double it.
-      const prev = resetPending.delete(client)
+      const prev = reset
         ? {}
         : (client.getQueryData<SummariesData>(KEY)?.busyStreak ?? {});
       const busyStreak: Record<string, number> = {};
