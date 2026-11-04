@@ -1,9 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+} from "react";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { api } from "@/lib/api";
 import type { WebPlugin } from "./plugin";
 import { plugins as registry } from "./registry";
+import { retryUnlessCached, STALE_POLL_MS } from "./summaries";
 
 export interface ResolvedPlugin {
   web: WebPlugin;
@@ -11,54 +18,97 @@ export interface ResolvedPlugin {
   description: string;
 }
 
-const WebPluginsContext = createContext<WebPlugin[]>(registry);
+interface PluginsState {
+  plugins: ResolvedPlugin[];
+  isLoading: boolean;
+  // Error with nothing cached: the page cannot render.
+  isError: boolean;
+  // Refetch failed but cached data is still shown.
+  isStale: boolean;
+  refetch: () => void;
+}
 
+const PluginsContext = createContext<PluginsState>({
+  plugins: [],
+  isLoading: true,
+  isError: false,
+  isStale: false,
+  refetch: () => {},
+});
+
+// Web registry joined once with GET /api/plugins by id. Unmatched entries are
+// skipped and duplicate web ids keep the first; each problem warns once.
 export function PluginsProvider({
-  plugins = registry,
+  plugins: web = registry,
   children,
 }: {
   plugins?: WebPlugin[];
   children: ReactNode;
 }) {
-  return (
-    <WebPluginsContext.Provider value={plugins}>
-      {children}
-    </WebPluginsContext.Provider>
-  );
-}
-
-// Web registry joined with GET /api/plugins by id; unmatched entries are skipped.
-export function usePlugins() {
-  const web = useContext(WebPluginsContext);
+  const client = useQueryClient();
   const query = useQuery({
     queryKey: ["plugins"],
-    queryFn: async () => {
-      const { data, error } = await api.GET("/api/plugins");
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET("/api/plugins", { signal });
       if (error || !data) throw new Error("failed to load plugins");
       return data;
     },
+    retry: retryUnlessCached(client, ["plugins"]),
+    // Keep checking while showing cached apps after a failed refetch.
+    refetchInterval: (q) =>
+      q.state.status === "error" && q.state.data !== undefined
+        ? STALE_POLL_MS
+        : false,
   });
   const server = query.data;
-  const plugins = useMemo(() => {
-    if (!server) return [];
-    const webIds = new Set(web.map((p) => p.id));
-    for (const s of server) {
-      if (!webIds.has(s.id)) {
-        console.warn(`Server plugin "${s.id}" has no web plugin; skipping`);
-      }
-    }
+  const { plugins, warnings } = useMemo(() => {
     const resolved: ResolvedPlugin[] = [];
+    const warnings: string[] = [];
+    if (!server) return { plugins: resolved, warnings };
+    const seen = new Set<string>();
     for (const p of web) {
+      if (seen.has(p.id)) {
+        warnings.push(`Duplicate web plugin "${p.id}"; keeping the first`);
+        continue;
+      }
+      seen.add(p.id);
       const s = server.find((x) => x.id === p.id);
       if (!s) {
-        console.warn(`Web plugin "${p.id}" has no server plugin; skipping`);
+        warnings.push(`Web plugin "${p.id}" has no server plugin; skipping`);
         continue;
       }
       resolved.push({ web: p, name: s.name, description: s.description });
     }
-    return resolved;
+    for (const s of server) {
+      if (!seen.has(s.id)) {
+        warnings.push(`Server plugin "${s.id}" has no web plugin; skipping`);
+      }
+    }
+    return { plugins: resolved, warnings };
   }, [web, server]);
-  return { plugins, isLoading: query.isPending, isError: query.isError };
+  useEffect(() => {
+    for (const w of warnings) console.warn(w);
+  }, [warnings]);
+  const { refetch } = query;
+  const isError = query.isError && !server;
+  const isStale = query.isError && !!server;
+  const value = useMemo(
+    () => ({
+      plugins,
+      isLoading: query.isPending,
+      isError,
+      isStale,
+      refetch: () => void refetch(),
+    }),
+    [plugins, query.isPending, isError, isStale, refetch],
+  );
+  return (
+    <PluginsContext.Provider value={value}>{children}</PluginsContext.Provider>
+  );
+}
+
+export function usePlugins() {
+  return useContext(PluginsContext);
 }
 
 // Plugins visible on the current surface (phone vs desktop).

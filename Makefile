@@ -10,7 +10,7 @@ COMPOSE = docker compose $(if $(wildcard .env),--env-file .env )-f deploy/docker
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
-	api-client api-client-check migrate issue-setup-token build warn-empty-secrets up down logs
+	api-client api-client-check migrate migration issue-setup-token build warn-empty-secrets up down logs
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
@@ -67,6 +67,11 @@ api-client-check: api-client ## Fail if web/api-client is stale
 
 migrate: ## alembic upgrade head against $(DATA_DIR)/lifeboard.db
 	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run alembic upgrade head
+
+migration: ## Autogenerate a revision: make migration m="<id> tables"
+	@test -n "$(m)" || { echo 'usage: make migration m="<id> tables"'; exit 1; }
+	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run alembic upgrade head
+	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run alembic revision --autogenerate -m "$(m)"
 
 # ARGS=--reset-passkeys: registering with the token also deletes every other passkey.
 issue-setup-token: migrate ## Print a one-time token to register a passkey (first one or recovery)

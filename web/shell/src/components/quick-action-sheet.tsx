@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useState } from "react";
+import { PluginErrorBoundary } from "@/components/plugin-error-boundary";
 import { Sheet } from "@/components/ui/sheet";
 import type { ResolvedPlugin } from "@/plugins-context";
 
@@ -11,17 +12,21 @@ export interface QuickActionTarget {
 export function useQuickActionSheet(plugins: ResolvedPlugin[]) {
   const [target, setTarget] = useState<QuickActionTarget | null>(null);
   const close = useCallback(() => setTarget(null), []);
-  const action = target
-    ? plugins
-        .find((p) => p.web.id === target.pluginId)
-        ?.web.quickActions?.find((a) => a.id === target.actionId)
+  const plugin = target
+    ? plugins.find((p) => p.web.id === target.pluginId)
     : undefined;
-  const element = action ? (
-    <Sheet open onClose={close} title={action.label}>
-      <Suspense fallback={<p className="text-sm">Loading...</p>}>
-        <action.Sheet />
-      </Suspense>
-    </Sheet>
-  ) : null;
+  const action = target
+    ? plugin?.web.quickActions?.find((a) => a.id === target.actionId)
+    : undefined;
+  const element =
+    plugin && action ? (
+      <Sheet open onClose={close} title={`${plugin.name} · ${action.label}`}>
+        <PluginErrorBoundary lazy message="This action failed to load">
+          <Suspense fallback={<p className="text-sm">Loading...</p>}>
+            <action.Sheet />
+          </Suspense>
+        </PluginErrorBoundary>
+      </Sheet>
+    ) : null;
   return { open: setTarget, element };
 }

@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
+  Link,
   Outlet,
   redirect,
   useLocation,
@@ -19,6 +20,17 @@ function Root() {
     <AppLayout>
       <Outlet />
     </AppLayout>
+  );
+}
+
+function NotFound() {
+  return (
+    <div className="space-y-3">
+      <h2 className="text-xl font-semibold">Page not found</h2>
+      <Link to="/" className="underline">
+        Go home
+      </Link>
+    </div>
   );
 }
 
@@ -49,5 +61,6 @@ export const Route = createRootRouteWithContext<{
       throw redirect({ to: "/login", search: { redirect: location.href } });
   },
   component: Root,
+  notFoundComponent: NotFound,
   errorComponent: ServerError,
 });

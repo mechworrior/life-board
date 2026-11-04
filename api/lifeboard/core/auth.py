@@ -17,6 +17,7 @@ from starlette.requests import cookie_parser
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from lifeboard.core.api_http import is_api
 from lifeboard.core.auth_models import CoreCredential, CoreSession, utcnow
 from lifeboard.core.db import get_engine
 from lifeboard.core.settings import ConfigError, get_settings, require_config, require_secrets
@@ -174,10 +175,6 @@ def current_session(request: Request) -> CoreSession | None:
     return request.scope.get("state", {}).get(SESSION_STATE_KEY)
 
 
-def _under_api(path: str) -> bool:
-    return path == "/api" or path.startswith("/api/")
-
-
 def _resolve_in_thread(cookie: str | None) -> CoreSession | None:
     with Session(get_engine()) as db:
         return resolve_session(db, cookie)
@@ -225,7 +222,7 @@ class AuthMiddleware:
             return
         # The path routing matches on: scope["path"] includes root_path in current Starlette.
         path = get_route_path(scope) if scope["type"] in ("http", "websocket") else ""
-        if not (_under_api(path) or path in DOCS_PATHS):
+        if not (is_api(path) or path in DOCS_PATHS):
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
@@ -245,11 +242,7 @@ class AuthMiddleware:
             response = JSONResponse({"detail": "Not authenticated"}, status_code=401)
             await response(scope, receive, send)
             return
-        elif (
-            scope["method"] in UNSAFE_METHODS
-            and _under_api(path)
-            and headers.get(CSRF_HEADER) != "1"
-        ):
+        elif scope["method"] in UNSAFE_METHODS and is_api(path) and headers.get(CSRF_HEADER) != "1":
             response = JSONResponse({"detail": "Missing CSRF header"}, status_code=403)
             await response(scope, receive, send)
             return

@@ -113,6 +113,11 @@ def _ranges_for(params: dict[str, str]) -> DateRange:
     return window
 
 
+def test_default_range_is_one_day() -> None:
+    window = _ranges_for({})
+    assert window.end - window.start == timedelta(days=1)
+
+
 def test_naive_start_treated_as_utc() -> None:
     window = _ranges_for({"start": "2026-01-01T00:00:00", "end": "2026-01-02T00:00:00Z"})
     assert window.start == datetime(2026, 1, 1, tzinfo=UTC)

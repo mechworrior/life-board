@@ -89,7 +89,7 @@ def test_every_non_public_api_route_requires_auth(plugins: list | None) -> None:
     app = create_app(plugins)
     requests = _protected_requests(app)
     urls = {url for _, url in requests}
-    assert {"/api/plugins", "/api/summaries", "/api/auth/me", "/api/anything"} <= urls
+    assert {"/api/plugins", "/api/summaries", "/api/auth/me"} <= urls
     client = anon_client(app)
     for method, url in requests:
         response = client.request(method, url, headers={"X-Lifeboard-CSRF": "1"})

@@ -739,7 +739,8 @@
             "enum": [
               "failed",
               "timeout",
-              "invalid"
+              "invalid",
+              "busy"
             ],
             "title": "Kind",
             "type": "string"
