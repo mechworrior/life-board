@@ -1,11 +1,12 @@
 """Alembic environment; the database URL comes from lifeboard settings."""
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import create_engine, event, pool
 from sqlmodel import SQLModel
 
 import lifeboard.core.plugin  # noqa: F401  (ensures plugin contract models are loaded)
 import lifeboard.core.registry  # noqa: F401  (registers plugin tables in SQLModel.metadata)
+from lifeboard.core.db import ensure_wal
 from lifeboard.core.settings import get_settings
 
 config = context.config
@@ -29,6 +30,8 @@ def run_migrations_online() -> None:
     settings = get_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     connectable = create_engine(settings.database_url, poolclass=pool.NullPool)
+    # A fresh volume's file is created here: make it WAL from the start, like the app does.
+    event.listen(connectable, "connect", lambda dbapi_connection, _: ensure_wal(dbapi_connection))
     with connectable.connect() as connection:
         context.configure(
             connection=connection,

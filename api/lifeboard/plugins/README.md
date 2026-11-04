@@ -4,6 +4,10 @@
    slug with no `_` (`^[a-z][a-z0-9]*$`) and not one of the reserved ids (`plugins`,
    `summaries`, `health`, `sync`, `auth`, `alembic`, `sqlite`).
 2. Set `id`, `name` and `description` on the plugin class. Its router is mounted at `/api/<id>`.
+   Rename the copied response models too (`DummyHello` -> `<Id>Hello`): OpenAPI schema names
+   come from class names, and two models with the same name do not fail; both are silently
+   renamed to module-qualified names (`lifeboard__plugins__dummy__DummyHello`), which renames
+   the existing type in `web/api-client` and breaks web code that refers to it.
 3. Add one line to `PLUGINS` in `api/lifeboard/core/registry.py`.
 4. Generated steps:
    - If the plugin adds routes or models: `make api-client` and commit `web/api-client`.
@@ -23,18 +27,22 @@ rolled back and closed, and its connection closed, when the call ends. The datab
 WAL mode, so a slow summary never blocks writers.
 
 Each call runs on its own daemon thread with its own event loop and a copy of the request's
-context vars, under a deadline (`SUMMARY_TIMEOUT_S`, 5s from when the call started). At most
-one call per plugin is in flight: a request that arrives while one is running for the same
-range (every request without `start`/`end` counts as the same range) waits for it and shares
-its result; one for another range waits for it to end, then starts its own. After the
+context vars, under a deadline (`SUMMARY_TIMEOUT_S`, 5s from when the call started). A
+request that arrives while a call is running for the same range (every request without
+`start`/`end` counts as the same range) waits for it and shares its result. A plugin runs at
+most two calls at once (`MAX_CALLS_PER_PLUGIN`), each for a different range; a request for a
+third range reports `busy` at once. The shell only ever asks for the default range. After the
 deadline the response reports `timeout` and the thread is abandoned, not killed; until it
-ends, further requests report `busy` for that plugin. Never block forever or rely on
-cancellation to stop you. Any exception from `summary()`, including `SystemExit` and
+ends, further requests for that range report `busy`, and it still counts against the cap.
+At the deadline its running SQL statements are interrupted (a reader left open would pin the
+WAL), so a query in progress then raises and the call ends as `failed`, logged as late.
+Never block forever or rely on cancellation to stop you. Any exception from `summary()`, including `SystemExit` and
 `CancelledError`, is reported as `failed`, and logged even if it comes after the deadline.
 
 The returned `Summary` is validated and turned into JSON on the same thread, inside the
 deadline. Anything that goes wrong there, including an exception raised by a computed field
-or a property, is reported as `invalid`. `metrics` must be finite JSON: NaN/inf, and integers
-beyond ±(2^53 - 1) (which a JS number can't hold exactly), are `invalid`.
+or a property, is reported as `invalid`. `metrics` must be finite JSON: NaN/inf (float or
+`Decimal`), and integers beyond ±(2^53 - 1) (which a JS number can't hold exactly), are
+`invalid`. Datetimes go out in UTC; naive ones are taken to be UTC already.
 
 The web half is in `web/plugins/README.md`.

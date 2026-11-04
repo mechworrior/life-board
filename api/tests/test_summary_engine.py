@@ -2,6 +2,7 @@ import contextlib
 import logging
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -22,6 +23,7 @@ from lifeboard.core.db import get_engine
 from lifeboard.core.plugin import Ctx, DateRange, Summary
 from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
+from tests import fakes
 from tests.fakes import FakePlugin
 
 API_DIR = Path(__file__).resolve().parent.parent
@@ -87,7 +89,13 @@ def _get(url: str) -> tuple[int, str]:
 
 @pytest.mark.parametrize(
     ("factory", "kind"),
-    [("system_exit_app", "failed"), ("computed_interrupt_app", "invalid")],
+    [
+        ("system_exit_app", "failed"),
+        ("computed_interrupt_app", "invalid"),
+        # Their str()/repr() never returns: logging must not format them (deadline is 1s).
+        ("hanging_str_app", "failed"),
+        ("hanging_repr_app", "invalid"),
+    ],
 )
 def test_bad_plugin_does_not_stop_uvicorn(data_dir: Path, factory: str, kind: str) -> None:
     port = _free_port()
@@ -109,15 +117,62 @@ def test_bad_plugin_does_not_stop_uvicorn(data_dir: Path, factory: str, kind: st
                 return False
 
         assert _until(up, timeout=8), "uvicorn did not start"
-        status, body = _get(f"{base}/api/summaries")
-        assert status == 200
-        assert f'"kind":"{kind}"' in body
-        assert '"good":{"status":"ok"' in body
-        assert _get(f"{base}/api/health") == (200, '{"status":"ok"}')
+        for _ in range(2):
+            started = time.monotonic()
+            status, body = _get(f"{base}/api/summaries")
+            assert time.monotonic() - started < 2.5
+            assert status == 200
+            assert f'"kind":"{kind}"' in body
+            assert '"good":{"status":"ok"' in body
+            assert _get(f"{base}/api/health") == (200, '{"status":"ok"}')
         assert proc.poll() is None
     finally:
         proc.kill()
         proc.wait(timeout=5)
+
+
+@pytest.fixture
+def release_hang() -> Iterator[None]:
+    fakes.HANG.clear()
+    yield
+    fakes.HANG.set()
+
+
+@pytest.mark.parametrize(
+    ("handler", "kind", "error", "frame"),
+    [
+        (fakes.raise_hanging_str, "failed", "HangingStrError", "raise_hanging_str"),
+        (fakes.return_hanging_repr, "invalid", "ValidationError", "_plain"),
+    ],
+)
+def test_log_names_the_error_without_formatting_it(
+    release_hang: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    handler,
+    kind: str,
+    error: str,
+    frame: str,
+) -> None:
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 1.0)
+    caplog.set_level(logging.WARNING, logger="lifeboard")
+    client = TestClient(create_app([FakePlugin("aa", handler=handler)]))
+    out: list[str] = []
+    thread = threading.Thread(
+        target=lambda: out.append(client.get("/api/summaries").json()["results"]["aa"]["kind"]),
+        daemon=True,
+    )
+    thread.start()
+    thread.join(timeout=4)
+    assert out == [kind]
+    [record] = [r for r in caplog.records if r.name == plugin_routes.__name__]
+    assert record.levelno == logging.ERROR
+    assert record.exc_info is None
+    message = record.getMessage()
+    assert f"plugin aa: {error}" in message
+    assert f", in {frame}\n" in message
+    assert "hanging str" not in message
+    assert "hanging repr" not in message
 
 
 # T2: at most one call in flight per plugin.
@@ -240,6 +295,52 @@ def test_hung_reader_does_not_block_writer(
         engine.dispose()
     with get_engine().connect() as conn:
         assert conn.execute(text("select count(*) from probe")).scalar() == 4
+
+
+def test_hung_query_is_interrupted_at_the_deadline(
+    probe_table: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A reader that never finishes pins the WAL, which then grows without bound.
+    endless = (
+        "with recursive c(x) as (select 1 union all select x + 1 from c) "
+        "select count(*) from c, probe"
+    )
+    entered = threading.Event()
+
+    async def reader(ctx: Ctx) -> Summary:
+        entered.set()
+        ctx.session.execute(text(endless)).scalar()
+        return Summary(metrics={})
+
+    with get_engine().begin() as conn:
+        conn.execute(text("insert into probe values (1)"))
+    writer = sqlite3.connect(get_settings().data_dir / "lifeboard.db", timeout=0)
+    writer.isolation_level = None
+
+    def checkpoint_busy() -> int:
+        writer.execute("insert into probe (id) values (null)")
+        return writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.5)
+    caplog.set_level(logging.WARNING, logger="lifeboard")
+    client = TestClient(create_app([FakePlugin("aa", ctx_handler=reader)]))
+    out: list[str] = []
+    request = threading.Thread(
+        target=lambda: out.append(client.get("/api/summaries").json()["results"]["aa"]["kind"])
+    )
+    try:
+        request.start()
+        assert entered.wait(2)
+        time.sleep(0.2)
+        assert checkpoint_busy() == 1  # control: the reader pins the WAL
+        request.join(timeout=3)
+        assert out == ["timeout"]
+        assert _until(lambda: "aa" not in plugin_routes._inflight)
+        assert checkpoint_busy() == 0
+        late = "summary failed for plugin aa after its deadline: OperationalError\n"
+        assert _until(lambda: any(r.getMessage().startswith(late) for r in caplog.records))
+    finally:
+        writer.close()
 
 
 class _SpySession(Session):

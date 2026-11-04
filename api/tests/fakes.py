@@ -1,3 +1,4 @@
+import threading
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter
@@ -72,3 +73,45 @@ def computed_interrupt_app():
         return Summary(metrics={"x": Bomb()})
 
     return create_app([FakePlugin("good"), FakePlugin("bad", handler=bomb)])
+
+
+# Never set in a uvicorn child (the test kills the process); in-process tests set it.
+HANG = threading.Event()
+
+
+class HangingStrError(Exception):
+    def __str__(self) -> str:
+        HANG.wait()
+        return "hanging str"
+
+
+class HangingRepr:
+    def __repr__(self) -> str:
+        HANG.wait()
+        return "hanging repr"
+
+
+async def raise_hanging_str(_: DateRange) -> Summary:
+    raise HangingStrError
+
+
+async def return_hanging_repr(_: DateRange) -> Summary:
+    return HangingRepr()  # type: ignore[return-value]  # not a Summary: ValidationError
+
+
+def _hanging_app(handler: Callable[[DateRange], Awaitable[Summary]]):
+    from lifeboard.core import plugin_routes
+    from lifeboard.main import create_app
+
+    plugin_routes.SUMMARY_TIMEOUT_S = 1.0
+    return create_app([FakePlugin("good"), FakePlugin("bad", handler=handler)])
+
+
+def hanging_str_app():
+    """uvicorn --factory target: summary() raises an exception whose str() never returns."""
+    return _hanging_app(raise_hanging_str)
+
+
+def hanging_repr_app():
+    """uvicorn --factory target: summary() returns an object whose repr() never returns."""
+    return _hanging_app(return_hanging_repr)

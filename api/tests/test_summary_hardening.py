@@ -1,9 +1,13 @@
 """Summary output checks, read-only enforcement, WAL and logging."""
 
 import logging
+import os
+import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -16,7 +20,7 @@ from sqlalchemy.pool import NullPool
 
 from lifeboard.core import plugin_routes
 from lifeboard.core.db import get_engine, get_summary_engine
-from lifeboard.core.plugin import Ctx, DateRange, Summary
+from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
 from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
 from tests.fakes import FakePlugin
@@ -107,6 +111,39 @@ def test_ints_beyond_js_safe_range_are_invalid(value: int, status: str) -> None:
         assert result["kind"] == "invalid"
     else:
         assert result["summary"]["metrics"] == {"x": [{"y": value}]}
+
+
+@pytest.mark.parametrize("value", ["NaN", "-NaN", "sNaN", "Infinity", "-Infinity"])
+def test_non_finite_decimal_is_invalid(value: str) -> None:
+    async def num(_: DateRange) -> Summary:
+        return Summary(metrics={"x": {"y": Decimal(value)}})
+
+    assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
+
+
+def test_finite_decimal_is_ok() -> None:
+    async def num(_: DateRange) -> Summary:
+        return Summary(metrics={"x": Decimal("1.5")})
+
+    assert _result(FakePlugin("aa", handler=num))["summary"]["metrics"] == {"x": "1.5"}
+
+
+def test_datetimes_go_out_in_utc() -> None:
+    naive = datetime(2026, 1, 2, 3, 4, 5)
+    plus_two = datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2)))
+
+    async def dates(_: DateRange) -> Summary:
+        return Summary(
+            metrics={"naive": naive, "nested": [{"at": plus_two}]},
+            attention=[AttentionItem(id="a", title="A", action="open", due=naive)],
+        )
+
+    summary = _result(FakePlugin("aa", handler=dates))["summary"]
+    assert summary["metrics"] == {
+        "naive": "2026-01-02T03:04:05Z",
+        "nested": [{"at": "2026-01-02T03:04:05Z"}],
+    }
+    assert summary["attention"][0]["due"] == "2026-01-02T03:04:05Z"
 
 
 def test_sync_summary_is_failed() -> None:
@@ -200,6 +237,39 @@ def test_summary_reads_still_work(probe_rows: None) -> None:
     assert result["summary"]["metrics"] == {"ids": [1, 2], "n": 1, "query_only": 1}
 
 
+@pytest.mark.parametrize(
+    ("sql", "allowed"),
+    [
+        ("PRAGMA table_info(probe)", True),
+        ("PRAGMA main.table_xinfo(probe)", True),
+        ("PRAGMA index_list(probe)", True),
+        ("PRAGMA foreign_key_list(probe)", True),
+        ("PRAGMA query_only", True),
+        ("PRAGMA journal_mode", True),
+        ("PRAGMA user_version", True),
+        ("PRAGMA schema_version", True),
+        # A value makes the same pragma a write.
+        ("PRAGMA user_version=5", False),
+        ("PRAGMA query_only=OFF", False),
+        # Not on the list, though they take no value.
+        ("PRAGMA wal_checkpoint", False),
+        ("PRAGMA wal_checkpoint(TRUNCATE)", False),
+        ("PRAGMA optimize", False),
+        ("PRAGMA shrink_memory", False),
+    ],
+)
+def test_summary_pragmas_are_allowlisted(probe_rows: None, sql: str, allowed: bool) -> None:
+    async def run(ctx: Ctx) -> Summary:
+        try:
+            ctx.session.execute(text(sql)).all()
+        except Exception as exc:
+            return Summary(metrics={"denied": "not authorized" in str(exc)})
+        return Summary(metrics={})
+
+    expected = {} if allowed else {"denied": True}
+    assert _result(FakePlugin("aa", ctx_handler=run))["summary"]["metrics"] == expected
+
+
 def test_summary_connections_are_closed_after_the_call() -> None:
     engine = get_summary_engine()
     opened: list[int] = []
@@ -255,6 +325,49 @@ def test_first_summaries_on_a_fresh_database_do_not_race(
     assert errors == []
 
 
+def _file_mode(path: Path) -> str:
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute("PRAGMA journal_mode").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_upgrade_head_on_a_fresh_data_dir_leaves_wal(data_dir: Path) -> None:
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    assert _file_mode(data_dir / "lifeboard.db") == "wal"
+
+
+def _restore_delete_mode_copy(data_dir: Path) -> None:
+    # E.g. a restored backup: a copy in rollback-journal mode replaces the file.
+    get_engine().dispose()
+    restored = data_dir / "restored.db"
+    copy = sqlite3.connect(restored)
+    copy.execute("PRAGMA journal_mode=DELETE")
+    copy.execute("create table probe (id integer primary key)")
+    copy.commit()
+    copy.close()
+    os.replace(restored, data_dir / "lifeboard.db")
+    assert _file_mode(data_dir / "lifeboard.db") == "delete"
+
+
+def test_database_replaced_at_runtime_is_switched_back_to_wal(data_dir: Path) -> None:
+    with get_engine().connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+
+    _restore_delete_mode_copy(data_dir)
+
+    async def mode(ctx: Ctx) -> Summary:
+        return Summary(metrics={"mode": ctx.session.execute(text("PRAGMA journal_mode")).scalar()})
+
+    assert _result(FakePlugin("aa", ctx_handler=mode))["summary"]["metrics"] == {"mode": "wal"}
+
+    _restore_delete_mode_copy(data_dir)
+    with get_engine().connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+        assert conn.execute(text("select count(*) from probe")).scalar() == 0
+
+
 def test_upgrade_head_on_a_wal_database(data_dir: Path) -> None:
     with get_engine().connect() as conn:
         conn.execute(text("select 1"))
@@ -281,7 +394,10 @@ def test_failure_after_the_deadline_is_logged(
     assert _until(
         lambda: any(
             r.levelno == logging.WARNING
-            and r.getMessage() == "summary failed for plugin aa after its deadline: ValueError"
+            and r.getMessage().startswith(
+                "summary failed for plugin aa after its deadline: ValueError\n"
+            )
+            and ", in late\n" in r.getMessage()
             for r in caplog.records
         )
     )
