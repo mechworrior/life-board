@@ -1,0 +1,144 @@
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Column, Integer, MetaData, Table
+from sqlmodel import SQLModel
+
+from lifeboard.core import registry as registry_module
+from lifeboard.core.registry import (
+    PLUGINS,
+    RESERVED_IDS,
+    PluginRegistryError,
+    validate_metadata,
+    validate_plugins,
+)
+from lifeboard.main import create_app
+from tests.fakes import FakePlugin
+
+
+def stub_table(name: str) -> type:
+    return type("Stub", (), {"__tablename__": name})
+
+
+def test_plugin_router_mounted_under_prefix() -> None:
+    client = TestClient(create_app([FakePlugin("fake")]))
+    response = client.get("/api/fake/ping")
+    assert response.status_code == 200
+    assert response.json() == {"pong": "fake"}
+
+
+def test_table_without_prefix_rejected() -> None:
+    plugin = FakePlugin("fake", tables=[stub_table("other_items")])
+    with pytest.raises(PluginRegistryError, match="fake.*other_items"):
+        validate_plugins([plugin])
+    with pytest.raises(PluginRegistryError):
+        create_app([plugin])
+
+
+def test_table_prefix_needs_separator() -> None:
+    plugin = FakePlugin("fake", tables=[stub_table("fakeitems")])
+    with pytest.raises(PluginRegistryError, match="fakeitems"):
+        validate_plugins([plugin])
+
+
+def test_table_with_prefix_accepted() -> None:
+    validate_plugins([FakePlugin("fake", tables=[stub_table("fake_items")])])
+
+
+def test_duplicate_ids_rejected() -> None:
+    with pytest.raises(PluginRegistryError, match="duplicate.*fake"):
+        validate_plugins([FakePlugin("fake"), FakePlugin("fake")])
+
+
+@pytest.mark.parametrize("bad", ["Fake", "1fake", "fa-ke", "fa_ke", ""])
+def test_non_slug_id_rejected(bad: str) -> None:
+    with pytest.raises(PluginRegistryError, match="slug"):
+        validate_plugins([FakePlugin(bad)])
+
+
+@pytest.mark.parametrize("reserved", sorted(RESERVED_IDS))
+def test_reserved_id_rejected(reserved: str) -> None:
+    with pytest.raises(PluginRegistryError, match="reserved"):
+        validate_plugins([FakePlugin(reserved)])
+
+
+def test_duplicate_table_names_rejected() -> None:
+    plugin = FakePlugin("foo", tables=[stub_table("foo_items"), stub_table("foo_items")])
+    with pytest.raises(PluginRegistryError, match="duplicate table.*foo_items"):
+        validate_plugins([plugin])
+
+
+def test_real_registry_is_valid() -> None:
+    validate_plugins(PLUGINS)
+
+
+def test_reserved_ids_cover_core_and_internal_names() -> None:
+    assert {"plugins", "summaries", "health", "sync", "auth", "alembic", "sqlite"} <= RESERVED_IDS
+
+
+def test_every_core_api_route_is_reserved() -> None:
+    app = create_app([])
+    first = {
+        route.path.split("/")[2]
+        for route in app.routes
+        if getattr(route, "path", "").startswith("/api/")
+    }
+    assert first
+    assert first <= RESERVED_IDS
+
+
+def _metadata(*names: str) -> MetaData:
+    md = MetaData()
+    for name in names:
+        Table(name, md, Column("id", Integer, primary_key=True))
+    return md
+
+
+def _owner(id: str, *names: str) -> FakePlugin:
+    return FakePlugin(id, tables=[stub_table(name) for name in names])
+
+
+def test_metadata_unlisted_rogue_table_rejected() -> None:
+    with pytest.raises(PluginRegistryError, match="rogue"):
+        validate_metadata(_metadata("fake_items", "rogue"), [_owner("fake", "fake_items")])
+
+
+def test_metadata_listed_tables_accepted() -> None:
+    validate_metadata(
+        _metadata("fake_items", "other_things"),
+        [_owner("fake", "fake_items"), _owner("other", "other_things")],
+    )
+
+
+def test_metadata_prefix_needs_separator() -> None:
+    with pytest.raises(PluginRegistryError, match="fakeitems"):
+        validate_metadata(_metadata("fakeitems"), [_owner("fake", "fakeitems")])
+
+
+def test_metadata_table_must_be_listed_by_its_prefix_plugin() -> None:
+    with pytest.raises(PluginRegistryError, match="'dummy_stolen'.*'dummy'"):
+        validate_metadata(
+            _metadata("dummy_stolen"), [_owner("dummy"), _owner("fake", "dummy_stolen")]
+        )
+
+
+def test_metadata_core_tables_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry_module, "CORE_TABLES", {"core_things"})
+    validate_metadata(_metadata("core_things"), [])
+
+
+def test_create_app_rejects_rogue_table_in_global_metadata() -> None:
+    table = Table("rogue", SQLModel.metadata, Column("id", Integer, primary_key=True))
+    try:
+        with pytest.raises(PluginRegistryError, match="rogue"):
+            create_app([FakePlugin("fake")])
+    finally:
+        SQLModel.metadata.remove(table)
+
+
+def test_create_app_rejects_unlisted_table_with_plugin_prefix() -> None:
+    table = Table("dummy_stolen", SQLModel.metadata, Column("id", Integer, primary_key=True))
+    try:
+        with pytest.raises(PluginRegistryError, match="dummy_stolen"):
+            create_app([FakePlugin("fake")])
+    finally:
+        SQLModel.metadata.remove(table)

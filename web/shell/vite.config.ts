@@ -10,8 +10,19 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
-  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
-  server: { proxy: { "/api": "http://localhost:8000" } },
+  resolve: {
+    alias: [
+      { find: "@", replacement: path.resolve(import.meta.dirname, "src") },
+      // Plugins resolve from web/plugins/<id>/src; no shell dependency needed.
+      {
+        find: /^@lifeboard\/plugin-([^/]+)$/,
+        replacement: path.resolve(import.meta.dirname, "../plugins/$1/src"),
+      },
+    ],
+  },
+  server: {
+    proxy: { "/api": process.env.API_URL ?? "http://localhost:8000" },
+  },
   build: { outDir: "dist" },
   test: {
     environment: "jsdom",

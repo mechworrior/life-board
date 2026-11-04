@@ -21,7 +21,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Detail"
           },
           "due": {
@@ -34,7 +33,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Due"
           },
           "id": {
@@ -50,7 +48,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Quick Action"
           },
           "title": {
@@ -66,6 +63,53 @@
         "title": "AttentionItem",
         "type": "object"
       },
+      "DateRange": {
+        "description": "Inclusive time window a summary covers.",
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "DateRange",
+        "type": "object"
+      },
+      "DummyHello": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DummyHello",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -78,6 +122,63 @@
           "status"
         ],
         "title": "Health",
+        "type": "object"
+      },
+      "PluginInfo": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "title": "PluginInfo",
+        "type": "object"
+      },
+      "Summaries": {
+        "properties": {
+          "range": {
+            "$ref": "#/components/schemas/DateRange"
+          },
+          "results": {
+            "additionalProperties": {
+              "discriminator": {
+                "mapping": {
+                  "error": "#/components/schemas/SummaryError",
+                  "ok": "#/components/schemas/SummaryOk"
+                },
+                "propertyName": "status"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SummaryOk"
+                },
+                {
+                  "$ref": "#/components/schemas/SummaryError"
+                }
+              ]
+            },
+            "title": "Results",
+            "type": "object"
+          }
+        },
+        "required": [
+          "range",
+          "results"
+        ],
+        "title": "Summaries",
         "type": "object"
       },
       "Summary": {
@@ -101,6 +202,94 @@
         ],
         "title": "Summary",
         "type": "object"
+      },
+      "SummaryError": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "failed",
+              "timeout",
+              "invalid",
+              "busy"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "const": "error",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "kind",
+          "error"
+        ],
+        "title": "SummaryError",
+        "type": "object"
+      },
+      "SummaryOk": {
+        "properties": {
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          }
+        },
+        "required": [
+          "status",
+          "summary"
+        ],
+        "title": "SummaryOk",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
       }
     }
   },
@@ -110,6 +299,27 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/dummy/hello": {
+      "get": {
+        "operationId": "hello_api_dummy_hello_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DummyHello"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Hello",
+        "tags": [
+          "dummy"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "health_api_health_get",
@@ -126,6 +336,92 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/plugins": {
+      "get": {
+        "operationId": "list_plugins_api_plugins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginInfo"
+                  },
+                  "title": "Response List Plugins Api Plugins Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Plugins"
+      }
+    },
+    "/api/summaries": {
+      "get": {
+        "operationId": "summaries_api_summaries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Summaries"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summaries"
       }
     }
   }
