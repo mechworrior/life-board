@@ -317,6 +317,7 @@ def login_finish(
     except WebAuthnError as e:
         raise _failed() from e
     # A counter that fails to increase suggests a cloned authenticator; 0/0 means "no counter".
+    # A fast path that refuses before the flow is claimed; the UPDATE below re-checks it.
     sign_count = verified.new_sign_count
     if (sign_count or credential.sign_count) and sign_count <= credential.sign_count:
         raise _failed()

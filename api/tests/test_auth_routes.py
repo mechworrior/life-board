@@ -690,8 +690,11 @@ def test_route_rejects_a_sign_count_regression_itself(client: TestClient) -> Non
     client.app.dependency_overrides[get_webauthn] = CounterBlindWebAuthn  # type: ignore[attr-defined]
     assert register(client, setup_token()).status_code == 200
     assert login(client, 5).status_code == 200
+    used = len(_used_flows())
     assert login(client, 5).status_code == 401
     assert login(client, 3).status_code == 401
+    assert login(client, 0).status_code == 401
+    assert len(_used_flows()) == used  # refused before the flow is claimed
     assert login(client, 6).status_code == 200
 
 
@@ -878,9 +881,11 @@ def test_sessions_are_tied_to_the_passkey_used(client: TestClient) -> None:
         assert [r.credential_id for r in db.exec(select(CoreSession)).all()] == ["cred-3"]
 
 
-def test_a_stale_concurrent_login_cannot_lower_the_sign_count(client: TestClient) -> None:
+def _race_logins(client: TestClient, stored: int, a: int, b: int) -> Any:
+    """Login A (count a) pauses after reading the credential while login B (count b) completes."""
     assert register(client, setup_token()).status_code == 200
-    assert login(client, 5).status_code == 200
+    if stored:
+        assert login(client, stored).status_code == 200
     client.cookies.clear()
     other = TestClient(client.app, base_url=str(client.base_url))
     other.headers[CSRF_HEADER] = "1"
@@ -889,19 +894,47 @@ def test_a_stale_concurrent_login_cannot_lower_the_sign_count(client: TestClient
 
     class PausingWebAuthn(FakeWebAuthn):
         def verify_authentication(self, credential: Any, **kwargs: Any) -> Any:
-            verified = super().verify_authentication(credential, **kwargs)
-            if not paused:  # login A (count 6) pauses here while login B (count 7) completes
+            if not paused:  # only A pauses; B runs through
                 paused.append(True)
-                finished.append(login(other, 7).status_code)
-            return verified
+                finished.append(login(other, b).status_code)
+            return super().verify_authentication(credential, **kwargs)
 
     client.app.dependency_overrides[get_webauthn] = PausingWebAuthn  # type: ignore[attr-defined]
-    response = login(client, 6)
+    response = login(client, a)
+    client.app.dependency_overrides[get_webauthn] = FakeWebAuthn  # type: ignore[attr-defined]
     assert finished == [200]
+    return response
+
+
+def _stored_sign_count() -> int:
+    with Session(get_engine()) as db:
+        return db.exec(select(CoreCredential)).one().sign_count
+
+
+def test_a_stale_concurrent_login_cannot_lower_the_sign_count(client: TestClient) -> None:
+    response = _race_logins(client, 5, 6, 7)
     assert response.status_code == 401
     assert client.cookies.get(SESSION_COOKIE) is None
-    with Session(get_engine()) as db:
-        assert db.exec(select(CoreCredential)).one().sign_count == 7
-    client.app.dependency_overrides[get_webauthn] = FakeWebAuthn  # type: ignore[attr-defined]
+    assert _stored_sign_count() == 7
     assert login(client, 7).status_code == 401
     assert login(client, 8).status_code == 200
+
+
+@pytest.mark.parametrize("stored", [0, 5])
+def test_concurrent_logins_with_the_same_count_admit_one(client: TestClient, stored: int) -> None:
+    # A cloned authenticator: both copies send the same count, so only the first may sign in.
+    response = _race_logins(client, stored, stored + 1, stored + 1)
+    assert response.status_code == 401
+    assert client.cookies.get(SESSION_COOKIE) is None
+    assert _stored_sign_count() == stored + 1
+
+
+@pytest.mark.parametrize(("stored", "b"), [(5, 6), (0, 5)])
+def test_a_zero_count_login_racing_a_counting_one_is_refused(
+    client: TestClient, stored: int, b: int
+) -> None:
+    # With stored 5 the verifier already refuses A; with stored 0 only the UPDATE guard can.
+    response = _race_logins(client, stored, 0, b)
+    assert response.status_code == 401
+    assert client.cookies.get(SESSION_COOKIE) is None
+    assert _stored_sign_count() == b
