@@ -25,6 +25,12 @@ def test_table_without_prefix_rejected() -> None:
         create_app([plugin])
 
 
+def test_table_prefix_needs_separator() -> None:
+    plugin = FakePlugin("fake", tables=[stub_table("fakeitems")])
+    with pytest.raises(PluginRegistryError, match="fakeitems"):
+        validate_plugins([plugin])
+
+
 def test_table_with_prefix_accepted() -> None:
     validate_plugins([FakePlugin("fake", tables=[stub_table("fake_items")])])
 
@@ -34,10 +40,22 @@ def test_duplicate_ids_rejected() -> None:
         validate_plugins([FakePlugin("fake"), FakePlugin("fake")])
 
 
-@pytest.mark.parametrize("bad", ["Fake", "1fake", "fa-ke", ""])
+@pytest.mark.parametrize("bad", ["Fake", "1fake", "fa-ke", "fa_ke", ""])
 def test_non_slug_id_rejected(bad: str) -> None:
     with pytest.raises(PluginRegistryError, match="slug"):
         validate_plugins([FakePlugin(bad)])
+
+
+@pytest.mark.parametrize("reserved", ["plugins", "summaries", "health"])
+def test_reserved_id_rejected(reserved: str) -> None:
+    with pytest.raises(PluginRegistryError, match="reserved"):
+        validate_plugins([FakePlugin(reserved)])
+
+
+def test_duplicate_table_names_rejected() -> None:
+    plugin = FakePlugin("foo", tables=[stub_table("foo_items"), stub_table("foo_items")])
+    with pytest.raises(PluginRegistryError, match="duplicate table.*foo_items"):
+        validate_plugins([plugin])
 
 
 def test_real_registry_is_valid() -> None:

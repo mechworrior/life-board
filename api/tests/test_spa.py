@@ -24,3 +24,11 @@ def test_navigation_to_client_routes_gets_index(client: TestClient) -> None:
 
 def test_api_routes_still_win(client: TestClient) -> None:
     assert client.get("/api/plugins", headers=BROWSER).json()[0]["id"] == "dummy"
+
+
+@pytest.mark.parametrize("path", ["/api/nope", "/api/dummy/nope", "/api/plugins/nope"])
+def test_unknown_api_path_is_json_404(client: TestClient, path: str) -> None:
+    for headers in (BROWSER, {}):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 404, path
+        assert response.json() == {"detail": "Not Found"}

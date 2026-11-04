@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from lifeboard.core import registry
@@ -29,6 +29,15 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     app.include_router(build_router(plugins))
     for p in plugins:
         app.include_router(p.router, prefix=f"/api/{p.id}", tags=[p.id])
+
+    # Unmatched /api paths must stay JSON 404s, never fall through to the SPA.
+    @app.api_route(
+        "/api/{path:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+        include_in_schema=False,
+    )
+    async def api_not_found(path: str) -> None:
+        raise HTTPException(status_code=404)
 
     # SPA mounted last so API routes win.
     if STATIC_DIR.is_dir():

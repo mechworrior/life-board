@@ -18,3 +18,9 @@ def test_upgrade_head_creates_database(data_dir: Path) -> None:
     with sqlite3.connect(db_file) as conn:
         rows = conn.execute("select version_num from alembic_version").fetchall()
     assert rows == [(head,)]
+
+
+def test_env_imports_plugin_registry() -> None:
+    # Plugin tables must be in SQLModel.metadata when Alembic runs.
+    source = (API_DIR / "migrations" / "env.py").read_text(encoding="utf-8")
+    assert "import lifeboard.core.registry" in source
