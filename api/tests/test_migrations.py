@@ -1,10 +1,19 @@
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from alembic.script import ScriptDirectory
+
+from lifeboard import cli
+from lifeboard.core.db import get_engine
+from lifeboard.core.settings import get_settings
 
 API_DIR = Path(__file__).resolve().parent.parent
 
@@ -119,3 +128,133 @@ def test_downgrade_to_base(data_dir: Path) -> None:
     with sqlite3.connect(data_dir / "lifeboard.db") as conn:
         names = {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
     assert names <= {"alembic_version"}
+
+
+ROUND_2_REV = "f33490c21f62"  # edited in place by add7d43 to add reset_passkeys
+SESSION_CREDENTIAL_REV = "9c1e4d7a2b60"  # head at e59f54f
+
+
+def _use_data_dir(monkeypatch: pytest.MonkeyPatch, path: Path) -> Path:
+    monkeypatch.setenv("DATA_DIR", str(path))
+    get_settings.cache_clear()
+    get_engine.cache_clear()
+    return path / "lifeboard.db"
+
+
+def _drop_reset_passkeys(db_file: Path) -> None:
+    """f33490c21f62 as it was at 4ad436e and 0eafce2: no reset_passkeys column."""
+    engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
+    with engine.begin() as conn:
+        ops = Operations(MigrationContext.configure(conn))
+        with ops.batch_alter_table("core_setup_token") as batch_op:
+            batch_op.drop_column("reset_passkeys")
+    engine.dispose()
+
+
+def _with_rows(db_file: Path) -> None:
+    with sqlite3.connect(db_file) as conn:
+        conn.execute("insert into core_owner (id, user_handle) values (1, x'01')")
+        conn.execute(
+            "insert into core_setup_token (token_hash, expires_at)"
+            " values ('h', '2026-01-01 00:00:00')"
+        )
+
+
+def _state_fresh(config: Config, db_file: Path) -> None:
+    command.upgrade(config, "head")
+
+
+def _state_released(config: Config, db_file: Path) -> None:
+    command.upgrade(config, AUTH_TABLES_REV)
+    _with_rows(db_file)
+
+
+def _state_round_2_without_column(config: Config, db_file: Path) -> None:
+    command.upgrade(config, ROUND_2_REV)
+    _drop_reset_passkeys(db_file)
+    _with_rows(db_file)
+
+
+def _state_round_2(config: Config, db_file: Path) -> None:
+    command.upgrade(config, ROUND_2_REV)
+    _with_rows(db_file)
+
+
+def _state_session_credential(config: Config, db_file: Path) -> None:
+    command.upgrade(config, SESSION_CREDENTIAL_REV)
+    _with_rows(db_file)
+
+
+def _state_session_credential_without_column(config: Config, db_file: Path) -> None:
+    """A 4ad436e/0eafce2 database later upgraded at 838642a..e59f54f."""
+    _state_round_2_without_column(config, db_file)
+    command.upgrade(config, SESSION_CREDENTIAL_REV)
+
+
+HISTORICAL_STATES: dict[str, Callable[[Config, Path], None]] = {
+    "fresh": _state_fresh,
+    "b91ecdd": _state_released,
+    "4ad436e-0eafce2": _state_round_2_without_column,
+    "add7d43-e59f54f": _state_round_2,
+    "e59f54f-head": _state_session_credential,
+    "4ad436e-then-e59f54f": _state_session_credential_without_column,
+}
+
+
+def _schema(db_file: Path) -> dict[str, Any]:
+    engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
+    inspector = sa.inspect(engine)
+    schema = {
+        table: {
+            "columns": sorted(
+                (c["name"], str(c["type"]), c["nullable"], c["default"])
+                for c in inspector.get_columns(table)
+            ),
+            "pk": inspector.get_pk_constraint(table)["constrained_columns"],
+            "indexes": sorted(
+                (i["name"], tuple(i["column_names"]), i["unique"])
+                for i in inspector.get_indexes(table)
+            ),
+            "unique": sorted(
+                tuple(u["column_names"]) for u in inspector.get_unique_constraints(table)
+            ),
+            "checks": sorted(
+                (c["name"], " ".join(c["sqltext"].split()))
+                for c in inspector.get_check_constraints(table)
+            ),
+            "fks": inspector.get_foreign_keys(table),
+        }
+        for table in inspector.get_table_names()
+    }
+    engine.dispose()
+    return schema
+
+
+@pytest.mark.parametrize("state", HISTORICAL_STATES)
+def test_every_historical_database_upgrades_to_the_fresh_schema(
+    state: str, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config()
+    expected_file = _use_data_dir(monkeypatch, data_dir / "fresh")
+    command.upgrade(config, "head")
+    expected = _schema(expected_file)
+
+    db_file = _use_data_dir(monkeypatch, data_dir / "old")
+    HISTORICAL_STATES[state](config, db_file)
+    command.upgrade(config, "head")
+    assert _schema(db_file) == expected
+    command.check(config)
+
+
+@pytest.mark.parametrize("state", ["4ad436e-0eafce2", "4ad436e-then-e59f54f"])
+def test_reset_token_issued_after_upgrading_a_database_without_the_column(
+    state: str, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _config()
+    HISTORICAL_STATES[state](config, data_dir / "lifeboard.db")
+    command.upgrade(config, "head")
+    cli.main(["issue-setup-token", "--reset-passkeys"])
+    assert capsys.readouterr().out.strip()
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        rows = conn.execute("select token_hash, reset_passkeys from core_setup_token").fetchall()
+    assert sorted(r[1] for r in rows) == [0, 1]
