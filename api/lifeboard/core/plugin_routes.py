@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 from pydantic_core import to_jsonable_python
 from sqlmodel import Session
 
@@ -126,6 +126,24 @@ class Summaries(BaseModel):
     results: dict[str, SummaryResult]
 
 
+def _iso_only(value: object) -> object:
+    # Pydantic would read a bare number as a Unix timestamp.
+    try:
+        float(str(value))
+    except ValueError:
+        return value
+    raise ValueError("expected an ISO-8601 datetime, not a number")
+
+
+QueryDatetime = Annotated[datetime | None, BeforeValidator(_iso_only)]
+
+
+def _finite_int(text: str) -> int:
+    value = int(text)
+    float(value)  # OverflowError if a JS double can't hold it
+    return value
+
+
 def _window(start: datetime | None, end: datetime | None) -> DateRange:
     out_of_range = "datetime is out of the supported range"
     try:
@@ -153,8 +171,8 @@ def build_router(plugins: list[ServerPlugin]) -> APIRouter:
     @router.get("/api/summaries", response_model=Summaries)
     async def summaries(
         settings: Annotated[Settings, Depends(get_settings)],
-        start: datetime | None = None,
-        end: datetime | None = None,
+        start: QueryDatetime = None,
+        end: QueryDatetime = None,
     ) -> Summaries:
         window = _window(start, end)
 
@@ -174,7 +192,8 @@ def build_router(plugins: list[ServerPlugin]) -> APIRouter:
             try:
                 ok = SummaryOk(status="ok", summary=Summary.model_validate(summary))
                 # Fail here, not while serialising; NaN/inf are not valid JSON.
-                json.dumps(ok.model_dump(), allow_nan=False, default=to_jsonable_python)
+                dumped = json.dumps(ok.model_dump(), allow_nan=False, default=to_jsonable_python)
+                json.loads(dumped, parse_int=_finite_int)
             except Exception:
                 logger.exception("summary returned invalid data for plugin %s", plugin.id)
                 return SummaryError(

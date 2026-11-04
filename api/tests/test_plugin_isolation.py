@@ -128,3 +128,36 @@ def test_non_finite_metrics_are_invalid(metrics: dict) -> None:
     results = TestClient(app).get("/api/summaries").json()["results"]
     assert results["good"]["status"] == "ok"
     assert results["bad"]["kind"] == "invalid"
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [{"x": 10**400}, {"x": [1, {"y": -(10**309)}]}, {"x": {"y": [2**1024]}}],
+)
+def test_metrics_overflowing_a_double_are_invalid(metrics: dict) -> None:
+    async def bad(_: DateRange) -> Summary:
+        return Summary(metrics=metrics)
+
+    app = create_app([FakePlugin("good"), FakePlugin("bad", handler=bad)])
+    results = TestClient(app).get("/api/summaries").json()["results"]
+    assert results["good"]["status"] == "ok"
+    assert results["bad"]["kind"] == "invalid"
+
+
+def test_large_finite_int_metric_is_ok() -> None:
+    async def big(_: DateRange) -> Summary:
+        return Summary(metrics={"x": 2**1023})
+
+    app = create_app([FakePlugin("aa", handler=big)])
+    assert TestClient(app).get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
+
+
+@pytest.mark.parametrize("value", ["253402300800", "0", "1.5", "-86400", "1e10"])
+@pytest.mark.parametrize("loc", ["start", "end"])
+def test_numeric_range_is_422(loc: str, value: str) -> None:
+    response = TestClient(create_app()).get("/api/summaries", params={loc: value})
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"][0]
+    assert detail["loc"] == ["query", loc]
+    assert detail["input"] == value
+    assert "ISO-8601" in detail["msg"]

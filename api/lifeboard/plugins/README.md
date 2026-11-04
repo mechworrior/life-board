@@ -15,10 +15,14 @@
 Startup fails if an id is reserved, duplicated or not a slug, or if any table in the metadata
 lacks a registered `<id>_` prefix.
 
-`summary()` gets its own `Ctx.session` (never shared with other plugins, closed afterwards). It
-runs in a worker thread with its own event loop and a deadline (`SUMMARY_TIMEOUT_S`, 5s). After
-the deadline the response reports `timeout` and the thread is abandoned, not killed, so never
-assume you can block forever or rely on cancellation to stop you. `metrics` must be finite JSON
-(NaN/inf are rejected as `invalid`).
+`summary()` is read-only: `Ctx.session` is its own session on a `PRAGMA query_only` connection,
+so any write raises and the summary reports `failed`. The session is rolled back and closed
+when the call ends. Each call runs on its own daemon thread with its own event loop and a copy
+of the request's context vars, under a deadline (`SUMMARY_TIMEOUT_S`, 5s). After the deadline
+the response reports `timeout` and the thread is abandoned, not killed; until it ends, further
+requests report `busy` for that plugin (at most one call in flight per plugin). Never block
+forever or rely on cancellation to stop you. Any exception, including `SystemExit` and
+`CancelledError`, is reported as `failed`. `metrics` must be finite JSON (NaN/inf, and integers
+too large for a double, are rejected as `invalid`).
 
 The web half is in `web/plugins/README.md`.
