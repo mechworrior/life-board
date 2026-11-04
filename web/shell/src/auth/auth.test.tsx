@@ -299,6 +299,11 @@ it.each([
   ["/\\evil.example", "/"],
   ["https://evil.example", "/"],
   ["javascript:alert(1)", "/"],
+  ["/.//evil.com", "/"],
+  ["/..//evil.com", "/"],
+  ["/%2e//evil.com", "/"],
+  ["/x/..//evil.com", "/"],
+  ["/x/../\\evil.com", "/"],
   ["/%09/evil.example", "/%09/evil.example"],
   ["/apps/dummy?x=1#top", "/apps/dummy?x=1#top"],
 ])("safeRedirect(%j) is %j", (target, expected) => {

@@ -7,13 +7,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 // Only same-origin targets; control chars and whitespace are stripped by URL
-// parsing, so "/\t/host" would otherwise become "//host".
+// parsing, so "/\t/host" would otherwise become "//host". Dot segments can
+// also collapse to "//host" ("/..//host"), so the result is checked too.
 export function safeRedirect(target: string) {
   if (/[\p{Cc}\s]/u.test(target)) return "/";
   try {
     const url = new URL(target, window.location.origin);
     if (url.origin !== window.location.origin) return "/";
-    return url.pathname + url.search + url.hash;
+    const path = url.pathname + url.search + url.hash;
+    return path.startsWith("//") || path.startsWith("/\\") ? "/" : path;
   } catch {
     return "/";
   }
