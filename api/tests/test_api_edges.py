@@ -21,11 +21,14 @@ def client(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize(
-    "path", ["/api", "/api/", "/api/nope", "/api/dummy/nope", "/api/plugins/x"]
+    "path",
+    ["/api", "/api/", "/api/nope", "/api/dummy/nope", "/api/plugins/x"]
+    + ["/API/nope", "/Api", "//api/nope", "///api", "//API/dummy/nope"],
 )
 @pytest.mark.parametrize("headers", [BROWSER, {}, {"Accept": "*/*"}])
 def test_unknown_api_path_is_json_404(client: TestClient, path: str, headers: dict) -> None:
-    response = client.get(path, headers=headers)
+    # Absolute URL, or httpx reads "//api/nope" as host "api".
+    response = client.get(f"http://testserver{path}", headers=headers)
     assert response.status_code == 404
     assert response.json() == {"detail": "Not Found"}
 
@@ -35,7 +38,8 @@ def test_wrong_method_is_405(client: TestClient, path: str) -> None:
     for headers in (BROWSER, {}):
         response = client.post(path, headers=headers)
         assert response.status_code == 405, path
-        assert "GET" in response.headers["allow"]
+        allowed = {m.strip() for m in response.headers["allow"].split(",")}
+        assert {"GET", "HEAD"} <= allowed
 
 
 def test_wrong_method_on_unknown_path_is_404(client: TestClient) -> None:
@@ -121,3 +125,68 @@ def test_head_on_streamed_get_ends_response_once() -> None:
     bodies = [m for m in sent if m["type"] == "http.response.body"]
     assert [m.get("more_body", False) for m in bodies] == [False]
     assert all(m.get("body", b"") == b"" for m in bodies)
+
+
+@pytest.mark.parametrize("spec_version", [None, "2.3", "2.4"])
+def test_head_on_infinite_stream_ends_and_stops_generator(spec_version: str | None) -> None:
+    import asyncio
+
+    from fastapi import FastAPI
+    from fastapi.responses import StreamingResponse
+
+    from lifeboard.core.api_http import ApiHttpMiddleware
+
+    app = FastAPI()
+    produced = 0
+
+    async def forever():
+        nonlocal produced
+        while True:
+            produced += 1
+            yield b"x"
+            await asyncio.sleep(0)
+
+    @app.get("/api/stream")
+    async def stream() -> StreamingResponse:
+        return StreamingResponse(forever())
+
+    sent: list[dict] = []
+    received = False
+
+    async def receive() -> dict:
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()  # never disconnects
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "HEAD",
+        "path": "/api/stream",
+        "raw_path": b"/api/stream",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [],
+        "http_version": "1.1",
+        "scheme": "http",
+        "server": ("test", 80),
+        "client": ("test", 1),
+    }
+    if spec_version:
+        scope["asgi"] = {"version": "3.0", "spec_version": spec_version}
+
+    async def main() -> int:
+        await asyncio.wait_for(ApiHttpMiddleware(app)(scope, receive, send), timeout=2)
+        after = produced
+        await asyncio.sleep(0.1)
+        return after
+
+    after = asyncio.run(main())
+    assert produced == after  # the generator stopped with the response
+    assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
+    assert sent[1] == {"type": "http.response.body", "body": b"", "more_body": False}
