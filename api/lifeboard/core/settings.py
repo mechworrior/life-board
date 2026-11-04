@@ -13,6 +13,7 @@ from string import hexdigits
 from urllib.parse import urlsplit
 
 MIN_SECRET_LENGTH = 32
+MAX_SECRET_LENGTH = 1024  # the similarity check in require_secrets is quadratic
 MIN_SECRET_BITS = 128
 MIN_DISTINCT_CHARS = 8
 _GENERATE = 'python -c "import secrets; print(secrets.token_urlsafe(32))" or openssl rand -hex 32'
@@ -166,6 +167,8 @@ def require_secrets(settings: Settings) -> None:
                 f"{name} must be set to at least {MIN_SECRET_LENGTH} characters. "
                 f"Generate one with: {_GENERATE}"
             )
+        if len(value) > MAX_SECRET_LENGTH:
+            raise ConfigError(f"{name} must be at most {MAX_SECRET_LENGTH} characters.")
         # Anything else (e.g. unicode) could never be sent back in an HTTP header.
         if not all("!" <= c <= "~" for c in value):
             raise ConfigError(f"{name} must be printable ASCII without spaces.")

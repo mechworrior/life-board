@@ -7,6 +7,7 @@ import os
 import secrets
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -340,6 +341,23 @@ def test_half_shared_block_is_accepted() -> None:
 
 def test_half_shared_prefix_is_accepted() -> None:
     require_secrets(Settings(session_secret=GOOD[:16] + "ABCDEFGHIJKLMNOP", mcp_token=GOOD))
+
+
+@pytest.mark.parametrize("which", ["session_secret", "mcp_token"])
+def test_overlong_secrets_are_refused_quickly(which: str) -> None:
+    long = {"session_secret": GOOD + "s", "mcp_token": GOOD + "m"}
+    long[which] = secrets.token_urlsafe(75_000)  # 100k characters
+    other = "mcp_token" if which == "session_secret" else "session_secret"
+    long[other] = secrets.token_urlsafe(75_000)[:1024]
+    start = time.perf_counter()
+    with pytest.raises(ConfigError, match="at most 1024"):
+        require_secrets(Settings(**long))
+    assert time.perf_counter() - start < 1
+
+
+def test_longest_secrets_are_accepted() -> None:
+    a, b = secrets.token_urlsafe(768), secrets.token_urlsafe(768)  # 1024 characters each
+    require_secrets(Settings(session_secret=a, mcp_token=b))
 
 
 def _makefile_secret() -> str:
