@@ -1,0 +1,80 @@
+import { useRouter } from "@tanstack/react-router";
+import { type FormEvent, useState } from "react";
+import { useLogin, useRegister } from "@/auth/session";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+// Only same-origin relative paths; "//host" and "/\host" are protocol-relative.
+export function safeRedirect(target: string) {
+  const second = target[1];
+  return target.startsWith("/") && second !== "/" && second !== "\\"
+    ? target
+    : "/";
+}
+
+export function Login({ redirect }: { redirect: string }) {
+  const router = useRouter();
+  const [token, setToken] = useState("");
+  const login = useLogin();
+  const register = useRegister();
+  const error = login.error ?? register.error;
+  const done = () => router.history.push(safeRedirect(redirect));
+
+  function onRegister(event: FormEvent) {
+    event.preventDefault();
+    login.reset();
+    register.mutate(token.trim(), { onSuccess: done });
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Sign in to Life-Board</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <Button
+            disabled={login.isPending}
+            onClick={() => {
+              register.reset();
+              login.mutate(undefined, { onSuccess: done });
+            }}
+          >
+            Sign in with passkey
+          </Button>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error.message}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Set up a passkey</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form className="flex flex-col gap-3" onSubmit={onRegister}>
+            <Label htmlFor="setup-token">Setup token</Label>
+            <Input
+              id="setup-token"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              autoComplete="off"
+              placeholder="From make issue-setup-token"
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={register.isPending || !token.trim()}
+            >
+              Set up passkey
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </main>
+  );
+}
