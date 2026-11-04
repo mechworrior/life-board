@@ -32,9 +32,19 @@ _LOOPBACK_IPS = frozenset({"127.0.0.1", "::1"})
 
 
 def redact_url(url: str) -> str:
-    """The URL with everything up to its last '@' masked, for messages and logs: userinfo may
-    itself contain '/', '?' or '#', and over-masking a path is harmless."""
-    return re.sub(r"^([^:/?#]*://)?.*@", r"\1***@", url, flags=re.DOTALL)
+    """Only scheme://host of the URL, for messages and logs, with everything up to its last '@'
+    masked as ***@ (userinfo may itself contain '/', '?' or '#'), else '<PUBLIC_URL>'. Never the
+    rest: after a look-alike '@' (%40, U+FF20, U+FE6B) a password can sit in the port or path."""
+    masked = re.sub(r"^([^:/?#]*://)?.*@", r"\1***@", url, flags=re.DOTALL)
+    try:
+        parts = urlsplit(masked)
+        host = parts.hostname or ""
+    except ValueError:
+        return "<PUBLIC_URL>"
+    if not parts.scheme or not host or not all(c.isalnum() or c in ".-_:" for c in host):
+        return "<PUBLIC_URL>"
+    userinfo = "***@" if "@" in parts.netloc else ""
+    return f"{parts.scheme}://{userinfo}{f'[{host}]' if ':' in host else host}"
 
 
 def _is_ip(host: str) -> bool:

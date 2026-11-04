@@ -295,10 +295,17 @@ def test_redact_url_masks_up_to_the_last_at(public_url: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "public_url", ["https://example.com", "https://example.com:8443/a/b?q=1#f", "localhost"]
+    ("public_url", "shown"),
+    [
+        ("https://example.com", "https://example.com"),
+        ("https://example.com:8443/a/b?q=1#f", "https://example.com"),
+        ("https://[::1]:8443", "https://[::1]"),
+        ("localhost", "<PUBLIC_URL>"),
+        ("https://[zz]", "<PUBLIC_URL>"),
+    ],
 )
-def test_redact_url_keeps_urls_without_userinfo(public_url: str) -> None:
-    assert redact_url(public_url) == public_url
+def test_redact_url_shows_only_scheme_and_host(public_url: str, shown: str) -> None:
+    assert redact_url(public_url) == shown
 
 
 @pytest.mark.parametrize("separator", ["/", "?", "#"])
@@ -316,6 +323,23 @@ def test_userinfo_split_by_a_delimiter_is_never_shown(
         assert client.get("/api/health").status_code == 500
     assert "PUBLIC_URL" in caplog.text
     assert "hunter2" not in caplog.text and "xyzzy" not in caplog.text
+
+
+@pytest.mark.parametrize("at", ["%40", "＠", "﹫"])  # encoded, fullwidth, small
+def test_lookalike_at_sign_never_shows_the_password(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, at: str
+) -> None:
+    public_url = f"https://u:hunter2{at}example.com"
+    with pytest.raises(ConfigError) as e:
+        require_config(Settings(public_url=public_url))
+    assert "hunt" not in str(e.value) and "ter2" not in str(e.value)
+    monkeypatch.setenv("PUBLIC_URL", public_url)
+    get_settings.cache_clear()
+    client = TestClient(create_app(), base_url="https://testserver")  # no `with`: no lifespan
+    with caplog.at_level(logging.ERROR, logger="lifeboard.core.auth"):
+        assert client.get("/api/health").status_code == 500
+    assert "PUBLIC_URL" in caplog.text
+    assert "hunt" not in caplog.text and "ter2" not in caplog.text
 
 
 def test_startup_refuses_bad_public_url(monkeypatch: pytest.MonkeyPatch) -> None:
