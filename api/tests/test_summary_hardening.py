@@ -5,6 +5,8 @@ import gc
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -164,9 +166,8 @@ def test_decimal_beyond_js_safe_range_is_invalid(value: str) -> None:
     assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
 
 
-# 1E+300000 takes ~2s to int() without the guard (bounded, so a removed guard fails fast);
-# 1E+999999999 would hold the GIL for hours.
-@pytest.mark.parametrize("value", ["1E+300000", "-1E+300000", "1E+999999999", "-1E+999999999"])
+# 1E+300000 takes ~2s to int() without the guard (bounded, so a removed guard fails fast).
+@pytest.mark.parametrize("value", ["1E+300000", "-1E+300000"])
 def test_huge_decimal_is_invalid_without_building_the_int(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
 ) -> None:
@@ -182,6 +183,24 @@ def test_huge_decimal_is_invalid_without_building_the_int(
     [record] = caplog.records
     assert ": ValueError" in record.getMessage()
     assert "Overflow" not in record.getMessage()
+
+
+# int(Decimal("1E+999999999")) would hold the GIL for hours, so run it in a subprocess:
+# a removed guard becomes TimeoutExpired. abs() raises decimal.Overflow here, copy_abs() does not.
+@pytest.mark.parametrize("value", ["1E+999999999", "-1E+999999999"])
+def test_extreme_decimal_raises_value_error_not_overflow(value: str) -> None:
+    code = f"""
+from decimal import Decimal
+from lifeboard.core.plugin_routes import _decimal
+try:
+    _decimal(Decimal({value!r}))
+except Exception as exc:
+    print(type(exc).__name__)
+"""
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=API_DIR, capture_output=True, text=True, timeout=5
+    )
+    assert out.stdout.strip() == "ValueError", out.stderr
 
 
 def test_datetimes_go_out_in_utc() -> None:
