@@ -4,6 +4,9 @@ DATA_DIR ?= $(CURDIR)/data
 DEV_SECRETS := deploy/docker/.env.dev-secrets
 # 32 random bytes as base64url (43 chars); needs only coreutils, so it works in Git Bash too.
 GEN_SECRET = head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=[:space:]'
+# --env-file .env: compose interpolation (PUBLIC_URL for app and caddy) reads the root .env,
+# not deploy/docker/.env.
+COMPOSE = docker compose $(if $(wildcard .env),--env-file .env )-f deploy/docker/compose.yml
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
@@ -88,10 +91,10 @@ warn-empty-secrets:
 	fi
 
 up: $(DEV_SECRETS) warn-empty-secrets ## Build and start the Docker stack (https://localhost)
-	docker compose -f deploy/docker/compose.yml up --build -d
+	$(COMPOSE) up --build -d
 
 down:
-	docker compose -f deploy/docker/compose.yml down
+	$(COMPOSE) down
 
 logs:
-	docker compose -f deploy/docker/compose.yml logs -f
+	$(COMPOSE) logs -f

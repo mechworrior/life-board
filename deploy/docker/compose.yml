@@ -14,6 +14,9 @@ services:
         required: false
     environment:
       DATA_DIR: /data
+      # Interpolated, like caddy's, so both always agree: shell env, then the root .env (make
+      # passes --env-file .env when it exists), then the default. Overrides env_file.
+      PUBLIC_URL: ${PUBLIC_URL:-https://localhost}
     volumes:
       - app_data:/data
     healthcheck:
@@ -31,7 +34,7 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      PUBLIC_URL: ${PUBLIC_URL:-https://localhost}
+      PUBLIC_URL: ${PUBLIC_URL:-https://localhost}  # same source as app's
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
