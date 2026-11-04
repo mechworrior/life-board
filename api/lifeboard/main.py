@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
-from lifeboard.core import registry
+from lifeboard.core import auth_routes, registry
 from lifeboard.core.auth import require_auth
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
@@ -42,6 +42,7 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     async def health() -> Health:
         return Health(status="ok")
 
+    app.include_router(auth_routes.router)
     app.include_router(build_router(plugins))
     for p in plugins:
         app.include_router(p.router, prefix=f"/api/{p.id}", tags=[p.id])
