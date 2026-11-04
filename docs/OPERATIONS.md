@@ -31,4 +31,12 @@ and start the app again.
 A checkpoint copies the WAL back into the main file, but cannot reset it past a reader that
 is still running. A summary that overruns its deadline has its running queries interrupted
 so it does not pin the WAL; if `lifeboard.db-wal` keeps growing anyway, look for a long-lived
-reader (the logs name plugins whose summaries time out).
+reader (the logs name plugins whose summaries time out). Interrupting only stops SQLite
+statements: a summary hung in Python (a busy loop, or a blocking call outside SQLite) keeps
+its read transaction open and pins the WAL until it returns or the app restarts.
+
+## Slow summaries
+
+`/api/summaries` answers for every plugin at once, so one slow plugin delays every tile by up
+to the summary deadline (5s); the logs name the plugin. A later version may move to a summary
+endpoint per plugin, or stream each result as it arrives.

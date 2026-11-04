@@ -43,6 +43,9 @@ reports `timeout` and the thread is abandoned, not killed; until it ends, furthe
 for that range report `busy`, and it still counts against the cap.
 At the deadline its running SQL statements are interrupted (a reader left open would pin the
 WAL), so a query in progress then raises and the call ends as `failed`, logged as late.
+Only SQLite statements can be interrupted: a summary hung in Python (a busy loop, or a
+blocking call such as a network read without a timeout) keeps its read transaction open and
+pins the WAL until it returns. Put a timeout on every blocking call.
 Never block forever or rely on cancellation to stop you. Any exception from `summary()`, including `SystemExit` and
 `CancelledError`, is reported as `failed`, and logged even if it comes after the deadline.
 
@@ -53,5 +56,9 @@ or a property, is reported as `invalid`. `metrics` must be finite JSON: NaN/inf 
 `invalid`. A finite `Decimal` (what `Numeric` columns and `SUM()` return) goes out as a
 number: an int when it is integral (so the same ±(2^53 - 1) limit applies), otherwise a float.
 Datetimes go out in UTC; naive ones are taken to be UTC already.
+
+Design note: `/api/summaries` gathers every plugin into one response, so one slow plugin
+delays every tile by up to the deadline (5s). If that hurts, the options are a summary
+endpoint per plugin, or streaming each result as it arrives.
 
 The web half is in `web/plugins/README.md`.
