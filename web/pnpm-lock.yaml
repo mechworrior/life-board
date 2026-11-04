@@ -207,9 +207,6 @@ importers:
       '@lifeboard/api-client':
         specifier: workspace:*
         version: link:../api-client
-      '@lifeboard/plugin-dummy':
-        specifier: workspace:*
-        version: link:../plugins/dummy
       '@radix-ui/react-slot':
         specifier: ^1.5.0
         version: 1.5.0(@types/react@19.3.0)(react@19.3.1)
