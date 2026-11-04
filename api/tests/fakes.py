@@ -1,8 +1,9 @@
 import base64
 import hashlib
+import hmac
 import json
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, get_args
 
 from fastapi import APIRouter
@@ -109,23 +110,42 @@ def _rp_id_hash(rp_id: str) -> str:
     return hashlib.sha256(rp_id.encode()).hexdigest()
 
 
+def _signature(key: bytes, auth_data: str, client_data_json: str) -> bytes:
+    """Stand-in for a signature over authData || sha256(clientDataJSON): an HMAC keyed by the
+    credential's secret, which doubles as its public key."""
+    message = b64url_decode(auth_data) + hashlib.sha256(b64url_decode(client_data_json)).digest()
+    return hmac.new(key, message, hashlib.sha256).digest()
+
+
 @dataclass
 class FakeAuthenticator:
     """A fake passkey that emits W3C-shaped JSON for FakeWebAuthn.
 
     clientDataJSON is the real JSON shape plus TEST_MARKER. attestationObject and
     authenticatorData are base64url JSON stand-ins for the CBOR/binary structures, carrying the
-    fields a real verifier checks: rpIdHash, flags (up/uv/be/bs), signCount, aaguid and alg.
+    fields a real verifier checks: rpIdHash, flags (up/uv/be/bs), signCount, aaguid, alg and the
+    public key. The keyword arguments of register/authenticate produce the invalid variants.
     """
 
     cred_id: str = "cred-1"
     alg: int = -7
     backed_up: bool = True
+    key: bytes = field(default=b"")  # per-credential secret, derived from cred_id when empty
 
-    def _auth_data(self, rp_id: str, user_verified: bool, sign_count: int) -> dict[str, Any]:
+    def __post_init__(self) -> None:
+        self.key = self.key or hashlib.sha256(f"fake-key:{self.cred_id}".encode()).digest()
+
+    def _auth_data(
+        self, rp_id: str, user_verified: bool, sign_count: int, user_present: bool
+    ) -> dict[str, Any]:
         return {
             "rpIdHash": _rp_id_hash(rp_id),
-            "flags": {"up": True, "uv": user_verified, "be": self.backed_up, "bs": self.backed_up},
+            "flags": {
+                "up": user_present,
+                "uv": user_verified,
+                "be": self.backed_up,
+                "bs": self.backed_up,
+            },
             "signCount": sign_count,
         }
 
@@ -137,20 +157,25 @@ class FakeAuthenticator:
         rp_id: str,
         user_verified: bool = True,
         transports: tuple[str, ...] = ("internal", "hybrid"),
+        user_present: bool = True,
+        client_data_type: str = "webauthn.create",
+        alg: int | None = None,
+        raw_id: str | None = None,
     ) -> dict[str, Any]:
         client_data = {
-            "type": "webauthn.create",
+            "type": client_data_type,
             "challenge": challenge,
             "origin": origin,
             "marker": TEST_MARKER,
         }
-        auth_data = self._auth_data(rp_id, user_verified, 0) | {
+        auth_data = self._auth_data(rp_id, user_verified, 0, user_present) | {
             "aaguid": FAKE_AAGUID,
-            "alg": self.alg,
+            "alg": self.alg if alg is None else alg,
+            "publicKey": b64url(self.key),
         }
         return {
             "id": self.cred_id,
-            "rawId": self.cred_id,
+            "rawId": raw_id or self.cred_id,
             "type": "public-key",
             "response": {
                 "clientDataJSON": _b64json(client_data),
@@ -169,23 +194,32 @@ class FakeAuthenticator:
         user_handle: bytes | None,
         sign_count: int,
         user_verified: bool = True,
+        user_present: bool = True,
+        client_data_type: str = "webauthn.get",
+        raw_id: str | None = None,
+        bad_signature: bool = False,
     ) -> dict[str, Any]:
         client_data = {
-            "type": "webauthn.get",
+            "type": client_data_type,
             "challenge": challenge,
             "origin": origin,
             "marker": TEST_MARKER,
         }
+        auth_data = _b64json(self._auth_data(rp_id, user_verified, sign_count, user_present))
+        client_data_json = _b64json(client_data)
+        signature = _signature(self.key, auth_data, client_data_json)
+        if bad_signature:
+            signature = bytes([signature[0] ^ 1]) + signature[1:]
         response: dict[str, Any] = {
-            "clientDataJSON": _b64json(client_data),
-            "authenticatorData": _b64json(self._auth_data(rp_id, user_verified, sign_count)),
-            "signature": b64url(b"sig"),
+            "clientDataJSON": client_data_json,
+            "authenticatorData": auth_data,
+            "signature": b64url(signature),
         }
         if user_handle is not None:
             response["userHandle"] = b64url(user_handle)
         return {
             "id": self.cred_id,
-            "rawId": self.cred_id,
+            "rawId": raw_id or self.cred_id,
             "type": "public-key",
             "response": response,
             "clientExtensionResults": {},
@@ -203,10 +237,15 @@ def _decode_json(value: str | None) -> dict[str, Any]:
 
 
 class FakeWebAuthn:
-    """Verifies FakeAuthenticator output the way a real verifier would: client data type,
-    challenge and origin, rp_id hash, user presence and verification, the algorithm, the user
-    handle on login, and a public key derived from the credential id.
+    """Verifies FakeAuthenticator output the way a real verifier would: id == rawId, client data
+    type, challenge and origin, rp_id hash, user presence and verification, the algorithm on
+    registration, and on login the user handle, the signature under the stored public key and
+    the sign count.
     """
+
+    def _ids(self, credential: RegistrationCredential | AuthenticationCredential) -> None:
+        if credential.id != credential.raw_id:
+            raise WebAuthnError("id and rawId differ")
 
     def _client_data(self, encoded: str, kind: str, challenge: bytes, origin: str) -> None:
         expected = {
@@ -238,6 +277,7 @@ class FakeWebAuthn:
         require_user_verification: bool,
         supported_pub_key_algs: Sequence[int],
     ) -> VerifiedRegistration:
+        self._ids(credential)
         response = credential.response
         self._client_data(
             response.client_data_json, "webauthn.create", expected_challenge, expected_origin
@@ -249,7 +289,7 @@ class FakeWebAuthn:
         known = get_args(Transport)
         return VerifiedRegistration(
             credential_id=credential.id,
-            public_key=f"key:{credential.id}".encode(),
+            public_key=b64url_decode(auth["publicKey"]),
             sign_count=auth["signCount"],
             transports=[t for t in response.transports or [] if t in known],
             aaguid=auth["aaguid"],
@@ -270,6 +310,7 @@ class FakeWebAuthn:
         public_key: bytes,
         current_sign_count: int,
     ) -> VerifiedAuthentication:
+        self._ids(credential)
         response = credential.response
         self._client_data(
             response.client_data_json, "webauthn.get", expected_challenge, expected_origin
@@ -281,10 +322,14 @@ class FakeWebAuthn:
             or b64url_decode(response.user_handle) != expected_user_handle
         ):
             raise WebAuthnError("user handle mismatch")
-        if public_key != f"key:{credential.id}".encode():
-            raise WebAuthnError("wrong key")
+        signed = _signature(public_key, response.authenticator_data, response.client_data_json)
+        if not hmac.compare_digest(b64url_decode(response.signature), signed):
+            raise WebAuthnError("bad signature")
+        new_count = auth["signCount"]
+        if (new_count or current_sign_count) and new_count <= current_sign_count:
+            raise WebAuthnError("sign count did not increase")
         return VerifiedAuthentication(
-            new_sign_count=auth["signCount"],
+            new_sign_count=new_count,
             credential_backed_up=bool(flags.get("bs")),
             credential_device_type="multi_device" if flags.get("be") else "single_device",
             user_verified=bool(flags.get("uv")),

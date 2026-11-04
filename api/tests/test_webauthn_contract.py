@@ -26,7 +26,9 @@ RP_ID = "life.example"
 @dataclass
 class Impl:
     verifier: Callable[[], WebAuthnVerifier]
-    authenticator: Callable[[], Any]  # register(...) / authenticate(...) like FakeAuthenticator
+    # (cred_id) -> register(...) / authenticate(...) with FakeAuthenticator's keyword arguments,
+    # including the ones that produce invalid responses.
+    authenticator: Callable[..., Any]
 
 
 IMPLEMENTATIONS = [pytest.param(Impl(FakeWebAuthn, FakeAuthenticator), id="fake")]
@@ -55,7 +57,7 @@ def _register(
     return verified, challenge
 
 
-def _authenticate(impl: Impl, **overrides: Any) -> Any:
+def _authenticate(impl: Impl, verify: dict[str, Any] | None = None, **overrides: Any) -> Any:
     authenticator = impl.authenticator()
     registered, _ = _register(impl, authenticator)
     handle = b"h" * 32
@@ -76,12 +78,9 @@ def _authenticate(impl: Impl, **overrides: Any) -> Any:
     for key, value in overrides.items():
         (expected if key.startswith("expected_") else wire)[key] = value
     credential = AuthenticationResponseJSON.model_validate(authenticator.authenticate(**wire))
+    kwargs = {"public_key": registered.public_key, "current_sign_count": registered.sign_count}
     return impl.verifier().verify_authentication(
-        credential,
-        require_user_verification=True,
-        public_key=registered.public_key,
-        current_sign_count=registered.sign_count,
-        **expected,
+        credential, require_user_verification=True, **expected, **kwargs | (verify or {})
     )
 
 
@@ -108,6 +107,10 @@ REGISTRATION_REJECTS = {
     "wrong_rp_id": {"rp_id": "evil.example"},
     "wrong_expected_rp_id": {"expected_rp_id": "evil.example"},
     "uv_absent": {"user_verified": False},
+    "up_absent": {"user_present": False},
+    "get_type": {"client_data_type": "webauthn.get"},
+    "unsupported_alg": {"alg": -8},  # EdDSA, not advertised
+    "id_not_raw_id": {"raw_id": "cred-other"},
 }
 
 
@@ -126,6 +129,10 @@ AUTHENTICATION_REJECTS = {
     "uv_absent": {"user_verified": False},
     "wrong_user_handle": {"user_handle": b"o" * 32},
     "missing_user_handle": {"user_handle": None},
+    "up_absent": {"user_present": False},
+    "create_type": {"client_data_type": "webauthn.create"},
+    "bad_signature": {"bad_signature": True},
+    "id_not_raw_id": {"raw_id": "cred-other"},
 }
 
 
@@ -133,3 +140,23 @@ AUTHENTICATION_REJECTS = {
 def test_authentication_rejects(impl: Impl, overrides: dict[str, Any]) -> None:
     with pytest.raises(WebAuthnError):
         _authenticate(impl, **overrides)
+
+
+def test_authentication_rejects_another_credentials_key(impl: Impl) -> None:
+    other, _ = _register(impl, impl.authenticator("cred-2"))
+    with pytest.raises(WebAuthnError):
+        _authenticate(impl, verify={"public_key": other.public_key})
+
+
+@pytest.mark.parametrize(("current", "new"), [(5, 1), (5, 5), (1, 0)])
+def test_authentication_rejects_a_sign_count_regression(impl: Impl, current: int, new: int) -> None:
+    with pytest.raises(WebAuthnError):
+        _authenticate(impl, verify={"current_sign_count": current}, sign_count=new)
+
+
+@pytest.mark.parametrize(("current", "new"), [(0, 0), (5, 6)])
+def test_authentication_accepts_a_counter_that_increases_or_is_absent(
+    impl: Impl, current: int, new: int
+) -> None:
+    verified = _authenticate(impl, verify={"current_sign_count": current}, sign_count=new)
+    assert verified.new_sign_count == new

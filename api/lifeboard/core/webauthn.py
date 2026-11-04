@@ -2,6 +2,20 @@
 
 Binary fields are base64url strings. The real verifier (py_webauthn) is not approved yet, so the
 default reports passkeys as unavailable.
+
+Adapter mapping for py_webauthn 3.0.1 (verify_registration_response /
+verify_authentication_response); it must also pass tests/test_webauthn_contract.py:
+- credential: pass ``credential.model_dump(by_alias=True, exclude_none=True)``.
+- Pass ``require_user_verification`` and ``supported_pub_key_algs`` through; on login pass
+  ``public_key`` as ``credential_public_key`` and ``current_sign_count`` as
+  ``credential_current_sign_count`` (the library rejects a counter that does not increase).
+- The library has no ``expected_user_handle``: compare ``response.user_handle`` (base64url) with
+  it yourself, rejecting a missing one.
+- VerifiedRegistration: ``credential_id`` bytes -> base64url str; ``credential_public_key`` ->
+  ``public_key``; ``credential_device_type.value``; ``transports`` from the client response
+  (the library does not return them), filtered to ``Transport``.
+- VerifiedAuthentication: ``credential_device_type.value``.
+- Map every ``webauthn.helpers.exceptions.WebAuthnException`` subclass to ``WebAuthnError``.
 """
 
 from collections.abc import Sequence
@@ -137,9 +151,12 @@ class VerifiedAuthentication:
 
 
 class WebAuthnVerifier(Protocol):
-    """Shaped after py_webauthn's verify_*_response. Implementations must check the challenge,
-    origin, rp_id hash, user presence, and user verification when required. On login they must
-    also check the response's userHandle against expected_user_handle when it is given."""
+    """Shaped after py_webauthn's verify_*_response. Implementations must check id == rawId, the
+    clientData type, challenge and origin, the rp_id hash, user presence, and user verification
+    when required. On registration they must reject an algorithm outside supported_pub_key_algs.
+    On login they must check the signature under public_key, reject a sign count that does not
+    increase past current_sign_count (0/0 means no counter), and check the response's
+    userHandle against expected_user_handle when it is given."""
 
     def verify_registration(
         self,

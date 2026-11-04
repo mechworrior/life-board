@@ -652,3 +652,19 @@ def test_malformed_flow_id_rejected(client: TestClient, flow_id: str) -> None:
         headers={"Content-Type": "application/json"},
     )
     assert response.status_code in (401, 422)
+
+
+class CounterBlindWebAuthn(FakeWebAuthn):
+    """Leaves the sign count to the route, so the route's own check is covered too."""
+
+    def verify_authentication(self, credential: Any, **kwargs: Any) -> Any:
+        return super().verify_authentication(credential, **kwargs | {"current_sign_count": 0})
+
+
+def test_route_rejects_a_sign_count_regression_itself(client: TestClient) -> None:
+    client.app.dependency_overrides[get_webauthn] = CounterBlindWebAuthn  # type: ignore[attr-defined]
+    assert register(client, setup_token()).status_code == 200
+    assert login(client, 5).status_code == 200
+    assert login(client, 5).status_code == 401
+    assert login(client, 3).status_code == 401
+    assert login(client, 6).status_code == 200
