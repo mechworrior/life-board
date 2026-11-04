@@ -45,10 +45,10 @@ def _is_ip(host: str) -> bool:
 
 
 def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
-    """(scheme, host, non-default port) of PUBLIC_URL; userinfo, path, query and fragment are
-    ignored. Browsers send the origin in exactly this form, and WebAuthn compares it exactly.
-    Anything that browsers (WHATWG URL, UTS-46) could parse differently from urlsplit and the
-    stdlib IDNA2003 codec is refused.
+    """(scheme, host, non-default port) of PUBLIC_URL; path, query and fragment are ignored,
+    and userinfo is refused. Browsers send the origin in exactly this form, and WebAuthn
+    compares it exactly. Anything that browsers (WHATWG URL, UTS-46) could parse differently
+    from urlsplit and the stdlib IDNA2003 codec is refused.
     """
     raw = public_url.strip()
     shown = redact_url(raw)
@@ -57,15 +57,16 @@ def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
         raise ConfigError(
             f"PUBLIC_URL {shown!r} must not contain backslashes, whitespace or control characters."
         )
-    url = urlsplit(raw)
-    if url.netloc.count("@") > 1:
-        raise ConfigError(f"PUBLIC_URL {shown!r} must not contain more than one '@'.")
-    scheme = url.scheme.lower()
     try:
+        url = urlsplit(raw)
         hostname = url.hostname or ""
         port = url.port
     except ValueError:  # its message can echo part of the userinfo
         raise ConfigError(f"PUBLIC_URL {shown!r} has an invalid host or port.") from None
+    # Never needed, and urlsplit and browsers can disagree on where it ends.
+    if "@" in raw:
+        raise ConfigError(f"PUBLIC_URL {shown!r} must not contain '@': userinfo is not allowed.")
+    scheme = url.scheme.lower()
     if not hostname.isascii():
         raise ConfigError(
             f"PUBLIC_URL {shown!r} has a non-ASCII host: give it in its punycode (xn--...) form, "

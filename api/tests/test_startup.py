@@ -135,17 +135,18 @@ def test_runtime_secrets_are_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("public_url", "origin", "rp_id"),
+    "public_url",
     [
-        ("https://user@host:8443", "https://host:8443", "host"),
-        ("https://user:pw@life.example", "https://life.example", "life.example"),
-        ("https://localhost", "https://localhost", "localhost"),
+        "https://user@host:8443",
+        "https://user:hunter2@life.example",
+        "https://user/hunter2@example.com",  # urlsplit would take "user" as the host
+        "https://host/a@b",
     ],
 )
-def test_origin_drops_userinfo(public_url: str, origin: str, rp_id: str) -> None:
-    settings = Settings(public_url=public_url)
-    assert settings.origin == origin
-    assert settings.rp_id == rp_id
+def test_public_url_refuses_userinfo(public_url: str) -> None:
+    with pytest.raises(ConfigError, match="userinfo") as e:
+        require_config(Settings(public_url=public_url))
+    assert "hunter2" not in str(e.value)
 
 
 def test_printable_ascii_bounds_are_accepted() -> None:
@@ -162,7 +163,6 @@ def test_printable_ascii_bounds_are_accepted() -> None:
         ("https://[::1]", "https://[::1]", "::1"),
         ("http://localhost", "http://localhost", "localhost"),
         ("https://life.example.com", "https://life.example.com", "life.example.com"),
-        ("https://user:pw@host/a@b", "https://host", "host"),
         ("https://host:8443/some/path?q", "https://host:8443", "host"),
         ("https://host/#frag", "https://host", "host"),
         ("http://localhost:8300", "http://localhost:8300", "localhost"),
@@ -218,6 +218,14 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
 def test_bad_public_url_is_refused(public_url: str) -> None:
     with pytest.raises(ConfigError, match="PUBLIC_URL"):
         require_config(Settings(public_url=public_url))
+
+
+@pytest.mark.parametrize("public_url", ["https://[zz]", "https://u:hunter2@[::1"])
+def test_unparseable_public_url_is_a_config_error(public_url: str) -> None:
+    with pytest.raises(ConfigError, match="PUBLIC_URL") as e:
+        require_config(Settings(public_url=public_url))
+    assert e.value.__suppress_context__
+    assert "hunter2" not in str(e.value)
 
 
 def test_unicode_host_must_be_given_as_punycode() -> None:
