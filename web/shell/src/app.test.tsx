@@ -1050,6 +1050,32 @@ async function giveUp() {
   return screen.getByRole("button", { name: "Retry" });
 }
 
+it("Retry after giving up, with the plugin still busy, gives up again and stops polling", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const retry = await giveUp();
+    fireEvent.click(retry);
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(11000));
+    expect(await screen.findByText("Summary unavailable")).toBeInTheDocument();
+    const settled = summaryCalls();
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(summaryCalls()).toBe(settled);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("the desktop launcher's Retry works while the plugin is still busy", async () => {
+  stubOne(errResult("busy"));
+  renderApp({ desktop: true, webPlugins: [mk("a")] });
+  expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  const before = summaryCalls();
+  fireEvent.click(retry);
+  await vi.waitFor(() => expect(summaryCalls()).toBe(before + 1));
+});
+
 it("a double-click on Retry still restarts the busy count", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
