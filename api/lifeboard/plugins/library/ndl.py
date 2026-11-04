@@ -66,9 +66,14 @@ class NdlClient:
         return response.text
 
 
+def new_http_client() -> httpx.AsyncClient:
+    """An HTTP client with a short timeout; the caller closes it."""
+    return httpx.AsyncClient(timeout=10, headers={"User-Agent": "life-board"})
+
+
 async def get_ndl_client() -> AsyncIterator[NdlClient]:
     """FastAPI dependency yielding a client with a short timeout."""
-    async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "life-board"}) as http:
+    async with new_http_client() as http:
         yield NdlClient(http)
 
 

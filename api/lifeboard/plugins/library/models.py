@@ -178,6 +178,36 @@ class LibraryItemOut(BaseModel):
     deleted_at: datetime | None
 
 
+class LibraryItemList(BaseModel):
+    items: list[LibraryItemOut]
+
+
+class LibraryCollectionIn(BaseModel):
+    """Body of PUT /collections/{id}."""
+
+    name: str
+    description: str | None = None
+    sort_order: int = 0
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    deleted_at: AwareDatetime | None = None
+
+
+class LibraryCollectionOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    sort_order: int
+    created_at: datetime
+    updated_at: datetime
+    received_at: datetime
+    deleted_at: datetime | None
+
+
+class LibraryCollectionList(BaseModel):
+    collections: list[LibraryCollectionOut]
+
+
 class LookupResult(BaseModel):
     isbn13: str
     status: Literal["found", "not_found", "unavailable"]
@@ -191,3 +221,8 @@ def to_out(item: LibraryItem) -> LibraryItemOut:
     data = item.model_dump()
     data["metadata"] = data.pop("lookup_metadata")
     return LibraryItemOut.model_validate(data)
+
+
+def effective(item: LibraryItem, field: str) -> Any:
+    """My value for a field, else the looked-up metadata value."""
+    return getattr(item, field) or (item.lookup_metadata or {}).get(field)

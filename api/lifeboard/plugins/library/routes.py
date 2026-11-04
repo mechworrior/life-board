@@ -5,23 +5,38 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlmodel import Session, col, delete
+from pydantic import AwareDatetime
+from sqlmodel import Session, col, delete, select
 
 from lifeboard.core.db import get_session
-from lifeboard.plugins.library.fts import index_item
+from lifeboard.plugins.library.fts import index_item, search_item_ids
+from lifeboard.plugins.library.matching import (
+    CheckOwnedResponse,
+    SeriesStatus,
+    check_owned_response,
+    series_status_for_session,
+)
 from lifeboard.plugins.library.models import (
+    LibraryCollection,
+    LibraryCollectionIn,
+    LibraryCollectionList,
+    LibraryCollectionOut,
     LibraryItem,
     LibraryItemCollection,
     LibraryItemIn,
+    LibraryItemList,
     LibraryItemOut,
     LibraryLookupCache,
     LookupResult,
+    Status,
+    effective,
     to_out,
 )
 from lifeboard.plugins.library.ndl import NdlClient, get_ndl_client, lookup, parse_opensearch
-from lifeboard.plugins.library.normalize import normalize_isbn
+from lifeboard.plugins.library.normalize import normalize_isbn, normalize_text, parse_volume
+from lifeboard.plugins.library.retry_job import lifespan
 
-router = APIRouter()
+router = APIRouter(lifespan=lifespan)
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -129,3 +144,118 @@ async def get_lookup(
     if isbn13 is None:
         raise HTTPException(status_code=422, detail="invalid ISBN")
     return await lookup(session, client, isbn13)
+
+
+def _sort_key(item: LibraryItem) -> tuple[str, bool, int, str]:
+    title = normalize_text(effective(item, "title") or "")
+    series = effective(item, "series")
+    index = effective(item, "series_index")
+    volume = parse_volume(index) if index else None
+    return (normalize_text(series) if series else title, volume is None, volume or 0, title)
+
+
+@router.get("/items", response_model=LibraryItemList)
+def list_items(
+    session: SessionDep,
+    q: str | None = None,
+    status: Status | None = None,
+    collection_id: str | None = None,
+    series: str | None = None,
+    updated_since: AwareDatetime | None = None,
+    include_deleted: bool = False,
+) -> LibraryItemList:
+    """Items matching the filters, ordered by series, volume and title."""
+    stmt = select(LibraryItem)
+    if not include_deleted:
+        stmt = stmt.where(col(LibraryItem.deleted_at).is_(None))
+    if status is not None:
+        stmt = stmt.where(LibraryItem.status == status)
+    if updated_since is not None:
+        stmt = stmt.where(col(LibraryItem.received_at) >= updated_since)
+    if collection_id is not None:
+        in_collection = select(LibraryItemCollection.item_id).where(
+            col(LibraryItemCollection.collection_id) == collection_id
+        )
+        stmt = stmt.where(col(LibraryItem.id).in_(in_collection))
+    if q is not None and q.strip():
+        stmt = stmt.where(col(LibraryItem.id).in_(search_item_ids(session, q)))
+    rows = list(session.exec(stmt))
+    if series is not None:
+        wanted = normalize_text(series)
+        rows = [r for r in rows if (s := effective(r, "series")) and normalize_text(s) == wanted]
+    rows.sort(key=_sort_key)
+    return LibraryItemList(items=[to_out(r) for r in rows])
+
+
+@router.get("/items/{item_id}", response_model=LibraryItemOut)
+def get_item(item_id: uuid.UUID, session: SessionDep) -> LibraryItemOut:
+    """One item, deleted or not."""
+    row = session.get(LibraryItem, str(item_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="item not found")
+    return to_out(row)
+
+
+def _collection_out(row: LibraryCollection) -> LibraryCollectionOut:
+    return LibraryCollectionOut.model_validate(row.model_dump())
+
+
+@router.get("/collections", response_model=LibraryCollectionList)
+def list_collections(session: SessionDep) -> LibraryCollectionList:
+    """Live collections ordered by sort_order, then name."""
+    stmt = (
+        select(LibraryCollection)
+        .where(col(LibraryCollection.deleted_at).is_(None))
+        .order_by(col(LibraryCollection.sort_order), col(LibraryCollection.name))
+    )
+    return LibraryCollectionList(collections=[_collection_out(r) for r in session.exec(stmt)])
+
+
+@router.put("/collections/{collection_id}", response_model=LibraryCollectionOut)
+def put_collection(
+    collection_id: uuid.UUID, body: LibraryCollectionIn, session: SessionDep
+) -> LibraryCollectionOut:
+    """Idempotent last-write-wins upsert of one collection."""
+    key = str(collection_id)
+    row = session.get(LibraryCollection, key)
+    if row is not None and body.updated_at <= row.updated_at:
+        return _collection_out(row)
+    if row is None:
+        row = LibraryCollection(
+            id=key,
+            name=body.name,
+            created_at=body.created_at,
+            updated_at=body.updated_at,
+            received_at=datetime.now(UTC),
+        )
+    for name in ("name", "description", "sort_order", "created_at", "updated_at", "deleted_at"):
+        setattr(row, name, getattr(body, name))
+    row.received_at = datetime.now(UTC)
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return _collection_out(row)
+
+
+@router.get("/check-owned", response_model=CheckOwnedResponse)
+def get_check_owned(
+    session: SessionDep,
+    isbn: str | None = None,
+    title: str | None = None,
+    creator: str | None = None,
+) -> CheckOwnedResponse:
+    """Is this book already owned, lent or wanted?"""
+    isbn13 = _clean_isbn(isbn)
+    title = (title or "").strip() or None
+    creator = (creator or "").strip() or None
+    if not (isbn13 or title or creator):
+        raise HTTPException(status_code=422, detail="give an isbn, title or creator")
+    return check_owned_response(session, isbn=isbn13, title=title, creator=creator)
+
+
+@router.get("/series-status", response_model=SeriesStatus)
+def get_series_status(
+    session: SessionDep, series: Annotated[str, Query(min_length=1)]
+) -> SeriesStatus:
+    """Owned volumes of a series and the gaps below the highest."""
+    return series_status_for_session(session, series)

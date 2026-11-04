@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlmodel import col, select
 
 from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
-from lifeboard.plugins.library.models import LibraryItem
+from lifeboard.plugins.library.models import LibraryItem, effective
 
 PENDING_GRACE = timedelta(days=3)
 LENT_LIMIT = timedelta(days=30)
@@ -17,7 +17,7 @@ def _aware(dt: datetime) -> datetime:
 
 
 def _name(item: LibraryItem) -> str:
-    return item.title or (item.lookup_metadata or {}).get("title") or "(untitled)"
+    return effective(item, "title") or "(untitled)"
 
 
 async def summary(ctx: Ctx, range: DateRange) -> Summary:
@@ -34,7 +34,7 @@ async def summary(ctx: Ctx, range: DateRange) -> Summary:
             {
                 "id": i.id,
                 "title": _name(i),
-                "series_index": i.series_index or (i.lookup_metadata or {}).get("series_index"),
+                "series_index": effective(i, "series_index"),
                 "created_at": i.created_at.isoformat(),
             }
             for i in recent

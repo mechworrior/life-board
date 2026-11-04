@@ -8,7 +8,13 @@ from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
 from lifeboard.core.plugin import Ctx
-from lifeboard.plugins.library.models import LibraryItem, LibraryLookupCache
+from lifeboard.plugins.library.models import (
+    LibraryItem,
+    LibraryItemOut,
+    LibraryLookupCache,
+    effective,
+    to_out,
+)
 from lifeboard.plugins.library.ndl import parse_opensearch
 from lifeboard.plugins.library.normalize import (
     normalize_isbn,
@@ -51,11 +57,11 @@ class SeriesStatusArgs(BaseModel):
 
 
 def _series(item: LibraryItem) -> str | None:
-    return item.series or (item.lookup_metadata or {}).get("series")
+    return effective(item, "series")
 
 
 def _series_index(item: LibraryItem) -> str | None:
-    return item.series_index or (item.lookup_metadata or {}).get("series_index")
+    return effective(item, "series_index")
 
 
 def _status_verdict(matches: list[LibraryItem]) -> CheckOwnedResult:
@@ -183,27 +189,63 @@ def _live_items(session: Session) -> list[LibraryItem]:
     return list(session.exec(select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None))))
 
 
-async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
-    """MCP tool: is this book already in the library?"""
-    series, volume = args.series, args.volume
-    isbn13 = normalize_isbn(args.isbn) if args.isbn else None
+def check_owned_for_session(
+    session: Session,
+    *,
+    isbn: str | None = None,
+    title: str | None = None,
+    creator: str | None = None,
+    series: str | None = None,
+    volume: int | str | None = None,
+) -> CheckOwnedResult:
+    """check_owned over the live items, taking series and volume from a cached lookup."""
+    isbn13 = normalize_isbn(isbn) if isbn else None
     if isbn13 and series is None and volume is None:
-        cached = ctx.session.get(LibraryLookupCache, isbn13)
+        cached = session.get(LibraryLookupCache, isbn13)
         record = (
             parse_opensearch(cached.raw, isbn13) if cached and cached.status == "found" else None
         )
         if record:
             series, volume = record.fields.series, record.fields.series_index
     return check_owned(
-        _live_items(ctx.session),
-        isbn=args.isbn,
-        title=args.title,
-        creator=args.creator,
+        _live_items(session),
+        isbn=isbn,
+        title=title,
+        creator=creator,
         series=series,
         volume=volume,
     )
 
 
+class CheckOwnedResponse(BaseModel):
+    verdict: Verdict
+    items: list[LibraryItemOut]
+
+
+def check_owned_response(session: Session, **kwargs) -> CheckOwnedResponse:
+    """check_owned_for_session with the matches loaded as items."""
+    result = check_owned_for_session(session, **kwargs)
+    items = [row for i in result.matches if (row := session.get(LibraryItem, i)) is not None]
+    return CheckOwnedResponse(verdict=result.verdict, items=[to_out(i) for i in items])
+
+
+async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
+    """MCP tool: is this book already in the library?"""
+    return check_owned_for_session(
+        ctx.session,
+        isbn=args.isbn,
+        title=args.title,
+        creator=args.creator,
+        series=args.series,
+        volume=args.volume,
+    )
+
+
+def series_status_for_session(session: Session, series: str) -> SeriesStatus:
+    """series_status over the live items."""
+    return series_status(_live_items(session), series)
+
+
 async def series_status_tool(ctx: Ctx, args: SeriesStatusArgs) -> SeriesStatus:
     """MCP tool: which volumes of a series are owned and which are missing?"""
-    return series_status(_live_items(ctx.session), args.series)
+    return series_status_for_session(ctx.session, args.series)
