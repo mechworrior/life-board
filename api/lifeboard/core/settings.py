@@ -15,6 +15,29 @@ class ConfigError(RuntimeError):
     """Raised at startup when required configuration is missing or unsafe."""
 
 
+_DEFAULT_PORTS = {"https": 443, "http": 80}
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
+    """(scheme, IDNA host, non-default port) of PUBLIC_URL; userinfo, path, query and fragment
+    are ignored. Browsers send the origin in exactly this form, and WebAuthn compares it exactly.
+    """
+    url = urlsplit(public_url.strip())
+    scheme = url.scheme.lower()
+    try:
+        host = (url.hostname or "").encode("idna").decode("ascii").lower()
+        port = url.port
+    except (UnicodeError, ValueError) as e:
+        raise ConfigError(f"PUBLIC_URL {public_url!r} has an invalid host or port.") from e
+    if not ((scheme == "https" and host) or (scheme == "http" and host in _LOOPBACK_HOSTS)):
+        raise ConfigError(
+            f"PUBLIC_URL {public_url!r} must be https://<host>, or http:// only for localhost, "
+            "127.0.0.1 or [::1]."
+        )
+    return scheme, host, None if port == _DEFAULT_PORTS[scheme] else port
+
+
 def _data_dir() -> Path:
     return Path(os.environ.get("DATA_DIR", "./data")).resolve()
 
@@ -44,12 +67,18 @@ class Settings:
 
     @property
     def rp_id(self) -> str:
-        return urlsplit(self.public_url).hostname or ""
+        return _parse_public_url(self.public_url)[1]
 
     @property
     def origin(self) -> str:
-        url = urlsplit(self.public_url)
-        return f"{url.scheme}://{url.netloc.rsplit('@', 1)[-1]}"
+        scheme, host, port = _parse_public_url(self.public_url)
+        netloc = f"[{host}]" if ":" in host else host
+        return f"{scheme}://{netloc}" if port is None else f"{scheme}://{netloc}:{port}"
+
+
+def require_config(settings: Settings) -> None:
+    """Refuse to start with a PUBLIC_URL that passkeys could never match."""
+    _parse_public_url(settings.public_url)
 
 
 def require_secrets(settings: Settings) -> None:

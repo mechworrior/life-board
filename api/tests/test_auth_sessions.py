@@ -432,6 +432,17 @@ def test_websocket_with_site_origin_and_session_is_accepted() -> None:
         assert ws.receive_text() == "hi"
 
 
+def test_websocket_origin_uses_the_normalised_public_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PUBLIC_URL", "HTTPS://LifeBoard.Example.COM:443/app")
+    get_settings.cache_clear()
+    client = auth_client(create_app([raw_routes_plugin()]))
+    origin = "https://lifeboard.example.com"
+    with client.websocket_connect("/api/raw/ws", headers={"Origin": origin}) as ws:
+        assert ws.receive_text() == "hi"
+
+
 def test_last_seen_resolution_is_five_minutes(
     tables: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

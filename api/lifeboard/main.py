@@ -12,7 +12,7 @@ from lifeboard.core import auth_routes, registry
 from lifeboard.core.auth import AuthMiddleware
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
-from lifeboard.core.settings import get_settings, require_secrets
+from lifeboard.core.settings import get_settings, require_config, require_secrets
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -25,6 +25,7 @@ class Health(BaseModel):
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Checked here, not at import, so the OpenAPI export runs without secrets.
     require_secrets(get_settings())
+    require_config(get_settings())
     yield
 
 

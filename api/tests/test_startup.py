@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from lifeboard.core.settings import ConfigError, Settings, get_settings, require_secrets
+from lifeboard.core.settings import (
+    ConfigError,
+    Settings,
+    get_settings,
+    require_config,
+    require_secrets,
+)
 from lifeboard.main import create_app
 
 API_DIR = Path(__file__).resolve().parent.parent
@@ -99,3 +105,49 @@ def test_origin_drops_userinfo(public_url: str, origin: str, rp_id: str) -> None
 
 def test_printable_ascii_bounds_are_accepted() -> None:
     require_secrets(Settings(session_secret="!" + GOOD + "~", mcp_token=GOOD[::-1] + "m"))
+
+
+@pytest.mark.parametrize(
+    ("public_url", "origin", "rp_id"),
+    [
+        ("https://localhost:443", "https://localhost", "localhost"),
+        ("HTTPS://LifeBoard.Example.COM", "https://lifeboard.example.com", "lifeboard.example.com"),
+        ("https://bücher.example", "https://xn--bcher-kva.example", "xn--bcher-kva.example"),
+        ("https://host:8443/some/path?q", "https://host:8443", "host"),
+        ("https://host/#frag", "https://host", "host"),
+        ("http://localhost:8300", "http://localhost:8300", "localhost"),
+        ("http://127.0.0.1:80", "http://127.0.0.1", "127.0.0.1"),
+        ("http://[::1]:8300", "http://[::1]:8300", "::1"),
+        ("  https://localhost  ", "https://localhost", "localhost"),
+    ],
+)
+def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> None:
+    settings = Settings(public_url=public_url)
+    require_config(settings)
+    assert settings.origin == origin
+    assert settings.rp_id == rp_id
+
+
+@pytest.mark.parametrize(
+    "public_url",
+    [
+        "http://example.com",
+        "localhost",
+        "localhost:8300",
+        "ftp://x",
+        "https://",
+        "",
+        "https://host:99999",
+        "https://bad..label",
+    ],
+)
+def test_bad_public_url_is_refused(public_url: str) -> None:
+    with pytest.raises(ConfigError, match="PUBLIC_URL"):
+        require_config(Settings(public_url=public_url))
+
+
+def test_startup_refuses_bad_public_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PUBLIC_URL", "localhost")
+    get_settings.cache_clear()
+    with pytest.raises(ConfigError, match="PUBLIC_URL"), TestClient(create_app()):
+        pass
