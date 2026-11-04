@@ -221,7 +221,7 @@ it("a summary error shows an error state while other plugins still render", asyn
     plugins: [dummyInfo, { id: "other", name: "Other", description: "" }],
     results: {
       dummy: dummySummary,
-      other: { status: "error", error: "boom" },
+      other: { status: "error", kind: "failed", error: "Summary failed" },
     },
   });
   const dummyWeb = (await import("./registry")).plugins[0];
@@ -350,7 +350,9 @@ it("767px is the phone layout and 768px the desktop layout", async () => {
 it("desktop launcher shows the per-plugin error state", async () => {
   stubApi({
     plugins: [info("a")],
-    results: { a: { status: "error", error: "boom" } },
+    results: {
+      a: { status: "error", kind: "failed", error: "Summary failed" },
+    },
   });
   renderApp({ desktop: true, webPlugins: [mk("a")] });
   const launcher = within(await screen.findByRole("region", { name: "Apps" }));
