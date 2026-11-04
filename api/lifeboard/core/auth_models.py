@@ -64,3 +64,5 @@ class CoreSetupToken(SQLModel, table=True):
     token_hash: str = Field(unique=True)
     expires_at: datetime
     used_at: datetime | None = None
+    # Registering with this token also deletes every other passkey (a device may be stolen).
+    reset_passkeys: bool = False

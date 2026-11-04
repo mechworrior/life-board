@@ -68,6 +68,9 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
   `make issue-setup-token`, even when signed in (first passkey, another device, or recovery).
   Signing in replaces the caller's previous session; registering a passkey also signs out
   every other session (recovery).
+- A plain setup token recovers a LOST passkey: the other passkeys keep working. If a device or
+  passkey may be STOLEN, use `make issue-setup-token ARGS=--reset-passkeys`: registering with
+  that token also deletes every other passkey.
 - MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`); it never accepts the cookie.
 
 ## Commands
@@ -81,7 +84,8 @@ make lint         # ruff check/format --check, biome, tsc
 make api-client   # regenerate web/api-client from the OpenAPI schema
 make api-client-check  # fail if web/api-client is stale
 make migrate      # alembic upgrade head against $DATA_DIR/lifeboard.db
-make issue-setup-token  # one-time passkey setup/recovery token (docker: compose exec app python -m lifeboard.cli issue-setup-token)
+make issue-setup-token  # one-time passkey setup/recovery token; ARGS=--reset-passkeys if one may be stolen
+                        # (docker: compose exec app python -m lifeboard.cli issue-setup-token [--reset-passkeys])
 make build        # build the SPA to web/shell/dist
 make up           # docker compose up --build (https://localhost); make down / make logs
 ```

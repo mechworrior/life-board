@@ -92,6 +92,7 @@ def test_upgrade_from_released_auth_tables(data_dir: Path) -> None:
         assert "core_auth_challenge" not in names
         assert "core_used_flow" in names
         assert conn.execute("select id, user_handle from core_owner").fetchall() == [(1, b"\x01")]
+        assert conn.execute("select reset_passkeys from core_setup_token").fetchall() == [(0,)]
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("insert into core_owner (id, user_handle) values (2, x'00')")
 

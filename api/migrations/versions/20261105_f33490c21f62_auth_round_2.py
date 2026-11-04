@@ -1,4 +1,4 @@
-"""auth round 2: stateless flows, single owner row
+"""auth round 2: stateless flows, single owner row, passkey-reset tokens
 
 Revision ID: f33490c21f62
 Revises: 70171a5ce8cc
@@ -34,10 +34,16 @@ def upgrade() -> None:
     # SQLite cannot add a constraint in place: batch mode copies the table.
     with op.batch_alter_table("core_owner", recreate="always") as batch_op:
         batch_op.create_check_constraint("ck_core_owner_single_row", "id = 1")
+    with op.batch_alter_table("core_setup_token") as batch_op:
+        batch_op.add_column(
+            sa.Column("reset_passkeys", sa.Boolean(), nullable=False, server_default=sa.false())
+        )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    with op.batch_alter_table("core_setup_token") as batch_op:
+        batch_op.drop_column("reset_passkeys")
     with op.batch_alter_table("core_owner", recreate="always") as batch_op:
         batch_op.drop_constraint("ck_core_owner_single_row", type_="check")
     op.drop_table("core_used_flow")

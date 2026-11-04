@@ -23,6 +23,7 @@ def test_issued_token_is_usable(tables: None, capsys: pytest.CaptureFixture[str]
         row = db.exec(select(CoreSetupToken)).one()
     assert row.token_hash == hash_token(token)
     assert row.used_at is None
+    assert row.reset_passkeys is False
     remaining = row.expires_at - utcnow()
     assert timedelta(minutes=14) < remaining <= timedelta(minutes=15)
 
@@ -37,3 +38,11 @@ def test_ttl_option(tables: None, capsys: pytest.CaptureFixture[str]) -> None:
     with Session(get_engine()) as db:
         row = db.exec(select(CoreSetupToken)).one()
     assert row.expires_at - utcnow() <= timedelta(minutes=2)
+
+
+def test_reset_passkeys_flag(tables: None, capsys: pytest.CaptureFixture[str]) -> None:
+    token = _issue(capsys, "--reset-passkeys")
+    with Session(get_engine()) as db:
+        row = db.exec(select(CoreSetupToken)).one()
+    assert row.token_hash == hash_token(token)
+    assert row.reset_passkeys is True

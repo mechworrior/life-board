@@ -1,8 +1,10 @@
-"""Admin commands: python -m lifeboard.cli issue-setup-token [--ttl-minutes 15].
+"""Admin commands: python -m lifeboard.cli issue-setup-token [--ttl-minutes 15] [--reset-passkeys].
 
 A setup token authorises one passkey registration, and every registration needs one, even when
-signed in: the first passkey, another device, or recovery after losing all of them. Provisional
-design, kept here so it is easy to swap.
+signed in: the first passkey, another device, or recovery. Registering signs out every session.
+A plain token recovers a LOST passkey and keeps the others working; if a device or passkey may
+be STOLEN, use --reset-passkeys, which also deletes every other passkey. Provisional design, kept
+here so it is easy to swap.
 """
 
 import argparse
@@ -16,10 +18,14 @@ from lifeboard.core.auth_models import CoreSetupToken, utcnow
 from lifeboard.core.db import get_engine
 
 
-def issue_setup_token(db: Session, ttl: timedelta) -> str:
+def issue_setup_token(db: Session, ttl: timedelta, *, reset_passkeys: bool = False) -> str:
     """Store the token's hash and return the raw token."""
     raw = secrets.token_urlsafe(32)
-    db.add(CoreSetupToken(token_hash=hash_token(raw), expires_at=utcnow() + ttl))
+    db.add(
+        CoreSetupToken(
+            token_hash=hash_token(raw), expires_at=utcnow() + ttl, reset_passkeys=reset_passkeys
+        )
+    )
     db.commit()
     return raw
 
@@ -34,13 +40,25 @@ def _positive(value: str) -> int:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m lifeboard.cli")
     commands = parser.add_subparsers(dest="command", required=True)
-    issue = commands.add_parser("issue-setup-token", help="print a one-time passkey setup token")
+    issue = commands.add_parser(
+        "issue-setup-token",
+        help="print a one-time passkey setup token",
+        description="A plain token adds a passkey or recovers a LOST one; the others keep "
+        "working. If a device or passkey may be STOLEN, use --reset-passkeys.",
+    )
     issue.add_argument("--ttl-minutes", type=_positive, default=15)
+    issue.add_argument(
+        "--reset-passkeys",
+        action="store_true",
+        help="registering with this token deletes every other passkey",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "issue-setup-token":
         with Session(get_engine()) as db:
-            token = issue_setup_token(db, timedelta(minutes=args.ttl_minutes))
+            token = issue_setup_token(
+                db, timedelta(minutes=args.ttl_minutes), reset_passkeys=args.reset_passkeys
+            )
         print(token)
 
 

@@ -65,8 +65,9 @@ api-client-check: api-client ## Fail if web/api-client is stale
 migrate: ## alembic upgrade head against $(DATA_DIR)/lifeboard.db
 	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run alembic upgrade head
 
+# ARGS=--reset-passkeys: registering with the token also deletes every other passkey.
 issue-setup-token: migrate ## Print a one-time token to register a passkey (first one or recovery)
-	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run python -m lifeboard.cli issue-setup-token
+	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run python -m lifeboard.cli issue-setup-token $(ARGS)
 
 build: ## Build the SPA to web/shell/dist
 	cd web && $(PNPM) --filter @lifeboard/shell build

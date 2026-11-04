@@ -44,10 +44,18 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return client
 
 
-def setup_token(expires_in: timedelta = timedelta(minutes=15)) -> str:
+def setup_token(
+    expires_in: timedelta = timedelta(minutes=15), *, reset_passkeys: bool = False
+) -> str:
     raw = secrets.token_urlsafe(32)
     with Session(get_engine()) as db:
-        db.add(CoreSetupToken(token_hash=hash_token(raw), expires_at=utcnow() + expires_in))
+        db.add(
+            CoreSetupToken(
+                token_hash=hash_token(raw),
+                expires_at=utcnow() + expires_in,
+                reset_passkeys=reset_passkeys,
+            )
+        )
         db.commit()
     return raw
 
@@ -756,3 +764,36 @@ def test_core_owner_model_holds_one_row(tables: None) -> None:
         db.add(CoreOwner(id=2, user_handle=b"x"))
         with pytest.raises(IntegrityError):
             db.commit()
+
+
+def _credential_ids() -> list[str]:
+    with Session(get_engine()) as db:
+        return [c.credential_id for c in db.exec(select(CoreCredential)).all()]
+
+
+def test_reset_token_revokes_every_other_passkey(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    assert register(client, setup_token(), "cred-2").status_code == 200
+    client.cookies.clear()
+    assert register(client, setup_token(reset_passkeys=True), "cred-3").status_code == 200
+    assert _credential_ids() == ["cred-3"]
+    client.cookies.clear()
+    assert login(client, 1).status_code == 401
+    assert login(client, 1, "cred-2").status_code == 401
+    assert login(client, 1, "cred-3").status_code == 200
+
+
+def test_plain_token_keeps_other_passkeys(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    client.cookies.clear()
+    assert register(client, setup_token(), "cred-2").status_code == 200
+    assert sorted(_credential_ids()) == ["cred-1", "cred-2"]
+    client.cookies.clear()
+    assert login(client, 1).status_code == 200
+
+
+def test_failed_reset_registration_keeps_the_old_passkeys(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    # Re-registering the same credential is a 409, and must not delete anything.
+    assert register(client, setup_token(reset_passkeys=True)).status_code == 409
+    assert _credential_ids() == ["cred-1"]

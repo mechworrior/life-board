@@ -250,23 +250,24 @@ def register_finish(
     )
     if claimed.rowcount != 1:
         raise HTTPException(status_code=403, detail="Not allowed")
-    db.add(
-        CoreCredential(
-            credential_id=verified.credential_id,
-            public_key=verified.public_key,
-            sign_count=verified.sign_count,
-            transports=json.dumps(verified.transports),
-            aaguid=verified.aaguid,
-            credential_device_type=verified.credential_device_type,
-            credential_backed_up=verified.credential_backed_up,
-            user_verified=verified.user_verified,
-        )
+    credential = CoreCredential(
+        credential_id=verified.credential_id,
+        public_key=verified.public_key,
+        sign_count=verified.sign_count,
+        transports=json.dumps(verified.transports),
+        aaguid=verified.aaguid,
+        credential_device_type=verified.credential_device_type,
+        credential_backed_up=verified.credential_backed_up,
+        user_verified=verified.user_verified,
     )
+    db.add(credential)
     try:
         db.flush()
     except IntegrityError as e:  # the credential exists; the token claim rolls back too
         db.rollback()
         raise HTTPException(status_code=409, detail="Passkey already registered") from e
+    if setup.reset_passkeys:  # a device may be stolen: only the new passkey survives
+        db.exec(delete(CoreCredential).where(col(CoreCredential.id) != credential.id))
     # A setup token is also the recovery path: sign out every existing session.
     db.exec(delete(CoreSession))
     db.commit()
