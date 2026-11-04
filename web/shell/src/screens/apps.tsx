@@ -1,12 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { Suspense } from "react";
+import { PluginErrorBoundary } from "@/components/plugin-error-boundary";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { usePlugins, useVisiblePlugins } from "@/plugins-context";
 
 export function AppsList() {
-  const { plugins, isLoading } = useVisiblePlugins();
+  const { plugins, isLoading, isError } = useVisiblePlugins();
   if (isLoading) return <p className="text-sm">Loading...</p>;
+  if (isError) return <p role="alert">Could not load apps.</p>;
   return (
     <div className="space-y-4">
       <h2 className="text-xl font-semibold">Apps</h2>
@@ -31,8 +33,9 @@ export function AppsList() {
 
 export function AppPage({ id }: { id: string }) {
   const isDesktop = useIsDesktop();
-  const { plugins, isLoading } = usePlugins();
+  const { plugins, isLoading, isError } = usePlugins();
   if (isLoading) return <p className="text-sm">Loading...</p>;
+  if (isError) return <p role="alert">Could not load apps.</p>;
   const plugin = plugins.find((p) => p.web.id === id);
   if (!plugin) return <p>App not found.</p>;
   const Page =
@@ -40,8 +43,10 @@ export function AppPage({ id }: { id: string }) {
       ? plugin.web.MobilePage
       : plugin.web.Page;
   return (
-    <Suspense fallback={<p className="text-sm">Loading...</p>}>
-      <Page />
-    </Suspense>
+    <PluginErrorBoundary key={id}>
+      <Suspense fallback={<p className="text-sm">Loading...</p>}>
+        <Page />
+      </Suspense>
+    </PluginErrorBoundary>
   );
 }

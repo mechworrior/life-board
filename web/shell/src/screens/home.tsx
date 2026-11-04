@@ -1,5 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import {
+  ErrorState,
+  PluginErrorBoundary,
+} from "@/components/plugin-error-boundary";
 import { useQuickActionSheet } from "@/components/quick-action-sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,24 +19,16 @@ function useSummaryFor(id: string) {
   return { result, isPending, isError };
 }
 
-function ErrorState() {
-  return (
-    <p
-      role="alert"
-      className="flex items-center gap-2 text-sm text-destructive"
-    >
-      <TriangleAlert className="size-4" />
-      Summary unavailable
-    </p>
-  );
-}
-
 function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
   const { result, isPending, isError } = useSummaryFor(plugin.web.id);
   if (isPending)
     return <p className="text-sm text-foreground/60">Loading...</p>;
   if (isError || !result || result.status === "error") return <ErrorState />;
-  return <plugin.web.Tile summary={result.summary} />;
+  return (
+    <PluginErrorBoundary>
+      <plugin.web.Tile summary={result.summary} />
+    </PluginErrorBoundary>
+  );
 }
 
 function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
@@ -107,13 +104,35 @@ function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
 
 function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   const sheet = useQuickActionSheet(plugins);
-  const { data } = useSummaries();
-  const items = plugins.flatMap((p) => {
-    const r = data?.results[p.web.id];
-    return r?.status === "ok"
-      ? r.summary.attention.map((item) => ({ plugin: p, item }))
-      : [];
-  });
+  const { data, isPending, isError } = useSummaries();
+  const items = useMemo(
+    () =>
+      plugins.flatMap((p) => {
+        const r = data?.results[p.web.id];
+        if (r?.status !== "ok") return [];
+        return r.summary.attention.map((item) => ({
+          plugin: p,
+          item,
+          // A quick item whose action this plugin lacks falls back to an open link.
+          quick:
+            item.action === "quick" &&
+            p.web.quickActions?.some((a) => a.id === item.quick_action) ===
+              true,
+        }));
+      }),
+    [plugins, data],
+  );
+  const unknown = useMemo(
+    () => items.filter((i) => i.item.action === "quick" && !i.quick),
+    [items],
+  );
+  useEffect(() => {
+    for (const { plugin, item } of unknown) {
+      console.warn(
+        `Plugin "${plugin.web.id}" attention item "${item.id}" names unknown quick action "${item.quick_action}"`,
+      );
+    }
+  }, [unknown]);
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <section aria-label="Apps" className="space-y-4">
@@ -126,11 +145,17 @@ function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
       </section>
       <section aria-label="Attention" className="space-y-4">
         <h2 className="text-xl font-semibold">Needs your attention</h2>
-        {items.length === 0 ? (
+        {isPending ? (
+          <p className="text-sm text-foreground/60">Loading...</p>
+        ) : isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            Could not load summaries.
+          </p>
+        ) : items.length === 0 ? (
           <p className="text-sm text-foreground/60">Nothing needs attention.</p>
         ) : (
           <ul className="space-y-2">
-            {items.map(({ plugin, item }) => {
+            {items.map(({ plugin, item, quick }) => {
               const body = (
                 <>
                   <span className="block text-sm font-medium">
@@ -150,7 +175,7 @@ function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
                 "block w-full rounded-lg border p-3 text-left transition-colors hover:bg-accent";
               return (
                 <li key={`${plugin.web.id}/${item.id}`}>
-                  {item.action === "quick" && item.quick_action ? (
+                  {quick ? (
                     <button
                       type="button"
                       className={cls}
