@@ -10,7 +10,7 @@ from lifeboard.core.settings import ConfigError, Settings, get_settings, require
 from lifeboard.main import create_app
 
 API_DIR = Path(__file__).resolve().parent.parent
-GOOD = "x" * 32
+GOOD = "abcdefghijklmnopqrstuvwxyz012345"  # 32 distinct characters
 
 
 @pytest.mark.parametrize(
@@ -24,6 +24,11 @@ GOOD = "x" * 32
         (GOOD + "s", "", "MCP_TOKEN"),
         (GOOD + "s", "x" * 31, "MCP_TOKEN"),
         (GOOD, GOOD, "differ"),
+        (GOOD, f"  {GOOD}\n", "differ"),
+        ("a" * 32, GOOD + "m", "SESSION_SECRET"),
+        (GOOD + "s", "ab" * 20, "MCP_TOKEN"),
+        ("abcdefghijklmno" * 3, GOOD + "m", "SESSION_SECRET"),  # 15 distinct
+        (" " * 10 + GOOD[:31] + " " * 10, GOOD + "m", "SESSION_SECRET"),
     ],
 )
 def test_startup_refuses_bad_secrets(
@@ -53,3 +58,17 @@ def test_import_and_openapi_work_without_secrets() -> None:
     env = {k: v for k, v in os.environ.items() if k not in ("SESSION_SECRET", "MCP_TOKEN")}
     code = "from lifeboard.main import app; assert '/api/health' in app.openapi()['paths']"
     subprocess.run([sys.executable, "-c", code], env=env, cwd=API_DIR, check=True)
+
+
+def test_sixteen_distinct_characters_is_enough() -> None:
+    require_secrets(Settings(session_secret="abcdefghijklmnop" * 2, mcp_token=GOOD))
+
+
+def test_runtime_secrets_are_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SESSION_SECRET", f"  {GOOD}s\n")
+    monkeypatch.setenv("MCP_TOKEN", f"\t{GOOD}m ")
+    get_settings.cache_clear()
+    settings = get_settings()
+    assert settings.session_secret == GOOD + "s"
+    assert settings.mcp_token == GOOD + "m"
+    assert Settings(session_secret=" x ", mcp_token=" y ").session_secret == "x"

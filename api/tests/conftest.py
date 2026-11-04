@@ -8,8 +8,8 @@ import lifeboard.core.auth_models  # noqa: F401
 from lifeboard.core.db import get_engine
 from lifeboard.core.settings import get_settings
 
-TEST_SESSION_SECRET = "s" * 43
-TEST_MCP_TOKEN = "m" * 43
+TEST_SESSION_SECRET = "session-secret-abcdefghijklmnopqrstuvwxyz"
+TEST_MCP_TOKEN = "mcp-token-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
 
 
 def _clear_caches() -> None:

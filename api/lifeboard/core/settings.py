@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 MIN_SECRET_LENGTH = 32
+MIN_DISTINCT_CHARS = 16
 _GENERATE = 'python -c "import secrets; print(secrets.token_urlsafe(32))"'
 
 
@@ -32,6 +33,11 @@ class Settings:
     )
     backup_s3_bucket: str = field(default_factory=lambda: os.environ.get("BACKUP_S3_BUCKET", ""))
 
+    def __post_init__(self) -> None:
+        # Stray whitespace from .env files must not count toward, or differ between, secrets.
+        object.__setattr__(self, "session_secret", self.session_secret.strip())
+        object.__setattr__(self, "mcp_token", self.mcp_token.strip())
+
     @property
     def database_url(self) -> str:
         return f"sqlite:///{(self.data_dir / 'lifeboard.db').as_posix()}"
@@ -52,12 +58,13 @@ def require_secrets(settings: Settings) -> None:
         ("SESSION_SECRET", settings.session_secret),
         ("MCP_TOKEN", settings.mcp_token),
     ):
-        if len(value.strip()) < MIN_SECRET_LENGTH:
+        value = value.strip()
+        if len(value) < MIN_SECRET_LENGTH or len(set(value)) < MIN_DISTINCT_CHARS:
             raise ConfigError(
-                f"{name} must be set to at least {MIN_SECRET_LENGTH} characters. "
-                f"Generate one with: {_GENERATE}"
+                f"{name} must be set to at least {MIN_SECRET_LENGTH} characters with at least "
+                f"{MIN_DISTINCT_CHARS} distinct ones. Generate one with: {_GENERATE}"
             )
-    if settings.session_secret == settings.mcp_token:
+    if settings.session_secret.strip() == settings.mcp_token.strip():
         raise ConfigError("SESSION_SECRET and MCP_TOKEN must differ.")
 
 
