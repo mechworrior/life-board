@@ -15,6 +15,10 @@
      `make migration m="<id> tables"`, then review and commit the new file in
      `api/migrations/versions`. It upgrades the database first, then autogenerates, against
      `DATA_DIR` (default `<repo>/data`, the same as `make migrate`).
+   - Autogenerate ignores tables that exist only in the database. Create an FTS5 (or other
+     virtual) table in a migration with `op.execute("CREATE VIRTUAL TABLE ...")`; it and its
+     shadow tables are left alone. The same goes for a removed plugin's tables: write their
+     `op.drop_table` by hand.
 
 Startup fails if an id is reserved, duplicated or not a slug, or if any table in the metadata
 is not listed in the `tables` of the plugin its `<id>_` prefix names.
@@ -29,13 +33,19 @@ WAL mode, so a slow summary never blocks writers.
 Each call runs on its own daemon thread with its own event loop and a copy of the request's
 context vars, under a deadline (`SUMMARY_TIMEOUT_S`, 5s from when the call started). A
 request that arrives while a call is running for the same range (every request without
-`start`/`end` counts as the same range) waits for it and shares its result. A plugin runs at
-most two calls at once (`MAX_CALLS_PER_PLUGIN`), each for a different range; a request for a
-third range reports `busy` at once. The shell only ever asks for the default range. After the
-deadline the response reports `timeout` and the thread is abandoned, not killed; until it
-ends, further requests for that range report `busy`, and it still counts against the cap.
+`start`/`end` counts as the same range) waits for it and shares its result. The default
+range, which is all the shell asks for, always gets a call. Other ranges share at most two
+calls in flight per plugin (`MAX_CALLS_PER_PLUGIN`), each for a different range; a request for
+a third waits until one of them ends, and reports `busy` if none ends within its own deadline
+(`SUMMARY_TIMEOUT_S` from when the request arrived). Its call then gets the full deadline, so
+such a request can take up to twice `SUMMARY_TIMEOUT_S`. After the deadline the response
+reports `timeout` and the thread is abandoned, not killed; until it ends, further requests
+for that range report `busy`, and it still counts against the cap.
 At the deadline its running SQL statements are interrupted (a reader left open would pin the
 WAL), so a query in progress then raises and the call ends as `failed`, logged as late.
+Only SQLite statements can be interrupted: a summary hung in Python (a busy loop, or a
+blocking call such as a network read without a timeout) keeps its read transaction open and
+pins the WAL until it returns. Put a timeout on every blocking call.
 Never block forever or rely on cancellation to stop you. Any exception from `summary()`, including `SystemExit` and
 `CancelledError`, is reported as `failed`, and logged even if it comes after the deadline.
 
@@ -43,6 +53,12 @@ The returned `Summary` is validated and turned into JSON on the same thread, ins
 deadline. Anything that goes wrong there, including an exception raised by a computed field
 or a property, is reported as `invalid`. `metrics` must be finite JSON: NaN/inf (float or
 `Decimal`), and integers beyond ±(2^53 - 1) (which a JS number can't hold exactly), are
-`invalid`. Datetimes go out in UTC; naive ones are taken to be UTC already.
+`invalid`. A finite `Decimal` (what `Numeric` columns and `SUM()` return) goes out as a
+number: an int when it is integral (so the same ±(2^53 - 1) limit applies), otherwise a float.
+Datetimes go out in UTC; naive ones are taken to be UTC already.
+
+Design note: `/api/summaries` gathers every plugin into one response, so one slow plugin
+delays every tile by up to the deadline (5s). If that hurts, the options are a summary
+endpoint per plugin, or streaming each result as it arrives.
 
 The web half is in `web/plugins/README.md`.

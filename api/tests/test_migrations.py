@@ -55,3 +55,22 @@ def test_autogenerate_sees_new_plugin_table(data_dir: Path) -> None:
             command.check(config)
     finally:
         SQLModel.metadata.remove(table)
+
+
+def test_autogenerate_ignores_tables_only_in_the_database(data_dir: Path) -> None:
+    # A plugin's FTS5 index is made in a migration with op.execute; it and its shadow tables
+    # are not in the metadata, and autogenerate must not drop them.
+    config = Config(toml_file=str(API_DIR / "pyproject.toml"))
+    command.upgrade(config, "head")
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        conn.execute("create virtual table notes_fts using fts5(body)")
+        tables = {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
+    assert {"notes_fts", "notes_fts_data", "notes_fts_config"} <= tables  # control
+    command.check(config)
+
+    table = Table("zz_things", SQLModel.metadata, Column("id", Integer, primary_key=True))
+    try:
+        with pytest.raises(CommandError, match="New upgrade operations detected"):
+            command.check(config)
+    finally:
+        SQLModel.metadata.remove(table)

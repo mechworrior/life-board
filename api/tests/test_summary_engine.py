@@ -10,6 +10,7 @@ import time
 import urllib.request
 from collections.abc import Iterator
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ from sqlalchemy.pool import NullPool
 from sqlmodel import Session
 
 from lifeboard.core import plugin_routes
-from lifeboard.core.db import get_engine
+from lifeboard.core.db import get_engine, summary_connections
 from lifeboard.core.plugin import Ctx, DateRange, Summary
 from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
@@ -341,6 +342,56 @@ def test_hung_query_is_interrupted_at_the_deadline(
         assert _until(lambda: any(r.getMessage().startswith(late) for r in caplog.records))
     finally:
         writer.close()
+
+
+_ENDLESS = "with recursive c(x) as (select 1 union all select x + 1 from c) select count(*) from c"
+
+
+def test_busy_request_interrupts_a_query_started_after_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    second = threading.Event()
+
+    async def stubborn(ctx: Ctx) -> Summary:
+        with contextlib.suppress(Exception):
+            ctx.session.execute(text(_ENDLESS)).scalar()  # interrupted at the deadline
+        ctx.session.rollback()
+        second.set()
+        with contextlib.suppress(Exception):
+            ctx.session.execute(text(_ENDLESS)).scalar()  # only a later request ends this one
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.3)
+    client = TestClient(create_app([FakePlugin("aa", ctx_handler=stubborn)]))
+    try:
+        assert client.get("/api/summaries").json()["results"]["aa"]["kind"] == "timeout"
+        assert second.wait(2)
+        time.sleep(0.2)  # the second query is running
+        assert "aa" in plugin_routes._inflight  # control: it does not end by itself
+        assert client.get("/api/summaries").json()["results"]["aa"]["kind"] == "busy"
+        assert _until(lambda: "aa" not in plugin_routes._inflight, timeout=2)
+    finally:
+        # Release the thread whatever happened above.
+        for _ in range(100):
+            calls = list(plugin_routes._inflight.get("aa", {}).values())
+            if not calls:
+                break
+            for call in calls:
+                call.connections.interrupt()
+            time.sleep(0.02)
+
+
+def test_closed_connections_leave_the_call() -> None:
+    async def read(ctx: Ctx) -> Summary:
+        ctx.session.execute(text("select 1"))
+        connections = summary_connections.get()
+        return Summary(metrics={"open": len(connections._open) if connections else -1})
+
+    window = DateRange(start=datetime(2026, 1, 1, tzinfo=UTC), end=datetime(2026, 1, 2, tzinfo=UTC))
+    plugin = FakePlugin("aa", ctx_handler=read)
+    call, _, _ = plugin_routes._acquire(plugin, (None, None), window, get_settings())
+    assert call.future.result(timeout=3)["metrics"] == {"open": 1}  # control: it registered
+    assert call.connections._open == []
 
 
 class _SpySession(Session):

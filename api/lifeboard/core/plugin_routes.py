@@ -6,6 +6,7 @@ import contextlib
 import contextvars
 import json
 import logging
+import math
 import threading
 import time
 import traceback
@@ -48,8 +49,10 @@ class _Call:
         return self.started + SUMMARY_TIMEOUT_S
 
 
-# Calls one plugin may have in flight at once, each for a different range.
+# Calls one plugin may have in flight at once for ranges other than the default, each for a
+# different range. The default range (what the dashboard asks for) always has its own slot.
 MAX_CALLS_PER_PLUGIN = 2
+DEFAULT_RANGE: _Key = (None, None)
 
 # Plugin id -> range -> the summary call still running for it.
 _inflight: dict[str, dict[_Key, _Call]] = {}
@@ -87,11 +90,24 @@ def _safe_int(text: str) -> int:
     return value
 
 
-def _jsonable(value: object) -> object:
-    # Pydantic would send a non-finite Decimal as the string "NaN", and a naive datetime
-    # without an offset.
-    if isinstance(value, Decimal) and not value.is_finite():
+def _decimal(value: Decimal) -> int | float:
+    # Pydantic would send a Decimal (from Numeric columns and SUM) as a string, "NaN" included.
+    if not value.is_finite():
         raise ValueError("non-finite Decimal")
+    if value == value.to_integral_value():
+        if abs(value) > MAX_SAFE_INT:  # before int(): 1e999999 would be a huge int
+            raise ValueError("integer too large for a JS number")
+        return int(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Decimal too large for a float")
+    return number
+
+
+def _jsonable(value: object) -> object:
+    # Pydantic would send a naive datetime without an offset.
+    if isinstance(value, Decimal):
+        return _decimal(value)
     if isinstance(value, datetime):
         value = _utc(value)
     return to_jsonable_python(value)
@@ -125,18 +141,51 @@ def _run_plugin(plugin: ServerPlugin, window: DateRange, settings: Settings) -> 
         raise PluginFailed(type(exc).__name__) from exc
 
 
-def _describe(exc: BaseException | None) -> str:
-    """Type names and frames of exc and its causes.
+_MESSAGE_LIMIT = 200
+_INT_LIMIT = 10**50
 
-    Never str() or repr(): a plugin's exception (or a ValidationError quoting its value) can
-    hang there, and logging would hang holding the handler lock the event loop logs through.
+
+def _message(exc: BaseException) -> str:
+    """exc's message when building it runs no plugin code, else ""."""
+    cls = type(exc)
+    if cls.args is not BaseException.args:
+        return ""
+    builtin = next((b for b in (BaseException, KeyError) if cls.__str__ is b.__str__), None)
+    if builtin is None:
+        return ""
+    args: list[object] = []
+    for arg in exc.args:
+        if type(arg) is str:
+            args.append(arg[:_MESSAGE_LIMIT])
+        elif type(arg) is float or (type(arg) is int and abs(arg) < _INT_LIMIT):
+            args.append(arg)
+        else:
+            return ""
+    return str(builtin(*args))[:_MESSAGE_LIMIT]
+
+
+def _describe(exc: BaseException | None) -> str:
+    """Type names, safe messages and frames of exc and what caused it.
+
+    No other str() or repr(): a plugin's exception (or a ValidationError quoting its value)
+    can hang there, and logging would hang holding the handler lock the event loop logs through.
     """
     parts: list[str] = []
-    while exc is not None and len(parts) < 5:
+    seen: set[int] = set()
+    link = ""
+    while exc is not None and len(parts) < 5 and id(exc) not in seen:
+        seen.add(id(exc))
+        name = f"{type(exc).__module__}.{type(exc).__qualname__}"
+        message = _message(exc)
         frames = traceback.format_list(traceback.extract_tb(exc.__traceback__))
-        parts.append(f"{type(exc).__module__}.{type(exc).__qualname__}\n{''.join(frames)}")
-        exc = exc.__cause__
-    return "caused by ".join(parts)
+        parts.append(f"{link}{name}{': ' + message if message else ''}\n{''.join(frames)}")
+        if exc.__cause__ is not None:
+            exc, link = exc.__cause__, "caused by "
+        elif not exc.__suppress_context__:
+            exc, link = exc.__context__, "while handling "
+        else:
+            exc = None
+    return "".join(parts)
 
 
 def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: Exception | None):
@@ -175,18 +224,20 @@ def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: E
 
 def _acquire(
     plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
-) -> tuple[_Call | None, bool]:
+) -> tuple[_Call | None, bool, list[concurrent.futures.Future[dict[str, Any]]]]:
     """The in-flight call for this range, or a new one on a daemon thread (True if new).
 
-    None when the plugin already has MAX_CALLS_PER_PLUGIN calls in flight for other ranges.
+    None when the plugin already has MAX_CALLS_PER_PLUGIN calls in flight for other
+    non-default ranges; the list then holds their futures, to wait for a slot.
     """
     with _inflight_lock:
         calls = _inflight.get(plugin.id, {})
         call = calls.get(key)
         if call is not None:
-            return call, False
-        if len(calls) >= MAX_CALLS_PER_PLUGIN:
-            return None, False
+            return call, False, []
+        others = [c.future for k, c in calls.items() if k != DEFAULT_RANGE]
+        if key != DEFAULT_RANGE and len(others) >= MAX_CALLS_PER_PLUGIN:
+            return None, False, others
         call = _Call(concurrent.futures.Future(), time.monotonic(), key)
         _inflight.setdefault(plugin.id, {})[key] = call
 
@@ -207,7 +258,15 @@ def _acquire(
         failed = PluginFailed(type(exc).__name__)
         failed.__cause__ = exc
         _finish(plugin.id, call, None, failed)
-    return call, True
+    return call, True, []
+
+
+def _wrap(future: concurrent.futures.Future[dict[str, Any]]) -> asyncio.Future[dict[str, Any]]:
+    wrapped = asyncio.wrap_future(future)
+    # Retrieve a result nobody awaits any more (a waiter timed out), or asyncio logs
+    # "Future exception was never retrieved".
+    wrapped.add_done_callback(lambda f: f.cancelled() or f.exception())
+    return wrapped
 
 
 class PluginInfo(BaseModel):
@@ -251,10 +310,19 @@ async def _summarise(
     plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
 ) -> SummaryOk | SummaryError:
     # Log lines here carry only plain strings: the loop must never wait on plugin code.
-    call, started = _acquire(plugin, key, window, settings)
-    if call is None:
-        logger.warning("summary still running for plugin %s (other ranges)", plugin.id)
-        return _error("busy")
+    give_up = time.monotonic() + SUMMARY_TIMEOUT_S
+    while True:
+        call, started, others = _acquire(plugin, key, window, settings)
+        if call is not None:
+            break
+        # Over the cap: wait for one of the other ranges' calls to end, up to our deadline.
+        remaining = give_up - time.monotonic()
+        if remaining <= 0:
+            logger.warning("summary still running for plugin %s (other ranges)", plugin.id)
+            return _error("busy")
+        await asyncio.wait(
+            [_wrap(f) for f in others], timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+        )
     done = call.future.done()
     if not (started or done) and time.monotonic() >= call.deadline():
         call.connections.interrupt()  # again, in case it started another query since
@@ -262,7 +330,7 @@ async def _summarise(
         return _error("busy")
     # Join the running call; shield it so one waiter's timeout or disconnect cancels
     # only that waiter. wrap_future also bridges a call started on another event loop.
-    waiter = asyncio.shield(asyncio.wrap_future(call.future))
+    waiter = asyncio.shield(_wrap(call.future))
     try:
         remaining = call.deadline() - time.monotonic()
         data = await asyncio.wait_for(waiter, None if done else remaining)

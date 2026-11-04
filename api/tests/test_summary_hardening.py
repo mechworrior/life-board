@@ -1,5 +1,7 @@
 """Summary output checks, read-only enforcement, WAL and logging."""
 
+import asyncio
+import gc
 import logging
 import os
 import sqlite3
@@ -10,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -121,11 +124,26 @@ def test_non_finite_decimal_is_invalid(value: str) -> None:
     assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
 
 
-def test_finite_decimal_is_ok() -> None:
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("12.50", 12.5), ("3", 3), ("3.000", 3), ("-0.25", -0.25), ("9007199254740991", 2**53 - 1)],
+)
+def test_finite_decimal_goes_out_as_a_number(value: str, expected: float) -> None:
+    # Numeric columns and SUM() give Decimals; a tile wants a number, not a string.
     async def num(_: DateRange) -> Summary:
-        return Summary(metrics={"x": Decimal("1.5")})
+        return Summary(metrics={"x": Decimal(value), "y": [{"z": Decimal(value)}]})
 
-    assert _result(FakePlugin("aa", handler=num))["summary"]["metrics"] == {"x": "1.5"}
+    metrics = _result(FakePlugin("aa", handler=num))["summary"]["metrics"]
+    assert metrics == {"x": expected, "y": [{"z": expected}]}
+    assert type(metrics["x"]) is type(expected)
+
+
+@pytest.mark.parametrize("value", ["1e20", "9007199254740992", "-9007199254740992"])
+def test_integral_decimal_beyond_js_safe_range_is_invalid(value: str) -> None:
+    async def num(_: DateRange) -> Summary:
+        return Summary(metrics={"x": {"y": Decimal(value)}})
+
+    assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
 
 
 def test_datetimes_go_out_in_utc() -> None:
@@ -401,3 +419,110 @@ def test_failure_after_the_deadline_is_logged(
             for r in caplog.records
         )
     )
+
+
+def _header(exc: BaseException) -> str:
+    return plugin_routes._describe(exc).split("\n", 1)[0]
+
+
+class _LoudStr(Exception):
+    def __str__(self) -> str:
+        raise AssertionError("__str__ called")
+
+
+class _LoudArgs(Exception):
+    @property
+    def args(self):  # type: ignore[override]
+        raise AssertionError("args read")
+
+
+class _LoudRepr:
+    def __repr__(self) -> str:
+        raise AssertionError("__repr__ called")
+
+    __str__ = __repr__
+
+
+@pytest.mark.parametrize(
+    ("exc", "header"),
+    [
+        (KeyError("boom"), "builtins.KeyError: 'boom'"),
+        (ValueError("late boom"), "builtins.ValueError: late boom"),
+        (ValueError("a", 2, 1.5), "builtins.ValueError: ('a', 2, 1.5)"),
+        (ValueError(), "builtins.ValueError"),
+        (_LoudStr("x"), f"{__name__}._LoudStr"),
+        (_LoudArgs("x"), f"{__name__}._LoudArgs"),
+        (ValueError(_LoudRepr()), "builtins.ValueError"),
+        (ValueError(10**5000), "builtins.ValueError"),
+    ],
+    ids=["key", "plain", "several", "empty", "own-str", "own-args", "object-arg", "huge-int"],
+)
+def test_log_quotes_the_message_only_when_it_is_safe(exc: BaseException, header: str) -> None:
+    assert _header(exc) == header
+
+
+def test_log_truncates_a_long_message() -> None:
+    header = _header(ValueError("x" * 100_000))
+    assert header.startswith("builtins.ValueError: xxx")
+    assert len(header) < 300
+
+
+def _raise_chained(how: str) -> BaseException:
+    try:
+        try:
+            raise KeyError("inner")
+        except KeyError as inner:
+            if how == "from":
+                raise ValueError("outer") from inner
+            if how == "from None":
+                raise ValueError("outer") from None
+            raise ValueError("outer")  # noqa: B904  (implicit context is what is tested)
+    except ValueError as outer:
+        return outer
+    raise AssertionError
+
+
+@pytest.mark.parametrize(
+    ("how", "chain"),
+    [
+        ("from", ["builtins.ValueError: outer", "caused by builtins.KeyError: 'inner'"]),
+        ("implicit", ["builtins.ValueError: outer", "while handling builtins.KeyError: 'inner'"]),
+        ("from None", ["builtins.ValueError: outer"]),
+    ],
+)
+def test_log_follows_cause_and_context(how: str, chain: list[str]) -> None:
+    text = plugin_routes._describe(_raise_chained(how))
+    assert [line for line in text.splitlines() if "builtins." in line] == chain
+
+
+def test_log_stops_at_a_context_cycle() -> None:
+    first, second = ValueError("a"), ValueError("b")
+    first.__context__, second.__context__ = second, first
+    assert plugin_routes._describe(first).count("builtins.ValueError") == 2
+
+
+def test_late_failure_leaves_no_unretrieved_future(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The loop outlives the request, as under uvicorn; the late exception is not "never retrieved".
+    async def late(_: DateRange) -> Summary:
+        time.sleep(0.3)
+        raise ValueError("late boom")
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.1)
+    app = create_app([FakePlugin("aa", handler=late)])
+    reported: list[str] = []
+
+    async def run() -> str:
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _loop, context: reported.append(context["message"])
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            kind = (await client.get("/api/summaries")).json()["results"]["aa"]["kind"]
+        while "aa" in plugin_routes._inflight:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)  # let the loop copy the late result into its future
+        gc.collect()
+        return kind
+
+    assert asyncio.run(run()) == "timeout"
+    assert reported == []
