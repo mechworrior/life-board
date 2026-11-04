@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi import FastAPI, Response
@@ -283,3 +283,61 @@ def test_expired_sessions_swept_on_create(tables: None) -> None:
         live = create_session(db)
     assert _session_rows() == 1
     assert _get_with_cookie(live) == 200
+
+
+@pytest.mark.parametrize("value", ["0", "true", "yes", "", "1 ", "11"])
+def test_csrf_header_must_be_exactly_1(value: str) -> None:
+    client = auth_client(create_app())
+    response = client.post("/api/anything", headers={"X-Lifeboard-CSRF": value})
+    assert response.status_code == 403, value
+    assert client.post("/api/anything", headers={"X-Lifeboard-CSRF": "1"}).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/healthx", "/api/health/x", "/api/health/", "/api/auth/logoutx", "/api/auth/login"],
+)
+def test_public_paths_match_exactly(path: str) -> None:
+    client = anon_client(create_app())
+    assert client.get(path).status_code == 401
+    assert client.post(path, headers={"X-Lifeboard-CSRF": "1"}).status_code == 401
+
+
+def test_session_constants() -> None:
+    assert timedelta(days=30) == auth.SESSION_MAX_AGE
+    assert timedelta(days=7) == auth.SESSION_IDLE
+    response = Response()
+    set_session_cookie(response, "tok.sig")
+    assert "max-age=2592000" in response.headers["set-cookie"].lower()
+
+
+def _freeze(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
+    monkeypatch.setattr(auth, "utcnow", lambda: now)
+
+
+def test_absolute_expiry_boundary(tables: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    t0 = utcnow()
+    _freeze(monkeypatch, t0)
+    with Session(get_engine()) as db:
+        value = create_session(db)
+        row = db.exec(select(CoreSession)).one()
+        assert row.expires_at == t0 + timedelta(days=30)
+        end = t0 + timedelta(days=30)
+        row.last_seen_at = end - timedelta(minutes=1)  # never idle in this test
+        db.add(row)
+        db.commit()
+        _freeze(monkeypatch, end - timedelta(microseconds=1))
+        assert resolve_session(db, value) is not None
+        _freeze(monkeypatch, end)
+        assert resolve_session(db, value) is None
+
+
+def test_idle_expiry_boundary(tables: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    t0 = utcnow()
+    _freeze(monkeypatch, t0)
+    with Session(get_engine()) as db:
+        alive, dead = create_session(db), create_session(db)
+        _freeze(monkeypatch, t0 + timedelta(days=7) - timedelta(microseconds=1))
+        assert resolve_session(db, alive) is not None
+        _freeze(monkeypatch, t0 + timedelta(days=7))
+        assert resolve_session(db, dead) is None

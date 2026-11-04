@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
+from lifeboard.core import auth_routes
 from lifeboard.core.auth import CSRF_HEADER, SESSION_COOKIE, b64url, hash_token
 from lifeboard.core.auth_models import (
     CoreAuthChallenge,
@@ -484,3 +485,59 @@ def test_expired_challenges_swept_on_begin(client: TestClient) -> None:
         db.commit()
     client.post("/api/auth/login/begin")
     assert _challenge_rows() == 1
+
+
+class RacingWebAuthn(FakeWebAuthn):
+    """Another finish claims the setup token while this one is verifying."""
+
+    def verify_registration(self, credential: Any, **kwargs: Any) -> Any:
+        with Session(get_engine()) as db:
+            for row in db.exec(select(CoreSetupToken)):
+                row.used_at = utcnow()
+                db.add(row)
+            db.commit()
+        return super().verify_registration(credential, **kwargs)
+
+
+def test_setup_token_claimed_concurrently_is_rejected(client: TestClient) -> None:
+    client.app.dependency_overrides[get_webauthn] = RacingWebAuthn  # type: ignore[attr-defined]
+    response = register(client, setup_token())
+    assert response.status_code == 403
+    with Session(get_engine()) as db:
+        assert db.exec(select(CoreCredential)).all() == []
+    assert client.cookies.get(SESSION_COOKIE) is None
+
+
+def test_duplicate_credential_is_409_and_keeps_the_token(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    token = setup_token()
+    response = register(client, token, "cred-1")
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Passkey already registered"}
+    with Session(get_engine()) as db:
+        row = db.exec(
+            select(CoreSetupToken).where(CoreSetupToken.token_hash == hash_token(token))
+        ).one()
+    assert row.used_at is None
+
+
+def test_challenge_ttl(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert timedelta(minutes=5) == auth_routes.CHALLENGE_TTL
+    assert register(client, setup_token()).status_code == 200
+    t0 = utcnow()
+    monkeypatch.setattr(auth_routes, "utcnow", lambda: t0)
+    flows = [client.post("/api/auth/login/begin").json() for _ in range(2)]
+    assert flows[0]["options"]["timeout"] == 300_000
+    with Session(get_engine()) as db:
+        rows = db.exec(select(CoreAuthChallenge)).all()
+    assert {r.expires_at for r in rows} == {t0 + timedelta(minutes=5)}
+    for count, flow, offset, expected in (
+        (1, flows[0], timedelta(minutes=5) - timedelta(microseconds=1), 200),
+        (2, flows[1], timedelta(minutes=5), 401),
+    ):
+        monkeypatch.setattr(auth_routes, "utcnow", lambda o=offset: t0 + o)
+        body = {
+            "flowId": flow["flowId"],
+            "credential": auth_credential(flow["options"]["challenge"], count),
+        }
+        assert client.post("/api/auth/login/finish", json=body).status_code == expected

@@ -8,6 +8,7 @@ from sqlmodel import Session
 from lifeboard.core.auth import SESSION_COOKIE, create_session
 from lifeboard.core.db import get_engine
 from lifeboard.core.mcp_auth import require_mcp_token
+from lifeboard.core.settings import Settings, get_settings
 from tests.conftest import TEST_MCP_TOKEN, TEST_SESSION_SECRET
 
 
@@ -53,3 +54,19 @@ def test_session_cookie_alone_rejected(client: TestClient, tables: None) -> None
     response = client.get("/mcp")
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_empty_configured_token_rejects_empty_bearer() -> None:
+    # Startup refuses an empty MCP_TOKEN; this guards the check itself if that is ever bypassed.
+    app = FastAPI()
+
+    @app.get("/mcp")
+    def mcp(_: Annotated[None, Depends(require_mcp_token)]) -> dict[str, bool]:
+        return {"ok": True}
+
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        session_secret=TEST_SESSION_SECRET, mcp_token=""
+    )
+    client = TestClient(app, base_url="https://testserver")
+    for header in ("Bearer ", "Bearer", "bearer  "):
+        assert client.get("/mcp", headers={"Authorization": header}).status_code == 401, header
