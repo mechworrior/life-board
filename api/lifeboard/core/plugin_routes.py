@@ -49,8 +49,10 @@ class _Call:
         return self.started + SUMMARY_TIMEOUT_S
 
 
-# Calls one plugin may have in flight at once, each for a different range.
+# Calls one plugin may have in flight at once for ranges other than the default, each for a
+# different range. The default range (what the dashboard asks for) always has its own slot.
 MAX_CALLS_PER_PLUGIN = 2
+DEFAULT_RANGE: _Key = (None, None)
 
 # Plugin id -> range -> the summary call still running for it.
 _inflight: dict[str, dict[_Key, _Call]] = {}
@@ -189,18 +191,20 @@ def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: E
 
 def _acquire(
     plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
-) -> tuple[_Call | None, bool]:
+) -> tuple[_Call | None, bool, list[concurrent.futures.Future[dict[str, Any]]]]:
     """The in-flight call for this range, or a new one on a daemon thread (True if new).
 
-    None when the plugin already has MAX_CALLS_PER_PLUGIN calls in flight for other ranges.
+    None when the plugin already has MAX_CALLS_PER_PLUGIN calls in flight for other
+    non-default ranges; the list then holds their futures, to wait for a slot.
     """
     with _inflight_lock:
         calls = _inflight.get(plugin.id, {})
         call = calls.get(key)
         if call is not None:
-            return call, False
-        if len(calls) >= MAX_CALLS_PER_PLUGIN:
-            return None, False
+            return call, False, []
+        others = [c.future for k, c in calls.items() if k != DEFAULT_RANGE]
+        if key != DEFAULT_RANGE and len(others) >= MAX_CALLS_PER_PLUGIN:
+            return None, False, others
         call = _Call(concurrent.futures.Future(), time.monotonic(), key)
         _inflight.setdefault(plugin.id, {})[key] = call
 
@@ -221,7 +225,15 @@ def _acquire(
         failed = PluginFailed(type(exc).__name__)
         failed.__cause__ = exc
         _finish(plugin.id, call, None, failed)
-    return call, True
+    return call, True, []
+
+
+def _wrap(future: concurrent.futures.Future[dict[str, Any]]) -> asyncio.Future[dict[str, Any]]:
+    wrapped = asyncio.wrap_future(future)
+    # Retrieve a result nobody awaits any more (a waiter timed out), or asyncio logs
+    # "Future exception was never retrieved".
+    wrapped.add_done_callback(lambda f: f.cancelled() or f.exception())
+    return wrapped
 
 
 class PluginInfo(BaseModel):
@@ -265,10 +277,19 @@ async def _summarise(
     plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
 ) -> SummaryOk | SummaryError:
     # Log lines here carry only plain strings: the loop must never wait on plugin code.
-    call, started = _acquire(plugin, key, window, settings)
-    if call is None:
-        logger.warning("summary still running for plugin %s (other ranges)", plugin.id)
-        return _error("busy")
+    give_up = time.monotonic() + SUMMARY_TIMEOUT_S
+    while True:
+        call, started, others = _acquire(plugin, key, window, settings)
+        if call is not None:
+            break
+        # Over the cap: wait for one of the other ranges' calls to end, up to our deadline.
+        remaining = give_up - time.monotonic()
+        if remaining <= 0:
+            logger.warning("summary still running for plugin %s (other ranges)", plugin.id)
+            return _error("busy")
+        await asyncio.wait(
+            [_wrap(f) for f in others], timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+        )
     done = call.future.done()
     if not (started or done) and time.monotonic() >= call.deadline():
         call.connections.interrupt()  # again, in case it started another query since
@@ -276,7 +297,7 @@ async def _summarise(
         return _error("busy")
     # Join the running call; shield it so one waiter's timeout or disconnect cancels
     # only that waiter. wrap_future also bridges a call started on another event loop.
-    waiter = asyncio.shield(asyncio.wrap_future(call.future))
+    waiter = asyncio.shield(_wrap(call.future))
     try:
         remaining = call.deadline() - time.monotonic()
         data = await asyncio.wait_for(waiter, None if done else remaining)

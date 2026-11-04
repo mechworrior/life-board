@@ -33,11 +33,14 @@ WAL mode, so a slow summary never blocks writers.
 Each call runs on its own daemon thread with its own event loop and a copy of the request's
 context vars, under a deadline (`SUMMARY_TIMEOUT_S`, 5s from when the call started). A
 request that arrives while a call is running for the same range (every request without
-`start`/`end` counts as the same range) waits for it and shares its result. A plugin runs at
-most two calls at once (`MAX_CALLS_PER_PLUGIN`), each for a different range; a request for a
-third range reports `busy` at once. The shell only ever asks for the default range. After the
-deadline the response reports `timeout` and the thread is abandoned, not killed; until it
-ends, further requests for that range report `busy`, and it still counts against the cap.
+`start`/`end` counts as the same range) waits for it and shares its result. The default
+range, which is all the shell asks for, always gets a call. Other ranges share at most two
+calls in flight per plugin (`MAX_CALLS_PER_PLUGIN`), each for a different range; a request for
+a third waits until one of them ends, and reports `busy` if none ends within its own deadline
+(`SUMMARY_TIMEOUT_S` from when the request arrived). Its call then gets the full deadline, so
+such a request can take up to twice `SUMMARY_TIMEOUT_S`. After the deadline the response
+reports `timeout` and the thread is abandoned, not killed; until it ends, further requests
+for that range report `busy`, and it still counts against the cap.
 At the deadline its running SQL statements are interrupted (a reader left open would pin the
 WAL), so a query in progress then raises and the call ends as `failed`, logged as late.
 Never block forever or rely on cancellation to stop you. Any exception from `summary()`, including `SystemExit` and

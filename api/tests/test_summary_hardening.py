@@ -1,5 +1,7 @@
 """Summary output checks, read-only enforcement, WAL and logging."""
 
+import asyncio
+import gc
 import logging
 import os
 import sqlite3
@@ -10,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -416,3 +419,30 @@ def test_failure_after_the_deadline_is_logged(
             for r in caplog.records
         )
     )
+
+
+def test_late_failure_leaves_no_unretrieved_future(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The loop outlives the request, as under uvicorn; the late exception is not "never retrieved".
+    async def late(_: DateRange) -> Summary:
+        time.sleep(0.3)
+        raise ValueError("late boom")
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.1)
+    app = create_app([FakePlugin("aa", handler=late)])
+    reported: list[str] = []
+
+    async def run() -> str:
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _loop, context: reported.append(context["message"])
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            kind = (await client.get("/api/summaries")).json()["results"]["aa"]["kind"]
+        while "aa" in plugin_routes._inflight:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)  # let the loop copy the late result into its future
+        gc.collect()
+        return kind
+
+    assert asyncio.run(run()) == "timeout"
+    assert reported == []

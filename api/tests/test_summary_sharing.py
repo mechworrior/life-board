@@ -202,16 +202,70 @@ def test_two_ranges_run_concurrently(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(calls) == 2
 
 
-def test_third_range_is_busy_while_two_are_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_third_range_waits_for_a_slot(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.8)
     app = create_app([FakePlugin("aa", handler=_slow(0.5, calls))])
-    two = _ranges(3)
-    # Same-range requests still share their call; the third range is over the cap.
-    kinds = asyncio.run(_get_ranges(app, [two[0], two[1], two[0], two[1], two[2]]))
-    assert kinds == ["ok", "ok", "ok", "ok", "busy"]
-    assert len(calls) == 2
-    assert asyncio.run(_get_ranges(app, [two[2]])) == ["ok"]
+    three = _ranges(3)
+    # Same-range requests still share their call; the third range starts when one ends.
+    started = time.monotonic()
+    kinds = asyncio.run(_get_ranges(app, [three[0], three[1], three[0], three[1], three[2]]))
+    assert kinds == ["ok"] * 5
+    assert len(calls) == 3
+    assert 0.9 < time.monotonic() - started < 1.6
+
+
+def test_many_ranges_of_a_quick_plugin_are_all_ok() -> None:
+    app = create_app([FakePlugin("aa")])
+    assert asyncio.run(_get_ranges(app, _ranges(4))) == ["ok"] * 4
+
+
+def _two_hung_ranges(app, gate: threading.Event) -> list[threading.Thread]:
+    def hit(params: dict[str, str]) -> None:
+        TestClient(app).get("/api/summaries", params=params)
+
+    threads = [threading.Thread(target=hit, args=(p,), daemon=True) for p in _ranges(2)]
+    for t in threads:
+        t.start()
+    deadline = time.monotonic() + 3
+    while len(plugin_routes._inflight.get("aa", {})) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(plugin_routes._inflight["aa"]) == 2
+    return threads
+
+
+def test_default_range_is_not_held_up_by_other_ranges(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    async def hang_unless_default(range: DateRange) -> Summary:
+        if range.start.isoformat().startswith("2026-01-0"):
+            gate.wait()
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.5)
+    app = create_app([FakePlugin("aa", handler=hang_unless_default)])
+    _two_hung_ranges(app, gate)
+    started = time.monotonic()
+    assert TestClient(app).get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
+    assert time.monotonic() - started < 0.3
+
+
+def test_range_over_the_cap_is_busy_at_its_deadline(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    async def hang(_: DateRange) -> Summary:
+        gate.wait()
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.5)
+    app = create_app([FakePlugin("aa", handler=hang)])
+    _two_hung_ranges(app, gate)
+    third = {"start": "2026-03-01T00:00:00Z", "end": "2026-04-01T00:00:00Z"}
+    started = time.monotonic()
+    result = TestClient(app).get("/api/summaries", params=third).json()["results"]["aa"]
+    elapsed = time.monotonic() - started
+    assert result["kind"] == "busy"
+    assert 0.45 < elapsed < 0.9
 
 
 def test_cancelled_waiter_does_not_cancel_the_shared_call() -> None:
