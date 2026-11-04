@@ -169,6 +169,23 @@ it("phone home renders tiles, quick actions and tabs; the action opens its Sheet
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
+it("closing a quick-action Sheet refetches the summaries", async () => {
+  stubApi();
+  renderApp();
+  await screen.findByText("Pings");
+  const summaryCalls = () =>
+    fetchMock.mock.calls.filter(
+      ([req]) => new URL((req as Request).url).pathname === "/api/summaries",
+    ).length;
+  const before = summaryCalls();
+
+  fireEvent.click(screen.getByRole("button", { name: "Dummy: Send ping" }));
+  await screen.findByRole("dialog", { name: "Dummy · Send ping" });
+  expect(summaryCalls()).toBe(before);
+  fireEvent.keyDown(document, { key: "Escape" });
+  await vi.waitFor(() => expect(summaryCalls()).toBe(before + 1));
+});
+
 it("desktop home shows the badge count and attention list; the quick item opens the Sheet", async () => {
   stubApi();
   renderApp({ desktop: true });

@@ -24,10 +24,22 @@ export interface CheckOwnedParams {
 // Created per call so the current global fetch is used.
 const api = () => createApiClient(window.location.origin);
 
-function unwrap<T>(res: { data?: T; error?: unknown }): T {
-  if (res.data === undefined) {
-    throw new Error(`Request failed: ${JSON.stringify(res.error ?? null)}`);
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    detail: unknown,
+  ) {
+    super(`Request failed: ${JSON.stringify(detail ?? null)}`);
   }
+}
+
+// A 422 from /lookup or /check-owned means the ISBN (or the input) was rejected.
+export const isInvalidInput = (e: unknown) =>
+  e instanceof ApiError && e.status === 422;
+
+function unwrap<T>(res: { data?: T; error?: unknown; response: Response }): T {
+  if (res.data === undefined)
+    throw new ApiError(res.response.status, res.error);
   return res.data;
 }
 
@@ -85,7 +97,12 @@ export function useSaveItem() {
           body,
         }),
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["library"] }),
+    onSuccess: () =>
+      Promise.all(
+        ["items", "item", "check-owned"].map((key) =>
+          qc.invalidateQueries({ queryKey: ["library", key] }),
+        ),
+      ),
   });
 }
 

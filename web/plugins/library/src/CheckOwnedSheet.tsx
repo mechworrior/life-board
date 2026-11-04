@@ -1,11 +1,18 @@
 import { useState } from "react";
-import { type CheckOwnedParams, useCheckOwned } from "./api";
-import { display, normalizeIsbn, VERDICT_LABEL } from "./lib";
+import { type CheckOwnedParams, isInvalidInput, useCheckOwned } from "./api";
+import {
+  BAD_CHECK_DIGIT,
+  display,
+  looksLikeIsbn,
+  normalizeIsbn,
+  VERDICT_LABEL,
+} from "./lib";
 import { inputCls, itemTitle, primaryBtn, StatusChip, seriesText } from "./ui";
 
 export default function CheckOwnedSheet() {
   const [text, setText] = useState("");
   const [params, setParams] = useState<CheckOwnedParams | null>(null);
+  const [badIsbn, setBadIsbn] = useState(false);
   const result = useCheckOwned(params);
 
   function submit(e: React.FormEvent) {
@@ -13,6 +20,11 @@ export default function CheckOwnedSheet() {
     const value = text.trim();
     if (!value) return;
     const isbn = normalizeIsbn(value);
+    setBadIsbn(!isbn && looksLikeIsbn(value));
+    if (!isbn && looksLikeIsbn(value)) {
+      setParams(null);
+      return;
+    }
     setParams(isbn ? { isbn } : { title: value });
   }
 
@@ -32,8 +44,15 @@ export default function CheckOwnedSheet() {
         </button>
       </form>
       {params && result.isFetching && <p>Checking...</p>}
+      {badIsbn && <p role="alert">{BAD_CHECK_DIGIT}</p>}
       {params && result.isError && (
-        <p role="alert">Could not check your library.</p>
+        <p role="alert">
+          {isInvalidInput(result.error)
+            ? params.isbn
+              ? BAD_CHECK_DIGIT
+              : "Enter a title or ISBN to check."
+            : "Could not check your library."}
+        </p>
       )}
       {params && result.data && !result.isFetching && (
         <div className="space-y-2">

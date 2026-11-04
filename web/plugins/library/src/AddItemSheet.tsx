@@ -1,7 +1,9 @@
 import type { LibraryItemIn } from "@lifeboard/api-client";
 import { useState } from "react";
-import { useCheckOwned, useLookup, useSaveItem } from "./api";
+import { isInvalidInput, useCheckOwned, useLookup, useSaveItem } from "./api";
 import {
+  BAD_CHECK_DIGIT,
+  looksLikeIsbn,
   normalizeIsbn,
   orNull,
   parseCreators,
@@ -35,7 +37,7 @@ const EMPTY = {
 export default function AddItemSheet() {
   const [phase, setPhase] = useState<Phase>("isbn");
   const [raw, setRaw] = useState("");
-  const [isbnError, setIsbnError] = useState(false);
+  const [isbnError, setIsbnError] = useState("");
   const [isbn, setIsbn] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY);
   const [status, setStatus] = useState<Status>("owned");
@@ -46,6 +48,7 @@ export default function AddItemSheet() {
   const save = useSaveItem();
 
   const checking = isbn !== null && (lookup.isPending || owned.isPending);
+  const rejected = isInvalidInput(lookup.error) || isInvalidInput(owned.error);
   const lookupStatus = lookup.isError ? "unavailable" : lookup.data?.status;
   const hints = lookup.data?.fields;
   const verdict = owned.data?.verdict;
@@ -53,15 +56,20 @@ export default function AddItemSheet() {
   function submitIsbn(e: React.FormEvent) {
     e.preventDefault();
     const n = normalizeIsbn(raw);
-    setIsbnError(n === null);
-    if (n === null) return;
+    if (n === null) {
+      setIsbnError(
+        looksLikeIsbn(raw) ? BAD_CHECK_DIGIT : "Enter a 10 or 13 digit ISBN.",
+      );
+      return;
+    }
+    setIsbnError("");
     setIsbn(n);
     setPhase("review");
   }
 
   function skipIsbn() {
     setIsbn(null);
-    setIsbnError(false);
+    setIsbnError("");
     setPhase("review");
   }
 
@@ -139,7 +147,7 @@ export default function AddItemSheet() {
         </label>
         {isbnError && (
           <p role="alert" className="text-sm text-red-700">
-            Enter a 10 or 13 digit ISBN.
+            {isbnError}
           </p>
         )}
         <div className="flex items-center gap-4">
@@ -161,14 +169,26 @@ export default function AddItemSheet() {
   if (checking) return <p>Looking up...</p>;
 
   const field = (name: keyof typeof EMPTY, label: string, hint?: string) => (
-    <label className="block space-y-1 text-sm">
+    <label htmlFor={`add-${name}`} className="block space-y-1 text-sm">
       <span>{label}</span>
-      <input
-        className={inputCls}
-        value={form[name]}
-        placeholder={hint ?? ""}
-        onChange={(e) => setForm({ ...form, [name]: e.target.value })}
-      />
+      {name === "creators" ? (
+        <textarea
+          id={`add-${name}`}
+          className={inputCls}
+          rows={3}
+          value={form[name]}
+          placeholder={hint ?? ""}
+          onChange={(e) => setForm({ ...form, [name]: e.target.value })}
+        />
+      ) : (
+        <input
+          id={`add-${name}`}
+          className={inputCls}
+          value={form[name]}
+          placeholder={hint ?? ""}
+          onChange={(e) => setForm({ ...form, [name]: e.target.value })}
+        />
+      )}
     </label>
   );
 
@@ -182,12 +202,22 @@ export default function AddItemSheet() {
           {DUPLICATE_TEXT[verdict]}
         </p>
       )}
+      {rejected && (
+        <p role="alert" className="text-sm text-red-700">
+          {BAD_CHECK_DIGIT}
+        </p>
+      )}
+      {owned.isError && !rejected && (
+        <p role="alert" className="text-sm">
+          Couldn't check for duplicates.
+        </p>
+      )}
       {isbn && lookupStatus === "not_found" && (
         <p className="text-sm">
           NDL has no record of this ISBN. Enter the details manually.
         </p>
       )}
-      {isbn && lookupStatus === "unavailable" && (
+      {isbn && lookupStatus === "unavailable" && !rejected && (
         <p className="text-sm">
           NDL lookup is unavailable right now. Enter the details manually; they
           can be filled in later.
@@ -202,7 +232,7 @@ export default function AddItemSheet() {
       {field(
         "creators",
         "Creators",
-        hints?.creators.map((c) => c.name).join(", ") || undefined,
+        hints?.creators.map((c) => c.name).join("\n") || undefined,
       )}
       <label className="block space-y-1 text-sm">
         <span>Status</span>

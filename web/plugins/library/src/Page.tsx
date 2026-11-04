@@ -184,7 +184,7 @@ export default function Page() {
           className="fixed inset-y-0 right-0 z-40 w-full max-w-md overflow-y-auto border-l bg-background p-4 shadow-lg"
         >
           <ItemDetail
-            key={`${selected.id}:${selected.updated_at}`}
+            key={selected.id}
             item={selected}
             onClose={() => setSelected(null)}
             onSaved={setSelected}

@@ -12,7 +12,13 @@ import CheckOwnedSheet from "./CheckOwnedSheet";
 import MobilePage from "./MobilePage";
 import Page from "./Page";
 import { Tile } from "./Tile";
-import { type Call, makeItem, mockApi, renderWithQuery } from "./test-utils";
+import {
+  type Call,
+  echoPut,
+  makeItem,
+  mockApi,
+  renderWithQuery,
+} from "./test-utils";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
@@ -56,7 +62,7 @@ function listHandler(items = [makeItem({ title: "Berserk" })]) {
     if (c.path === "/api/library/collections")
       return { collections: [{ id: "c1", name: "Manga" }] };
     if (c.path === "/api/library/items" && c.method === "GET") return { items };
-    return makeItem({ title: "Berserk" });
+    return c.method === "PUT" ? echoPut(c) : makeItem({ title: "Berserk" });
   };
 }
 
@@ -193,7 +199,7 @@ function addHandler(lookup: unknown, verdict = "not_found") {
   return (c: Call) => {
     if (c.path === "/api/library/lookup") return lookup;
     if (c.path === "/api/library/check-owned") return { verdict, items: [] };
-    return makeItem();
+    return c.method === "PUT" ? echoPut(c) : makeItem();
   };
 }
 
@@ -254,7 +260,7 @@ it("AddItemSheet allows manual entry when NDL has no record", async () => {
     target: { value: "Typed" },
   });
   fireEvent.change(screen.getByLabelText("Creators"), {
-    target: { value: "A, B" },
+    target: { value: "A\nB" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText(/Saved: Typed/);
@@ -265,7 +271,7 @@ it("AddItemSheet allows manual entry when NDL has no record", async () => {
 });
 
 it("AddItemSheet works with no ISBN", async () => {
-  const calls = mockApi(() => makeItem());
+  const calls = mockApi((c) => echoPut(c));
   renderWithQuery(<AddItemSheet />);
   fireEvent.click(screen.getByRole("button", { name: "No ISBN" }));
   fireEvent.change(screen.getByLabelText("Title"), {
@@ -283,6 +289,67 @@ it("AddItemSheet rejects an invalid ISBN without calling the API", async () => {
   await enterIsbn("nope");
   expect(screen.getByRole("alert")).toHaveTextContent("10 or 13 digit");
   expect(calls).toHaveLength(0);
+});
+
+it("AddItemSheet rejects a bad check digit without calling the API", async () => {
+  const calls = mockApi(() => ({}));
+  renderWithQuery(<AddItemSheet />);
+  await enterIsbn("978-4-08-882000-3");
+  expect(screen.getByRole("alert")).toHaveTextContent("check digit");
+  expect(calls).toHaveLength(0);
+});
+
+it("AddItemSheet shows an invalid-ISBN message when the server answers 422", async () => {
+  mockApi((c) =>
+    c.path === "/api/library/lookup" || c.path === "/api/library/check-owned"
+      ? Response.json({ detail: "invalid ISBN" }, { status: 422 })
+      : {},
+  );
+  renderWithQuery(<AddItemSheet />);
+  await enterIsbn();
+  expect(await screen.findByRole("alert")).toHaveTextContent("check digit");
+  expect(screen.queryByText(/unavailable/)).not.toBeInTheDocument();
+});
+
+it("AddItemSheet says when the duplicate check fails", async () => {
+  mockApi((c) =>
+    c.path === "/api/library/check-owned"
+      ? Response.json({}, { status: 500 })
+      : addHandler(found)(c),
+  );
+  renderWithQuery(<AddItemSheet />);
+  await enterIsbn();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Couldn't check for duplicates.",
+  );
+});
+
+it("AddItemSheet keeps one creator per line, even with commas", async () => {
+  const calls = mockApi((c) => addHandler(found)(c));
+  renderWithQuery(<AddItemSheet />);
+  await enterIsbn();
+  fireEvent.change(await screen.findByLabelText("Creators"), {
+    target: { value: "Last, First\nB" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText(/Saved:/);
+  expect(lastPut(calls).body?.creators).toEqual([
+    { name: "Last, First" },
+    { name: "B" },
+  ]);
+});
+
+it("saving does not refetch the lookup", async () => {
+  const calls = mockApi((c) => addHandler(found)(c));
+  renderWithQuery(<AddItemSheet />);
+  await enterIsbn();
+  fireEvent.change(await screen.findByLabelText("Title"), {
+    target: { value: "T" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText(/Saved:/);
+  const count = (path: string) => calls.filter((c) => c.path === path).length;
+  expect(count("/api/library/lookup")).toBe(1);
 });
 
 async function check(value: string, verdict = "owned") {
@@ -316,5 +383,117 @@ it("CheckOwnedSheet sends title otherwise", async () => {
   expect(calls[0]?.query.get("isbn")).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent(
     "You own a different edition",
+  );
+});
+
+it("CheckOwnedSheet rejects a bad check digit without calling the API", () => {
+  const calls = mockApi(() => ({}));
+  renderWithQuery(<CheckOwnedSheet />);
+  fireEvent.change(screen.getByLabelText("ISBN or title"), {
+    target: { value: "9784088820003" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Check" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("check digit");
+  expect(calls).toHaveLength(0);
+});
+
+it("CheckOwnedSheet shows an invalid-ISBN message on a 422", async () => {
+  mockApi(() => Response.json({ detail: "invalid ISBN" }, { status: 422 }));
+  renderWithQuery(<CheckOwnedSheet />);
+  fireEvent.change(screen.getByLabelText("ISBN or title"), {
+    target: { value: "9784088820002" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Check" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("check digit");
+});
+
+async function openDetail(item = makeItem({ title: "Berserk" })) {
+  const calls = mockApi(listHandler([item]));
+  renderWithQuery(<Page />);
+  fireEvent.click(await screen.findByText(item.title ?? "(untitled)"));
+  await screen.findByLabelText("Location");
+  return { calls, item };
+}
+
+it("detail shows Saved when the server returns a newer updated_at", async () => {
+  await openDetail();
+  fireEvent.change(screen.getByLabelText("Location"), {
+    target: { value: "Shelf 2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+  expect(screen.getByLabelText("Location")).toHaveValue("Shelf 2");
+});
+
+it("detail sends an updated_at after the item's even with a slow clock", async () => {
+  const future = "2999-01-01T00:00:00.000Z";
+  const { calls } = await openDetail(
+    makeItem({ title: "Berserk", updated_at: future }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("status");
+  expect(lastPut(calls).body?.updated_at).toBe("2999-01-01T00:00:00.001Z");
+});
+
+const KEPT = /newer change from another device was kept/;
+
+it("detail alerts and shows the server's values when a save was not kept", async () => {
+  const item = makeItem({ title: "Berserk", location: "Hall" });
+  const calls = mockApi((c) => {
+    if (c.method === "PUT") return item; // the server kept its row
+    return listHandler([item])(c);
+  });
+  renderWithQuery(<Page />);
+  fireEvent.click(await screen.findByText("Berserk"));
+  fireEvent.change(await screen.findByLabelText("Location"), {
+    target: { value: "Shelf 2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(KEPT);
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Location")).toHaveValue("Hall");
+  expect(puts(calls)).toHaveLength(1);
+});
+
+it("detail stays open with an alert when a delete was not kept", async () => {
+  const item = makeItem({ title: "Berserk" });
+  mockApi((c) => (c.method === "PUT" ? item : listHandler([item])(c)));
+  renderWithQuery(<Page />);
+  fireEvent.click(await screen.findByText("Berserk"));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(KEPT);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+});
+
+it("detail edits creators one per line and keeps readings and roles", async () => {
+  const creators = [
+    { name: "Last, First", yomi: "ラスト ファースト", role: "著" },
+    { name: "B", yomi: "ビー" },
+  ];
+  const { calls } = await openDetail(makeItem({ title: "Berserk", creators }));
+  const box = screen.getByLabelText("Creators");
+  expect(box).toHaveValue("Last, First\nB");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("status");
+  expect(lastPut(calls).body?.creators).toEqual(creators);
+  fireEvent.change(screen.getByLabelText("Creators"), {
+    target: { value: "Last, First\nNew" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts(calls)).toHaveLength(2));
+  expect(lastPut(calls).body?.creators).toEqual([creators[0], { name: "New" }]);
+});
+
+it("detail shows looked-up creators one per line as the placeholder", async () => {
+  await openDetail(
+    makeItem({
+      title: "Berserk",
+      metadata: { creators: [{ name: "Last, First" }, { name: "B" }] },
+    }),
+  );
+  expect(screen.getByLabelText(/Creators/)).toHaveAttribute(
+    "placeholder",
+    "Last, First\nB",
   );
 });

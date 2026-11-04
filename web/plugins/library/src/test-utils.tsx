@@ -26,9 +26,18 @@ export function mockApi(handler: Handler) {
       body: req.method === "PUT" ? await req.clone().json() : undefined,
     };
     calls.push(call);
-    return Response.json(handler(call) ?? {});
+    const out = handler(call);
+    return out instanceof Response ? out : Response.json(out ?? {});
   }) as unknown as typeof fetch;
   return calls;
+}
+
+// What the real server returns for a PUT that wins: the body, echoed back.
+export function echoPut(c: Call): LibraryItemOut {
+  return makeItem({
+    ...(c.body as Partial<LibraryItemOut>),
+    id: c.path.split("/").pop() as string,
+  });
 }
 
 export function renderWithQuery(ui: ReactElement) {

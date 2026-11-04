@@ -62,22 +62,67 @@ export function display(item: LibraryItemOut, field: DisplayField): Shown {
   return { value: looked, fromLookup: looked !== "" };
 }
 
-// Digits only; accepts ISBN-10 (trailing X) or ISBN-13, else null.
-export function normalizeIsbn(raw: string): string | null {
-  const s = raw.replace(/[\s-]/g, "").toUpperCase();
-  return /^(\d{13}|\d{9}[\dX])$/.test(s) ? s : null;
+export const BAD_CHECK_DIGIT = "Check the ISBN; the check digit doesn't match.";
+
+function isbnDigits(raw: string): string {
+  return raw
+    .normalize("NFKC")
+    .replace(/[\s\-‐-―−]/g, "")
+    .toUpperCase();
 }
 
-export function parseCreators(text: string): Creator[] {
+// True for a 10 or 13 character ISBN shape, whatever its check digit.
+export const looksLikeIsbn = (raw: string) =>
+  /^(\d{13}|\d{9}[\dX])$/.test(isbnDigits(raw));
+
+function isbn13Check(first12: string): string {
+  let total = 0;
+  for (let i = 0; i < 12; i++) {
+    total += Number(first12[i]) * (i % 2 === 0 ? 1 : 3);
+  }
+  return String((10 - (total % 10)) % 10);
+}
+
+// A valid ISBN-13 for a valid ISBN-10 or ISBN-13 (check digit verified), else
+// null; mirrors the server's normalize_isbn.
+export function normalizeIsbn(raw: string): string | null {
+  const s = isbnDigits(raw);
+  if (!looksLikeIsbn(raw)) return null;
+  if (s.length === 13) return isbn13Check(s.slice(0, 12)) === s[12] ? s : null;
+  let total = 0;
+  for (let i = 0; i < 9; i++) total += (10 - i) * Number(s[i]);
+  total += s[9] === "X" ? 10 : Number(s[9]);
+  if (total % 11 !== 0) return null;
+  return `978${s.slice(0, 9)}${isbn13Check(`978${s.slice(0, 9)}`)}`;
+}
+
+// One creator per line; a line naming an existing creator keeps its reading
+// and role.
+export function parseCreators(
+  text: string,
+  existing: Creator[] = [],
+): Creator[] {
   return text
-    .split(/[,、]/)
+    .split(/\r?\n/)
     .map((n) => n.trim())
     .filter(Boolean)
-    .map((name) => ({ name }));
+    .map((name) => existing.find((c) => c.name === name) ?? { name });
 }
 
 export const creatorsText = (list: Creator[]) =>
-  list.map((c) => c.name).join(", ");
+  list.map((c) => c.name).join("\n");
+
+export const lookedUpCreators = (item: LibraryItemOut) =>
+  names(item.metadata?.creators);
+
+// updated_at for an edit: now, but always after the item's stored one, so a
+// slow device clock can't make the server keep the old row.
+export function nextUpdatedAt(previous: string): string {
+  return new Date(Math.max(Date.now(), Date.parse(previous) + 1)).toISOString();
+}
+
+export const sameInstant = (a: string, b: string) =>
+  Date.parse(a) === Date.parse(b);
 
 export const orNull = (s: string): string | null =>
   s.trim() === "" ? null : s.trim();
@@ -107,6 +152,6 @@ export function toInput(
     created_at: item.created_at,
     deleted_at: item.deleted_at,
     ...changes,
-    updated_at: new Date().toISOString(),
+    updated_at: nextUpdatedAt(item.updated_at),
   };
 }

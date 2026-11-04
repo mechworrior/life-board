@@ -5,11 +5,13 @@ import {
   creatorsText,
   type DisplayField,
   display,
+  lookedUpCreators,
   orNull,
   parseCreators,
   STATUS_LABEL,
   STATUSES,
   type Status,
+  sameInstant,
   toInput,
 } from "./lib";
 import { inputCls, itemTitle, primaryBtn, secondaryBtn } from "./ui";
@@ -30,6 +32,12 @@ function myValue(item: LibraryItemOut, field: DisplayField): string {
     : (item[field] ?? "");
 }
 
+function textOf(item: LibraryItemOut): Record<string, string> {
+  return Object.fromEntries(
+    TEXT_FIELDS.map(({ field }) => [field, myValue(item, field)]),
+  );
+}
+
 // Detail + edit form shared by the desktop drawer and the mobile panel.
 export function ItemDetail({
   item,
@@ -42,48 +50,57 @@ export function ItemDetail({
 }) {
   const save = useSaveItem();
   const collections = useCollections();
-  const [text, setText] = useState(() =>
-    Object.fromEntries(
-      TEXT_FIELDS.map(({ field }) => [field, myValue(item, field)]),
-    ),
-  );
+  const [text, setText] = useState(() => textOf(item));
   const [status, setStatus] = useState(item.status);
   const [location, setLocation] = useState(item.location ?? "");
   const [lentTo, setLentTo] = useState(item.lent_to ?? "");
   const [notes, setNotes] = useState(item.notes ?? "");
   const [collectionIds, setCollectionIds] = useState(item.collection_ids);
   const [saved, setSaved] = useState(false);
+  const [reverted, setReverted] = useState(false);
+
+  // Show the server's row (what a save returns), whatever was typed.
+  function load(from: LibraryItemOut) {
+    setText(textOf(from));
+    setStatus(from.status);
+    setLocation(from.location ?? "");
+    setLentTo(from.lent_to ?? "");
+    setNotes(from.notes ?? "");
+    setCollectionIds(from.collection_ids);
+  }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     setSaved(false);
+    setReverted(false);
     const mine = (f: DisplayField) => orNull(text[f] ?? "");
     const creators =
       text.creators === myValue(item, "creators")
         ? item.creators // unchanged: keep readings and roles
-        : parseCreators(text.creators ?? "");
+        : parseCreators(text.creators ?? "", item.creators);
+    const body = toInput(item, {
+      title: mine("title"),
+      subtitle: mine("subtitle"),
+      title_yomi: mine("title_yomi"),
+      series: mine("series"),
+      series_index: mine("series_index"),
+      edition: mine("edition"),
+      creators,
+      status: status as Status,
+      location: orNull(location),
+      lent_to: orNull(lentTo),
+      notes: orNull(notes),
+      collection_ids: collectionIds,
+    });
     save.mutate(
-      {
-        id: item.id,
-        body: toInput(item, {
-          title: mine("title"),
-          subtitle: mine("subtitle"),
-          title_yomi: mine("title_yomi"),
-          series: mine("series"),
-          series_index: mine("series_index"),
-          edition: mine("edition"),
-          creators,
-          status: status as Status,
-          location: orNull(location),
-          lent_to: orNull(lentTo),
-          notes: orNull(notes),
-          collection_ids: collectionIds,
-        }),
-      },
+      { id: item.id, body },
       {
         onSuccess: (out) => {
-          setSaved(true);
+          load(out);
           onSaved(out);
+          // The server keeps its row when ours is not newer.
+          if (sameInstant(out.updated_at, body.updated_at)) setSaved(true);
+          else setReverted(true);
         },
       },
     );
@@ -91,12 +108,21 @@ export function ItemDetail({
 
   function remove() {
     if (!window.confirm(`Delete "${itemTitle(item)}"?`)) return;
+    setSaved(false);
+    setReverted(false);
+    const body = toInput(item, { deleted_at: new Date().toISOString() });
     save.mutate(
+      { id: item.id, body },
       {
-        id: item.id,
-        body: toInput(item, { deleted_at: new Date().toISOString() }),
+        onSuccess: (out) => {
+          if (sameInstant(out.updated_at, body.updated_at)) onClose();
+          else {
+            load(out);
+            onSaved(out);
+            setReverted(true);
+          }
+        },
       },
-      { onSuccess: onClose },
     );
   }
 
@@ -119,20 +145,40 @@ export function ItemDetail({
       {TEXT_FIELDS.map(({ field, label }) => {
         const shown = display(item, field);
         const looked = !text[field] && shown.fromLookup;
+        const cls = `${inputCls} ${looked ? "placeholder:text-neutral-500 placeholder:italic" : ""}`;
+        const onChange = (
+          e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+        ) => setText({ ...text, [field]: e.target.value });
         return (
-          <label key={field} className="block space-y-1 text-sm">
+          <label
+            key={field}
+            htmlFor={`item-${field}`}
+            className="block space-y-1 text-sm"
+          >
             <span className="flex items-center gap-2">
               {label}
               {looked && (
                 <span className="text-xs text-neutral-500">from NDL</span>
               )}
             </span>
-            <input
-              className={`${inputCls} ${looked ? "placeholder:text-neutral-500 placeholder:italic" : ""}`}
-              value={text[field] ?? ""}
-              placeholder={looked ? shown.value : ""}
-              onChange={(e) => setText({ ...text, [field]: e.target.value })}
-            />
+            {field === "creators" ? (
+              <textarea
+                id="item-creators"
+                className={cls}
+                rows={3}
+                value={text[field] ?? ""}
+                placeholder={looked ? lookedUpCreators(item).join("\n") : ""}
+                onChange={onChange}
+              />
+            ) : (
+              <input
+                id={`item-${field}`}
+                className={cls}
+                value={text[field] ?? ""}
+                placeholder={looked ? shown.value : ""}
+                onChange={onChange}
+              />
+            )}
           </label>
         );
       })}
@@ -199,6 +245,11 @@ export function ItemDetail({
       {save.isError && (
         <p role="alert" className="text-sm text-red-700">
           Could not save. Try again.
+        </p>
+      )}
+      {reverted && (
+        <p role="alert" className="text-sm text-red-700">
+          A newer change from another device was kept; your edit was not saved.
         </p>
       )}
       {saved && <p role="status">Saved</p>}

@@ -20,7 +20,7 @@ export default function MobilePage() {
     return (
       <div className="fixed inset-0 z-40 overflow-y-auto bg-background p-4">
         <ItemDetail
-          key={`${selected.id}:${selected.updated_at}`}
+          key={selected.id}
           item={selected}
           onClose={() => setSelected(null)}
           onSaved={setSelected}
