@@ -38,3 +38,20 @@ def test_log_level_defaults_to_info(
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     create_app([])
     assert lifeboard_logger.level == logging.INFO
+
+
+@pytest.mark.parametrize("value", ["bogus", "verbose", "10"])
+def test_bad_log_level_fails_at_startup(
+    lifeboard_logger: logging.Logger, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("LOG_LEVEL", value)
+    with pytest.raises(ValueError, match=r"^LOG_LEVEL=.*DEBUG, INFO, WARNING, ERROR, CRITICAL"):
+        create_app([])
+
+
+def test_log_level_is_case_insensitive(
+    lifeboard_logger: logging.Logger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOG_LEVEL", "Warning")
+    create_app([])
+    assert lifeboard_logger.level == logging.WARNING
