@@ -1,6 +1,7 @@
 import sqlite3
 from pathlib import Path
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -47,3 +48,11 @@ def test_single_head() -> None:
 def test_env_imports_auth_models() -> None:
     source = (API_DIR / "migrations" / "env.py").read_text(encoding="utf-8")
     assert "import lifeboard.core.auth_models" in source
+
+
+def test_core_owner_holds_one_row(data_dir: Path) -> None:
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        conn.execute("insert into core_owner (id, user_handle) values (1, x'00')")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("insert into core_owner (id, user_handle) values (2, x'00')")

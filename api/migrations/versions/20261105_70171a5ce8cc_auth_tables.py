@@ -42,6 +42,7 @@ def upgrade() -> None:
         "core_owner",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("user_handle", sa.LargeBinary(), nullable=False),
+        sa.CheckConstraint("id = 1", name="ck_core_owner_single_row"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_table(

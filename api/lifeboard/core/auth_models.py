@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import String
+from sqlalchemy import CheckConstraint, String
 from sqlmodel import Field, SQLModel
 
 
@@ -31,6 +31,7 @@ class CoreOwner(SQLModel, table=True):
     """Single row (id 1): the owner's random WebAuthn user handle."""
 
     __tablename__ = "core_owner"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_core_owner_single_row"),)
 
     id: int = Field(default=1, primary_key=True)
     user_handle: bytes

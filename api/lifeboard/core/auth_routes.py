@@ -243,9 +243,6 @@ def register_finish(
     except WebAuthnError as e:
         raise _failed() from e
     _claim_flow(db, body.flow_id, flow_expires_at)
-    exists = select(CoreCredential).where(CoreCredential.credential_id == verified.credential_id)
-    if db.exec(exists).first() is not None:
-        raise HTTPException(status_code=409, detail="Passkey already registered")
     claimed = db.exec(
         update(CoreSetupToken)
         .where(CoreSetupToken.id == setup.id, col(CoreSetupToken.used_at).is_(None))
@@ -265,6 +262,11 @@ def register_finish(
             user_verified=verified.user_verified,
         )
     )
+    try:
+        db.flush()
+    except IntegrityError as e:  # the credential exists; the token claim rolls back too
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Passkey already registered") from e
     # A setup token is also the recovery path: sign out every existing session.
     db.exec(delete(CoreSession))
     db.commit()
@@ -272,13 +274,15 @@ def register_finish(
 
 
 @router.post("/login/begin", response_model=LoginBeginResponse, response_model_exclude_none=True)
-def login_begin(db: Db, settings: SettingsDep) -> LoginBeginResponse:
+def login_begin(settings: SettingsDep) -> LoginBeginResponse:
     flow_id, challenge = _new_flow(settings, "login")
     options = PublicKeyCredentialRequestOptionsJSON(
         challenge=b64url(challenge),
         timeout=int(CHALLENGE_TTL.total_seconds() * 1000),
         rp_id=settings.rp_id,
-        allow_credentials=_descriptors(db),
+        # Resident keys are required, so discoverable login needs no list, and anonymous
+        # callers learn no credential ids or transports.
+        allow_credentials=[],
         user_verification="required",
     )
     return LoginBeginResponse(flow_id=flow_id, options=options)

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from lifeboard.core import auth_routes
@@ -139,9 +140,7 @@ def test_full_flow(client: TestClient) -> None:
     client.cookies.clear()
 
     begin = client.post("/api/auth/login/begin").json()
-    assert begin["options"]["allowCredentials"] == [
-        {"id": "cred-1", "type": "public-key", "transports": ["internal", "hybrid"]}
-    ]
+    assert begin["options"]["allowCredentials"] == []  # discoverable: nothing leaks
     assert begin["options"]["rpId"] == "localhost"
     assert begin["options"]["userVerification"] == "required"
     assert login(client, 1).status_code == 200
@@ -707,3 +706,53 @@ def test_registration_revokes_every_other_session(client: TestClient) -> None:
     with Session(get_engine()) as db:
         assert len(db.exec(select(CoreSession)).all()) == 1
         assert len(db.exec(select(CoreCredential)).all()) == 1
+
+
+class DuplicatingWebAuthn(FakeWebAuthn):
+    """A concurrent finish stores the same credential while this one is verifying."""
+
+    def verify_registration(self, credential: Any, **kwargs: Any) -> Any:
+        verified = super().verify_registration(credential, **kwargs)
+        with Session(get_engine()) as db:
+            db.add(
+                CoreCredential(
+                    credential_id=verified.credential_id,
+                    public_key=verified.public_key,
+                    aaguid=verified.aaguid,
+                    credential_device_type=verified.credential_device_type,
+                    credential_backed_up=verified.credential_backed_up,
+                    user_verified=verified.user_verified,
+                )
+            )
+            db.commit()
+        return verified
+
+
+def test_duplicate_credential_race_is_409_and_keeps_the_token(client: TestClient) -> None:
+    client.app.dependency_overrides[get_webauthn] = DuplicatingWebAuthn  # type: ignore[attr-defined]
+    token = setup_token()
+    response = register(client, token)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Passkey already registered"}
+    assert client.cookies.get(SESSION_COOKIE) is None
+    with Session(get_engine()) as db:
+        assert len(db.exec(select(CoreCredential)).all()) == 1
+        row = db.exec(
+            select(CoreSetupToken).where(CoreSetupToken.token_hash == hash_token(token))
+        ).one()
+    assert row.used_at is None
+
+
+def test_anonymous_login_begin_lists_no_credentials(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    client.cookies.clear()
+    options = client.post("/api/auth/login/begin").json()["options"]
+    assert options["allowCredentials"] == []
+    assert "cred-1" not in json.dumps(options)
+
+
+def test_core_owner_model_holds_one_row(tables: None) -> None:
+    with Session(get_engine()) as db:
+        db.add(CoreOwner(id=2, user_handle=b"x"))
+        with pytest.raises(IntegrityError):
+            db.commit()
