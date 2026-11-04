@@ -9,6 +9,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PluginsProvider } from "@/plugins-context";
 import { routeTree } from "@/routeTree.gen";
+import { safeRedirect } from "@/screens/login";
 import { type PasskeyClient, PasskeyProvider } from "./passkey";
 import { meQueryOptions } from "./session";
 import { installUnauthorizedHandler } from "./unauthorized";
@@ -277,4 +278,17 @@ it("a 502 from /api/auth/me shows a retry screen that recovers", async () => {
     await screen.findByRole("navigation", { name: "Primary" }),
   ).toBeInTheDocument();
   expect(screen.queryByText("Life-Board can't reach the server")).toBeNull();
+});
+
+it.each([
+  ["/\t/evil.example", "/"],
+  ["/\n/evil.example", "/"],
+  ["//evil.example", "/"],
+  ["/\\evil.example", "/"],
+  ["https://evil.example", "/"],
+  ["javascript:alert(1)", "/"],
+  ["/%09/evil.example", "/%09/evil.example"],
+  ["/apps/dummy?x=1#top", "/apps/dummy?x=1#top"],
+])("safeRedirect(%j) is %j", (target, expected) => {
+  expect(safeRedirect(target)).toBe(expected);
 });

@@ -6,12 +6,17 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-// Only same-origin relative paths; "//host" and "/\host" are protocol-relative.
+// Only same-origin targets; control chars and whitespace are stripped by URL
+// parsing, so "/\t/host" would otherwise become "//host".
 export function safeRedirect(target: string) {
-  const second = target[1];
-  return target.startsWith("/") && second !== "/" && second !== "\\"
-    ? target
-    : "/";
+  if (/[\p{Cc}\s]/u.test(target)) return "/";
+  try {
+    const url = new URL(target, window.location.origin);
+    if (url.origin !== window.location.origin) return "/";
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return "/";
+  }
 }
 
 export function Login({ redirect }: { redirect: string }) {
