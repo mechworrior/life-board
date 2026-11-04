@@ -65,7 +65,8 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
   Websockets under `/api` also need `Origin` equal to the site origin (from `PUBLIC_URL`).
 - Passkeys (WebAuthn) only. Every passkey registration needs a one-time setup token from
   `make issue-setup-token`, even when signed in (first passkey, another device, or recovery).
-  Signing in replaces the caller's previous session.
+  Signing in replaces the caller's previous session; registering a passkey also signs out
+  every other session (recovery).
 - MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`); it never accepts the cookie.
 
 ## Commands

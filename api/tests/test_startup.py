@@ -72,3 +72,17 @@ def test_runtime_secrets_are_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.session_secret == GOOD + "s"
     assert settings.mcp_token == GOOD + "m"
     assert Settings(session_secret=" x ", mcp_token=" y ").session_secret == "x"
+
+
+@pytest.mark.parametrize(
+    ("public_url", "origin", "rp_id"),
+    [
+        ("https://user@host:8443", "https://host:8443", "host"),
+        ("https://user:pw@life.example", "https://life.example", "life.example"),
+        ("https://localhost", "https://localhost", "localhost"),
+    ],
+)
+def test_origin_drops_userinfo(public_url: str, origin: str, rp_id: str) -> None:
+    settings = Settings(public_url=public_url)
+    assert settings.origin == origin
+    assert settings.rp_id == rp_id

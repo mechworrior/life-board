@@ -265,6 +265,8 @@ def register_finish(
             user_verified=verified.user_verified,
         )
     )
+    # A setup token is also the recovery path: sign out every existing session.
+    db.exec(delete(CoreSession))
     db.commit()
     return _start_session(db, request, response)
 

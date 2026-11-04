@@ -430,3 +430,18 @@ def test_websocket_with_site_origin_and_session_is_accepted() -> None:
     client = auth_client(create_app([raw_routes_plugin()]))
     with client.websocket_connect("/api/raw/ws", headers={"Origin": "https://localhost"}) as ws:
         assert ws.receive_text() == "hi"
+
+
+def test_last_seen_resolution_is_five_minutes(
+    tables: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t0 = utcnow()
+    _freeze(monkeypatch, t0)
+    with Session(get_engine()) as db:
+        value = create_session(db)
+        _freeze(monkeypatch, t0 + timedelta(minutes=4, seconds=59))
+        row = resolve_session(db, value)
+        assert row is not None and row.last_seen_at == t0
+        _freeze(monkeypatch, t0 + timedelta(minutes=5))
+        row = resolve_session(db, value)
+        assert row is not None and row.last_seen_at == t0 + timedelta(minutes=5)

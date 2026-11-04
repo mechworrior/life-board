@@ -12,10 +12,11 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from lifeboard.core import auth_routes
-from lifeboard.core.auth import CSRF_HEADER, SESSION_COOKIE, b64url, hash_token
+from lifeboard.core.auth import CSRF_HEADER, SESSION_COOKIE, b64url, create_session, hash_token
 from lifeboard.core.auth_models import (
     CoreCredential,
     CoreOwner,
+    CoreSession,
     CoreSetupToken,
     CoreUsedFlow,
     utcnow,
@@ -386,11 +387,16 @@ def test_credential_metadata_stored_and_refreshed(client: TestClient) -> None:
     assert row.user_verified is True
     with Session(get_engine()) as db:
         row.credential_backed_up = False
+        row.credential_device_type = "single_device"
+        row.user_verified = False
         db.add(row)
         db.commit()
     assert login(client, 1).status_code == 200
     with Session(get_engine()) as db:
-        assert db.exec(select(CoreCredential)).one().credential_backed_up is True
+        row = db.exec(select(CoreCredential)).one()
+    assert row.credential_backed_up is True
+    assert row.credential_device_type == "multi_device"
+    assert row.user_verified is True
 
 
 def test_login_rejects_a_foreign_user_handle(client: TestClient) -> None:
@@ -668,3 +674,36 @@ def test_route_rejects_a_sign_count_regression_itself(client: TestClient) -> Non
     assert login(client, 5).status_code == 401
     assert login(client, 3).status_code == 401
     assert login(client, 6).status_code == 200
+
+
+def test_setup_token_expiry_boundary(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    t0 = utcnow()
+    raw = secrets.token_urlsafe(32)
+    with Session(get_engine()) as db:
+        db.add(CoreSetupToken(token_hash=hash_token(raw), expires_at=t0))
+        db.commit()
+    for now, expected in ((t0 - timedelta(microseconds=1), 200), (t0, 403)):
+        monkeypatch.setattr(auth_routes, "utcnow", lambda n=now: n)
+        response = client.post("/api/auth/register/begin", json={"setupToken": raw})
+        assert response.status_code == expected
+
+
+def _cookie_client(client: TestClient, value: str) -> TestClient:
+    other = TestClient(client.app, base_url=str(client.base_url))
+    other.cookies.set(SESSION_COOKIE, value)
+    return other
+
+
+def test_registration_revokes_every_other_session(client: TestClient) -> None:
+    with Session(get_engine()) as db:
+        b, c = create_session(db), create_session(db)
+    client.cookies.set(SESSION_COOKIE, b)
+    response = register(client, setup_token())
+    assert response.status_code == 200
+    new = response.cookies[SESSION_COOKIE]
+    assert new not in (b, c)
+    for value, expected in ((b, 401), (c, 401), (new, 200)):
+        assert _cookie_client(client, value).get("/api/auth/me").status_code == expected
+    with Session(get_engine()) as db:
+        assert len(db.exec(select(CoreSession)).all()) == 1
+        assert len(db.exec(select(CoreCredential)).all()) == 1
