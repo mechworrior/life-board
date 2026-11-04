@@ -4,6 +4,7 @@ import ipaddress
 import os
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from functools import lru_cache
 from os.path import commonprefix
 from pathlib import Path
@@ -25,8 +26,9 @@ _LOOPBACK_IPS = frozenset({"127.0.0.1", "::1"})
 
 
 def redact_url(url: str) -> str:
-    """The URL with any userinfo masked, for messages and logs."""
-    return re.sub(r"^([^:/?#]*://)[^/?#]*@", r"\1***@", url)
+    """The URL with everything up to its last '@' masked, for messages and logs: userinfo may
+    itself contain '/', '?' or '#', and over-masking a path is harmless."""
+    return re.sub(r"^([^:/?#]*://)?.*@", r"\1***@", url, flags=re.DOTALL)
 
 
 def _is_ip(host: str) -> bool:
@@ -49,8 +51,10 @@ def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
     raw = public_url.strip()
     shown = redact_url(raw)
     # urlsplit drops tabs and newlines and keeps backslashes; browsers read a backslash as "/".
-    if "\\" in raw or any(c.isspace() for c in raw):
-        raise ConfigError(f"PUBLIC_URL {shown!r} must not contain backslashes or whitespace.")
+    if "\\" in raw or any(c.isspace() or c < " " or c == "\x7f" for c in raw):
+        raise ConfigError(
+            f"PUBLIC_URL {shown!r} must not contain backslashes, whitespace or control characters."
+        )
     url = urlsplit(raw)
     if url.netloc.count("@") > 1:
         raise ConfigError(f"PUBLIC_URL {shown!r} must not contain more than one '@'.")
@@ -58,8 +62,8 @@ def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
     try:
         hostname = url.hostname or ""
         port = url.port
-    except ValueError as e:
-        raise ConfigError(f"PUBLIC_URL {shown!r} has an invalid host or port.") from e
+    except ValueError:  # its message can echo part of the userinfo
+        raise ConfigError(f"PUBLIC_URL {shown!r} has an invalid host or port.") from None
     if not hostname.isascii():
         raise ConfigError(
             f"PUBLIC_URL {shown!r} has a non-ASCII host: give it in its punycode (xn--...) form, "
@@ -148,7 +152,9 @@ def require_secrets(settings: Settings) -> None:
     if secret in token or token in secret:
         raise ConfigError("Neither SESSION_SECRET nor MCP_TOKEN may contain the other.")
     shared = len(commonprefix([secret, token])) + len(commonprefix([secret[::-1], token[::-1]]))
-    if shared * 2 > min(len(secret), len(token)):
+    # Any one shared block counts too (e.g. a rotation). A reversal shares none: not caught.
+    block = SequenceMatcher(None, secret, token, autojunk=False).find_longest_match().size
+    if max(shared, block) * 2 > min(len(secret), len(token)):
         raise ConfigError(
             "SESSION_SECRET and MCP_TOKEN are too similar; generate each one separately."
         )

@@ -9,7 +9,7 @@ from lifeboard.core.db import get_engine
 from lifeboard.core.settings import get_settings
 
 TEST_SESSION_SECRET = "session-secret-abcdefghijklmnopqrstuvwxyz"
-TEST_MCP_TOKEN = "mcp-token-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+TEST_MCP_TOKEN = "mcp-token-0123456789ZYXWVUTSRQPONMLKJ"
 
 
 def _clear_caches() -> None:

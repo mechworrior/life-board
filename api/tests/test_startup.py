@@ -22,6 +22,7 @@ from lifeboard.core.settings import (
     ConfigError,
     Settings,
     get_settings,
+    redact_url,
     require_config,
     require_secrets,
 )
@@ -177,6 +178,10 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
         "https://0x7f.0.0.1",
         "https://0x7f000001",
         "https://127.0.0.0x1",
+        "https://exa\x01mple.com",
+        "https://exa\x7fmple.com",
+        "https://example.com/\x00",
+        "https://example.com/?a\x1fb",
     ],
 )
 def test_bad_public_url_is_refused(public_url: str) -> None:
@@ -205,6 +210,38 @@ def test_config_errors_redact_userinfo(public_url: str) -> None:
     assert "://***@" in str(e.value)
 
 
+@pytest.mark.parametrize(
+    "public_url",
+    ["https://u:s3cr/et@example.com", "https://u:p?w@example.com", "https://u:p#w@example.com"],
+)
+def test_redact_url_masks_up_to_the_last_at(public_url: str) -> None:
+    assert redact_url(public_url) == "https://***@example.com"
+
+
+@pytest.mark.parametrize(
+    "public_url", ["https://example.com", "https://example.com:8443/a/b?q=1#f", "localhost"]
+)
+def test_redact_url_keeps_urls_without_userinfo(public_url: str) -> None:
+    assert redact_url(public_url) == public_url
+
+
+@pytest.mark.parametrize("separator", ["/", "?", "#"])
+def test_userinfo_split_by_a_delimiter_is_never_shown(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, separator: str
+) -> None:
+    public_url = f"https://u:hunter2{separator}xyzzy@example.com"
+    with pytest.raises(ConfigError) as e:
+        require_config(Settings(public_url=public_url))
+    assert "hunter2" not in str(e.value) and "xyzzy" not in str(e.value)
+    monkeypatch.setenv("PUBLIC_URL", public_url)
+    get_settings.cache_clear()
+    client = TestClient(create_app(), base_url="https://testserver")  # no `with`: no lifespan
+    with caplog.at_level(logging.ERROR, logger="lifeboard.core.auth"):
+        assert client.get("/api/health").status_code == 500
+    assert "PUBLIC_URL" in caplog.text
+    assert "hunter2" not in caplog.text and "xyzzy" not in caplog.text
+
+
 def test_startup_refuses_bad_public_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PUBLIC_URL", "localhost")
     get_settings.cache_clear()
@@ -231,6 +268,24 @@ def test_secrets_differing_only_in_the_middle_are_refused() -> None:
     token = GOOD[:10] + "MNOPQRSTUVWX" + GOOD[22:]  # 10 + 10 of 32 shared
     with pytest.raises(ConfigError, match="too similar"):
         require_secrets(Settings(session_secret=secret, mcp_token=token))
+
+
+@pytest.mark.parametrize(
+    ("secret", "token"),
+    [
+        ("!#$%&()*" + GOOD[8:25] + "+,-.:;<", "=>?[]^_{" + GOOD[8:25] + "|}~@ABC"),  # 17 of 32
+        (GOOD[8:] + GOOD[:8], GOOD),  # rotated: 24 of 32 in one block
+    ],
+)
+def test_secrets_sharing_a_long_block_are_refused(secret: str, token: str) -> None:
+    with pytest.raises(ConfigError, match="too similar"):
+        require_secrets(Settings(session_secret=secret, mcp_token=token))
+
+
+def test_half_shared_block_is_accepted() -> None:
+    secret = "!#$%&()*" + GOOD[8:24] + "+,-.:;<>"
+    token = "=?[]^_{|" + GOOD[8:24] + "}~@ABCDE"  # 16 of 32
+    require_secrets(Settings(session_secret=secret, mcp_token=token))
 
 
 def test_half_shared_prefix_is_accepted() -> None:
