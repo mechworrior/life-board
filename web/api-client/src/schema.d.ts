@@ -346,8 +346,11 @@ export interface components {
         PublicKeyCredentialDescriptorJSON: {
             /** Id */
             id: string;
-            /** Transports */
-            transports?: string[] | null;
+            /**
+             * Transports
+             * @default []
+             */
+            transports: ("ble" | "cable" | "hybrid" | "internal" | "nfc" | "smart-card" | "usb")[];
             /**
              * Type
              * @default public-key

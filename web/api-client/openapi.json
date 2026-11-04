@@ -436,18 +436,21 @@
             "type": "string"
           },
           "transports": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Transports"
+            "default": [],
+            "items": {
+              "enum": [
+                "ble",
+                "cable",
+                "hybrid",
+                "internal",
+                "nfc",
+                "smart-card",
+                "usb"
+              ],
+              "type": "string"
+            },
+            "title": "Transports",
+            "type": "array"
           },
           "type": {
             "const": "public-key",
