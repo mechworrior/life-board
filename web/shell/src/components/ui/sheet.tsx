@@ -52,9 +52,18 @@ export function Sheet({
       if (e.key === "Tab") trapTab(e, dialogRef.current);
     };
     document.addEventListener("keydown", onKey);
-    closeRef.current?.focus();
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
+  // Focus the Close button on open; give focus back to the opener on close.
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement;
+    closeRef.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
   return (
