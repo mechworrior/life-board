@@ -9,6 +9,7 @@
    ```
 
    With rsync: `rsync -a --exclude node_modules web/plugins/dummy/ web/plugins/<id>/`.
+
    `<id>` must equal the server plugin id (route prefix `/api/<id>`) and the
    folder name: the alias maps `@lifeboard/plugin-<id>` to
    `web/plugins/<id>/src`, so a folder `notes-app` with package
