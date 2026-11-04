@@ -145,11 +145,28 @@ def test_full_flow(client: TestClient) -> None:
     assert login(client, 1).status_code == 200
     assert client.get("/api/auth/me").status_code == 200
 
-    # A signed-in owner can add another passkey without a setup token.
-    begin = client.post("/api/auth/register/begin", json={})
+    # Adding another passkey needs a fresh setup token even when signed in.
+    begin = client.post("/api/auth/register/begin", json={"setupToken": setup_token()})
     assert begin.status_code == 200
     assert [c["id"] for c in begin.json()["options"]["excludeCredentials"]] == ["cred-1"]
-    assert register(client, None, "cred-2").status_code == 200
+    assert register(client, setup_token(), "cred-2").status_code == 200
+
+
+def test_session_alone_cannot_register(client: TestClient) -> None:
+    token = setup_token()
+    assert register(client, token).status_code == 200  # signed in now
+    assert client.get("/api/auth/me").status_code == 200
+    assert client.post("/api/auth/register/begin", json={}).status_code == 403
+    # A flow begun with a token cannot be finished on the session alone.
+    flow = client.post("/api/auth/register/begin", json={"setupToken": setup_token()}).json()
+    response = client.post(
+        "/api/auth/register/finish",
+        json={
+            "flowId": flow["flowId"],
+            "credential": reg_credential(flow["options"]["challenge"], "cred-2"),
+        },
+    )
+    assert response.status_code == 403
 
 
 def test_me_requires_session(client: TestClient) -> None:
@@ -321,3 +338,20 @@ def test_openapi_uses_camel_case() -> None:
     assert "flowId" in schemas["RegisterBeginResponse"]["properties"]
     assert "clientDataJSON" in schemas["AuthenticatorAttestationResponseJSON"]["properties"]
     assert "expiresAt" in schemas["Me"]["properties"]
+
+
+def test_finish_rotates_the_callers_session(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    first = client.cookies.get(SESSION_COOKIE)
+    assert login(client, 1).status_code == 200
+    second = client.cookies.get(SESSION_COOKIE)
+    assert register(client, setup_token(), "cred-2").status_code == 200
+    third = client.cookies.get(SESSION_COOKIE)
+    assert len({first, second, third}) == 3
+    for old in (first, second):
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE, old)
+        assert client.get("/api/auth/me").status_code == 401
+    client.cookies.clear()
+    client.cookies.set(SESSION_COOKIE, third)
+    assert client.get("/api/auth/me").status_code == 200

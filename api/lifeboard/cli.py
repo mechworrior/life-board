@@ -1,7 +1,8 @@
 """Admin commands: python -m lifeboard.cli issue-setup-token [--ttl-minutes 15].
 
-A setup token authorises one passkey registration: the first passkey, or recovery after losing
-all of them. Provisional design, kept here so it is easy to swap.
+A setup token authorises one passkey registration, and every registration needs one, even when
+signed in: the first passkey, another device, or recovery after losing all of them. Provisional
+design, kept here so it is easy to swap.
 """
 
 import argparse

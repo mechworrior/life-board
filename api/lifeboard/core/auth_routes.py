@@ -145,7 +145,9 @@ def _consume_challenge(db: Session, flow_id: str, kind: str) -> bytes:
     return challenge
 
 
-def _start_session(db: Session, response: Response) -> Me:
+def _start_session(db: Session, request: Request, response: Response) -> Me:
+    # Rotate: the caller's old session (if any) dies with the new sign-in.
+    delete_session(db, request.cookies.get(SESSION_COOKIE))
     value = create_session(db)
     set_session_cookie(response, value)
     row = resolve_session(db, value)
@@ -155,9 +157,10 @@ def _start_session(db: Session, response: Response) -> Me:
 
 @router.post("/register/begin", response_model=RegisterBeginResponse)
 def register_begin(
-    body: RegisterBeginRequest, db: Db, session: MaybeSession, settings: SettingsDep
+    body: RegisterBeginRequest, db: Db, settings: SettingsDep
 ) -> RegisterBeginResponse:
-    if session is None and _valid_setup_token(db, body.setup_token) is None:
+    # Always needs a setup token: a stolen session must not be able to add a passkey.
+    if _valid_setup_token(db, body.setup_token) is None:
         raise HTTPException(status_code=403, detail="Not allowed")
     flow_id, challenge = _new_challenge(db, "register")
     options = PublicKeyCredentialCreationOptionsJSON(
@@ -182,15 +185,15 @@ def register_begin(
 @router.post("/register/finish", response_model=Me)
 def register_finish(
     body: RegisterFinishRequest,
+    request: Request,
     response: Response,
     db: Db,
-    session: MaybeSession,
     settings: SettingsDep,
     verifier: Verifier,
 ) -> Me:
     challenge = _consume_challenge(db, body.flow_id, "register")
     setup = _valid_setup_token(db, body.setup_token)
-    if session is None and setup is None:
+    if setup is None:
         raise HTTPException(status_code=403, detail="Not allowed")
     try:
         verified = verifier.verify_registration(
@@ -206,14 +209,13 @@ def register_finish(
     exists = select(CoreCredential).where(CoreCredential.credential_id == verified.credential_id)
     if db.exec(exists).first() is not None:
         raise HTTPException(status_code=409, detail="Passkey already registered")
-    if session is None and setup is not None:
-        claimed = db.exec(
-            update(CoreSetupToken)
-            .where(CoreSetupToken.id == setup.id, col(CoreSetupToken.used_at).is_(None))
-            .values(used_at=utcnow())
-        )
-        if claimed.rowcount != 1:
-            raise HTTPException(status_code=403, detail="Not allowed")
+    claimed = db.exec(
+        update(CoreSetupToken)
+        .where(CoreSetupToken.id == setup.id, col(CoreSetupToken.used_at).is_(None))
+        .values(used_at=utcnow())
+    )
+    if claimed.rowcount != 1:
+        raise HTTPException(status_code=403, detail="Not allowed")
     db.add(
         CoreCredential(
             credential_id=verified.credential_id,
@@ -223,7 +225,7 @@ def register_finish(
         )
     )
     db.commit()
-    return _start_session(db, response)
+    return _start_session(db, request, response)
 
 
 @router.post("/login/begin", response_model=LoginBeginResponse)
@@ -242,6 +244,7 @@ def login_begin(db: Db, settings: SettingsDep) -> LoginBeginResponse:
 @router.post("/login/finish", response_model=Me)
 def login_finish(
     body: LoginFinishRequest,
+    request: Request,
     response: Response,
     db: Db,
     settings: SettingsDep,
@@ -273,7 +276,7 @@ def login_finish(
     credential.last_used_at = utcnow()
     db.add(credential)
     db.commit()
-    return _start_session(db, response)
+    return _start_session(db, request, response)
 
 
 @router.post("/logout", status_code=204)

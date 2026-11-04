@@ -62,8 +62,9 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
   needs a session cookie unless the path is exactly in `PUBLIC_API_PATHS`. New routes, mounts
   and websockets are protected automatically.
 - Unsafe methods (POST/PUT/PATCH/DELETE) under `/api` also need the header `X-Lifeboard-CSRF: 1`.
-- Passkeys (WebAuthn) only. `make issue-setup-token` prints a one-time token for registering the
-  first passkey or recovering after losing them all.
+- Passkeys (WebAuthn) only. Every passkey registration needs a one-time setup token from
+  `make issue-setup-token`, even when signed in (first passkey, another device, or recovery).
+  Signing in replaces the caller's previous session.
 - MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`); it never accepts the cookie.
 
 ## Commands
