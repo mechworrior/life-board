@@ -19,7 +19,7 @@ shows their notifications, and exposes their data to an AI agent over MCP.
   Each needs at least 16 distinct chars (8 if only digits, or hex in one case),
   at least 39 chars if digits only, and must not be one block repeated (`abcdabcd...`).
   Not checked: keyboard walks, dictionary words and passphrases (the operator's job); a base32
-  value is refused about 1 time in 400 (too few distinct chars).
+  value is refused about 1 time in 350 (too few distinct chars).
   Also refused as too similar: shared prefix+suffix or block over half (reversals not caught).
   Generate with `secrets.token_urlsafe(32)` or `openssl rand -hex 32`.
   `make dev` and `make up` generate throwaway values when they are unset.
