@@ -210,6 +210,8 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
         "https://0x7f.0.0.1",
         "https://0x7f000001",
         "https://127.0.0.0x1",
+        "https://example.123",  # browsers read a numeric or hex last label as IPv4
+        "https://example.0x1",
         "https://exa\x01mple.com",
         "https://exa\x7fmple.com",
         "https://example.com/\x00",
