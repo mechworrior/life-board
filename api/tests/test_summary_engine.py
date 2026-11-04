@@ -170,6 +170,8 @@ def test_log_names_the_error_without_formatting_it(
     thread.start()
     thread.join(timeout=4)
     assert out == [kind]
+    # The future settles before the log call, so wait for the record.
+    assert _until(lambda: any(r.name == plugin_routes.__name__ for r in caplog.records))
     [record] = [r for r in caplog.records if r.name == plugin_routes.__name__]
     assert record.levelno == logging.ERROR
     assert record.exc_info is None

@@ -181,6 +181,7 @@ def test_huge_decimal_is_invalid_without_building_the_int(
     assert result["kind"] == "invalid"
     assert time.monotonic() - started < 0.5
     # The size guard raised, not decimal.Overflow from abs().
+    assert _until(lambda: len(caplog.records) == 1)
     [record] = caplog.records
     assert ": ValueError" in record.getMessage()
     assert "Overflow" not in record.getMessage()
