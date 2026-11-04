@@ -95,7 +95,7 @@ def _decimal(value: Decimal) -> int | float:
     if not value.is_finite():
         raise ValueError("non-finite Decimal")
     # Checked before int(): 1e999999 would be a huge int. Past 2^53 a float loses digits too.
-    if abs(value) > MAX_SAFE_INT:
+    if value.copy_abs() > MAX_SAFE_INT:  # abs() can raise Overflow
         raise ValueError("Decimal too large for a JS number")
     if value == value.to_integral_value():
         return int(value)
