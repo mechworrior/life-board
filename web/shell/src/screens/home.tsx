@@ -75,7 +75,7 @@ function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
 
 function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   const sheet = useQuickActionSheet(plugins);
-  const { isStale } = useSummaries();
+  const { isStale, retry } = useSummaries();
   const actions = plugins.flatMap((p) =>
     (p.web.quickActions ?? []).map((a) => ({
       pluginId: p.web.id,
@@ -85,7 +85,9 @@ function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   );
   return (
     <div className="space-y-6">
-      {isStale && <OfflineNotice what="summaries" />}
+      {isStale && (
+        <OfflineNotice what="summaries" onRetry={() => void retry()} />
+      )}
       {actions.length > 0 && (
         <section
           aria-label="Quick actions"
@@ -217,7 +219,9 @@ function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
       </section>
       <section aria-label="Attention" className="space-y-4">
         <h2 className="text-xl font-semibold">Needs your attention</h2>
-        {isStale && <OfflineNotice what="summaries" />}
+        {isStale && (
+          <OfflineNotice what="summaries" onRetry={() => void retry()} />
+        )}
         {isPending ? (
           <p className="text-sm text-foreground/60">Loading...</p>
         ) : isError ? (

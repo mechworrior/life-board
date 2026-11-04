@@ -11,7 +11,8 @@ const linkBase =
 const linkActive = "bg-accent text-accent-foreground";
 
 function StaleApps() {
-  return usePlugins().isStale ? <OfflineNotice what="apps" /> : null;
+  const { isStale, refetch } = usePlugins();
+  return isStale ? <OfflineNotice what="apps" onRetry={refetch} /> : null;
 }
 
 function PhoneLayout({ children }: { children: ReactNode }) {

@@ -10,6 +10,7 @@ import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { api } from "@/lib/api";
 import type { WebPlugin } from "./plugin";
 import { plugins as registry } from "./registry";
+import { STALE_POLL_MS } from "./summaries";
 
 export interface ResolvedPlugin {
   web: WebPlugin;
@@ -51,6 +52,11 @@ export function PluginsProvider({
       if (error || !data) throw new Error("failed to load plugins");
       return data;
     },
+    // Keep checking while showing cached apps after a failed refetch.
+    refetchInterval: (q) =>
+      q.state.status === "error" && q.state.data !== undefined
+        ? STALE_POLL_MS
+        : false,
   });
   const server = query.data;
   const { plugins, warnings } = useMemo(() => {

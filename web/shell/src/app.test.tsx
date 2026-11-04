@@ -1196,3 +1196,68 @@ it("on an app page only the plugin's sidebar link is the current page", async ()
     }),
   ).toHaveAttribute("aria-current", "page");
 });
+
+it("a mobile-only plugin page on desktop marks the Apps nav item current", async () => {
+  stubApi({ plugins: [info("m"), info("d")] });
+  renderApp({
+    desktop: true,
+    path: "/apps/m",
+    webPlugins: [mk("m", { surface: "mobile" }), mk("d")],
+  });
+  await screen.findByText("generic page body");
+  const current = document.querySelectorAll('a[aria-current="page"]');
+  expect(current).toHaveLength(1);
+  expect(current[0]).toHaveTextContent("Apps");
+});
+
+// ---- stale marker: Retry + polling ----
+
+const POLL = 10000;
+const callsTo = (path: string) =>
+  fetchMock.mock.calls.filter(
+    ([r]) => new URL((r as Request).url).pathname === path,
+  ).length;
+
+for (const desktop of [false, true]) {
+  const surface = desktop ? "desktop" : "phone";
+  for (const [key, what, path] of [
+    ["plugins", "apps", "/api/plugins"],
+    ["summaries", "summaries", "/api/summaries"],
+  ] as const) {
+    it(`the offline ${what} marker has Retry and clears on its own on ${surface}`, async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const client = newClient();
+        stubApi();
+        renderApp({ desktop, client });
+        await vi.waitFor(() =>
+          expect(client.getQueryData([key])).toBeDefined(),
+        );
+        stubApi({ fail: [key] });
+        await refetch(client, key);
+        const marker = await screen.findByText(
+          new RegExp(`showing last known ${what}`),
+        );
+        const retry = within(marker.parentElement as HTMLElement).getByRole(
+          "button",
+          { name: "Retry" },
+        );
+        // Retry while still offline fetches again.
+        const before = callsTo(path);
+        fireEvent.click(retry);
+        await vi.waitFor(() => expect(callsTo(path)).toBeGreaterThan(before));
+        expect(
+          await screen.findByText(/showing last known/),
+        ).toBeInTheDocument();
+        // API recovers: the poll clears the marker, no focus event.
+        stubApi();
+        await act(() => vi.advanceTimersByTimeAsync(POLL + 500));
+        await vi.waitFor(() =>
+          expect(screen.queryByText(/showing last known/)).toBeNull(),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+}

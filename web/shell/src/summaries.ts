@@ -7,6 +7,8 @@ export type SummaryResult = Summaries["results"][string];
 export type SummariesData = Summaries & { busyStreak: Record<string, number> };
 
 const POLL_MS = 5000;
+// Re-check this often while showing cached data after a failed refetch.
+export const STALE_POLL_MS = 10000;
 // Give up on a plugin after this many busy/timeout results in a row.
 export const MAX_BUSY_RESULTS = 3;
 const KEY = ["summaries"];
@@ -35,11 +37,13 @@ export function useSummaries() {
       return { ...data, busyStreak };
     },
     refetchInterval: (q) =>
-      Object.keys(q.state.data?.results ?? {}).some((id) =>
-        isWaiting(q.state.data, id),
-      )
-        ? POLL_MS
-        : false,
+      q.state.status === "error" && q.state.data !== undefined
+        ? STALE_POLL_MS
+        : Object.keys(q.state.data?.results ?? {}).some((id) =>
+              isWaiting(q.state.data, id),
+            )
+          ? POLL_MS
+          : false,
   });
   // Retry starts counting afresh.
   const retry = () => {
