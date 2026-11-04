@@ -325,7 +325,7 @@ def test_userinfo_split_by_a_delimiter_is_never_shown(
     assert "hunter2" not in caplog.text and "xyzzy" not in caplog.text
 
 
-@pytest.mark.parametrize("at", ["%40", "＠", "﹫"])  # encoded, fullwidth, small
+@pytest.mark.parametrize("at", ["%40", "\uff20", "\ufe6b"])  # encoded, fullwidth, small
 def test_lookalike_at_sign_never_shows_the_password(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, at: str
 ) -> None:
