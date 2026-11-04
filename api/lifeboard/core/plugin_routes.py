@@ -40,13 +40,17 @@ class _Call:
     future: concurrent.futures.Future[dict[str, Any]]
     started: float  # time.monotonic()
     key: _Key
+    timed_out: bool = False  # set under _inflight_lock by the first waiter that times out
 
     def deadline(self) -> float:
         return self.started + SUMMARY_TIMEOUT_S
 
 
-# Plugin id -> the summary call still running for it (at most one per plugin).
-_inflight: dict[str, _Call] = {}
+# Calls one plugin may have in flight at once, each for a different range.
+MAX_CALLS_PER_PLUGIN = 2
+
+# Plugin id -> range -> the summary call still running for it.
+_inflight: dict[str, dict[_Key, _Call]] = {}
 _inflight_lock = threading.Lock()
 
 
@@ -126,8 +130,11 @@ def _describe(exc: BaseException | None) -> str:
 def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: Exception | None):
     # Clear before settling, so the next request starts a new call.
     with _inflight_lock:
-        if _inflight.get(plugin_id) is call:
-            del _inflight[plugin_id]
+        calls = _inflight.get(plugin_id, {})
+        if calls.get(call.key) is call:
+            del calls[call.key]
+            if not calls:
+                del _inflight[plugin_id]
     detail = ""
     if error is not None:
         cause = error.__cause__
@@ -156,14 +163,20 @@ def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: E
 
 def _acquire(
     plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
-) -> tuple[_Call, bool]:
-    """The plugin's in-flight call, or a new one on a daemon thread (True if new)."""
+) -> tuple[_Call | None, bool]:
+    """The in-flight call for this range, or a new one on a daemon thread (True if new).
+
+    None when the plugin already has MAX_CALLS_PER_PLUGIN calls in flight for other ranges.
+    """
     with _inflight_lock:
-        call = _inflight.get(plugin.id)
+        calls = _inflight.get(plugin.id, {})
+        call = calls.get(key)
         if call is not None:
             return call, False
+        if len(calls) >= MAX_CALLS_PER_PLUGIN:
+            return None, False
         call = _Call(concurrent.futures.Future(), time.monotonic(), key)
-        _inflight[plugin.id] = call
+        _inflight.setdefault(plugin.id, {})[key] = call
 
     def worker() -> None:
         try:
@@ -224,33 +237,34 @@ def _error(kind: Literal["failed", "timeout", "invalid", "busy"]) -> SummaryErro
 async def _summarise(
     plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
 ) -> SummaryOk | SummaryError:
-    deadline = time.monotonic() + SUMMARY_TIMEOUT_S
-    while True:
-        call, started = _acquire(plugin, key, window, settings)
-        done = call.future.done()
-        if not (started or done) and time.monotonic() >= call.deadline():
-            logger.warning("summary still running for plugin %s", plugin.id)
-            return _error("busy")
-        # Join the running call; shield it so one waiter's timeout or disconnect cancels
-        # only that waiter. wrap_future also bridges a call started on another event loop.
-        waiter = asyncio.shield(asyncio.wrap_future(call.future))
-        try:
-            remaining = min(deadline, call.deadline()) - time.monotonic()
-            data = await asyncio.wait_for(waiter, None if done else remaining)
-        except TimeoutError:
+    # Log lines here carry only plain strings: the loop must never wait on plugin code.
+    call, started = _acquire(plugin, key, window, settings)
+    if call is None:
+        logger.warning("summary still running for plugin %s (other ranges)", plugin.id)
+        return _error("busy")
+    done = call.future.done()
+    if not (started or done) and time.monotonic() >= call.deadline():
+        logger.warning("summary still running for plugin %s", plugin.id)
+        return _error("busy")
+    # Join the running call; shield it so one waiter's timeout or disconnect cancels
+    # only that waiter. wrap_future also bridges a call started on another event loop.
+    waiter = asyncio.shield(asyncio.wrap_future(call.future))
+    try:
+        remaining = call.deadline() - time.monotonic()
+        data = await asyncio.wait_for(waiter, None if done else remaining)
+    except TimeoutError:
+        with _inflight_lock:
+            first, call.timed_out = not call.timed_out, True
+        if first:  # once per call, not per waiter
             logger.warning("summary timed out for plugin %s", plugin.id)
-            return _error("timeout")
-        except Exception as exc:  # already logged by the worker
-            if call.key != key:
-                continue
-            return _error("invalid" if isinstance(exc, PluginInvalid) else "failed")
-        if call.key != key:
-            continue  # that call was for another range; now start ours
-        try:
-            return SummaryOk.model_validate({"status": "ok", "summary": data})
-        except Exception:
-            logger.exception("summary returned invalid data for plugin %s", plugin.id)
-            return _error("invalid")
+        return _error("timeout")
+    except Exception as exc:  # already logged by the worker
+        return _error("invalid" if isinstance(exc, PluginInvalid) else "failed")
+    try:
+        return SummaryOk.model_validate({"status": "ok", "summary": data})
+    except Exception:
+        logger.exception("summary returned invalid data for plugin %s", plugin.id)
+        return _error("invalid")
 
 
 def _iso_only(value: object) -> object:

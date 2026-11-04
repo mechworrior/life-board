@@ -23,13 +23,14 @@ rolled back and closed, and its connection closed, when the call ends. The datab
 WAL mode, so a slow summary never blocks writers.
 
 Each call runs on its own daemon thread with its own event loop and a copy of the request's
-context vars, under a deadline (`SUMMARY_TIMEOUT_S`, 5s from when the call started). At most
-one call per plugin is in flight: a request that arrives while one is running for the same
-range (every request without `start`/`end` counts as the same range) waits for it and shares
-its result; one for another range waits for it to end, then starts its own. After the
+context vars, under a deadline (`SUMMARY_TIMEOUT_S`, 5s from when the call started). A
+request that arrives while a call is running for the same range (every request without
+`start`/`end` counts as the same range) waits for it and shares its result. A plugin runs at
+most two calls at once (`MAX_CALLS_PER_PLUGIN`), each for a different range; a request for a
+third range reports `busy` at once. The shell only ever asks for the default range. After the
 deadline the response reports `timeout` and the thread is abandoned, not killed; until it
-ends, further requests report `busy` for that plugin. Never block forever or rely on
-cancellation to stop you. Any exception from `summary()`, including `SystemExit` and
+ends, further requests for that range report `busy`, and it still counts against the cap.
+Never block forever or rely on cancellation to stop you. Any exception from `summary()`, including `SystemExit` and
 `CancelledError`, is reported as `failed`, and logged even if it comes after the deadline.
 
 The returned `Summary` is validated and turned into JSON on the same thread, inside the
