@@ -1,0 +1,130 @@
+import asyncio
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Column, Integer, text
+from sqlalchemy.orm import registry
+
+from lifeboard.core import plugin_routes
+from lifeboard.core.db import get_engine
+from lifeboard.core.plugin import Ctx, DateRange, Summary
+from lifeboard.main import create_app
+from tests.fakes import FakePlugin
+
+
+def test_plugins_get_separate_sessions() -> None:
+    reg = registry()
+
+    @reg.mapped
+    class Row:
+        __tablename__ = "t"
+        id = Column(Integer, primary_key=True)
+
+    reg.metadata.create_all(get_engine())
+    seen: list[int] = []
+
+    async def breaker(ctx: Ctx) -> Summary:
+        seen.append(id(ctx.session))
+        ctx.session.add(Row(id=1))
+        ctx.session.add(Row(id=1))
+        ctx.session.flush()  # IntegrityError leaves the session needing rollback
+        return Summary(metrics={})
+
+    async def healthy(ctx: Ctx) -> Summary:
+        seen.append(id(ctx.session))
+        ctx.session.execute(text("select 1"))
+        return Summary(metrics={})
+
+    app = create_app([FakePlugin("aa", ctx_handler=breaker), FakePlugin("bb", ctx_handler=healthy)])
+    results = TestClient(app).get("/api/summaries").json()["results"]
+    assert results["aa"]["kind"] == "failed"
+    assert results["bb"]["status"] == "ok"
+    assert len(set(seen)) == 2
+
+
+def test_blocking_plugin_times_out_on_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def blocker(_: DateRange) -> Summary:
+        time.sleep(2)
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.3)
+    app = create_app([FakePlugin("good"), FakePlugin("slow", handler=blocker)])
+    started = time.monotonic()
+    response = TestClient(app).get("/api/summaries")
+    assert time.monotonic() - started < 1.5
+    results = response.json()["results"]
+    assert results["good"]["status"] == "ok"
+    assert results["slow"]["kind"] == "timeout"
+
+
+@pytest.mark.parametrize(
+    ("params", "loc"),
+    [
+        ({"start": "0001-01-01T00:00:00+05:00"}, "start"),
+        ({"start": "9999-12-31T23:59:59-05:00"}, "start"),
+        ({"end": "0001-01-01T00:00:00"}, "end"),
+        ({"end": "9999-12-31T23:59:59-05:00"}, "end"),
+    ],
+)
+def test_range_edge_is_422(params: dict[str, str], loc: str) -> None:
+    response = TestClient(create_app()).get("/api/summaries", params=params)
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"][0]["loc"] == ["query", loc]
+
+
+def test_plugin_cancelled_error_is_failed() -> None:
+    async def cancelled(_: DateRange) -> Summary:
+        raise asyncio.CancelledError
+
+    app = create_app([FakePlugin("good"), FakePlugin("bad", handler=cancelled)])
+    response = TestClient(app).get("/api/summaries")
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert results["good"]["status"] == "ok"
+    assert results["bad"]["kind"] == "failed"
+
+
+def test_plugin_swallowing_cancellation_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def swallow(_: DateRange) -> Summary:
+        try:
+            await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            return Summary(metrics={})
+        return Summary(metrics={})
+
+    async def swallow_blocking(_: DateRange) -> Summary:
+        try:
+            await asyncio.sleep(0)
+            time.sleep(1)
+        except asyncio.CancelledError:
+            pass
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.3)
+    app = create_app(
+        [FakePlugin("aa", handler=swallow), FakePlugin("bb", handler=swallow_blocking)]
+    )
+    results = TestClient(app).get("/api/summaries").json()["results"]
+    assert results["aa"]["kind"] == "timeout"
+    assert results["bb"]["kind"] == "timeout"
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [
+        {"x": float("nan")},
+        {"x": float("inf")},
+        {"x": float("-inf")},
+        {"x": [1, {"y": float("nan")}]},
+        {"x": {"y": [float("inf")]}},
+    ],
+)
+def test_non_finite_metrics_are_invalid(metrics: dict) -> None:
+    async def bad(_: DateRange) -> Summary:
+        return Summary(metrics=metrics)
+
+    app = create_app([FakePlugin("good"), FakePlugin("bad", handler=bad)])
+    results = TestClient(app).get("/api/summaries").json()["results"]
+    assert results["good"]["status"] == "ok"
+    assert results["bad"]["kind"] == "invalid"
