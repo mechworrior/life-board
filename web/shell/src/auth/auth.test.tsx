@@ -304,6 +304,8 @@ it.each([
   ["/%2e//evil.com", "/"],
   ["/x/..//evil.com", "/"],
   ["/x/../\\evil.com", "/"],
+  [`blob:${window.location.origin}//evil.example`, "/"],
+  [`${window.location.origin}/apps/dummy`, "/apps/dummy"],
   ["/%09/evil.example", "/%09/evil.example"],
   ["/apps/dummy?x=1#top", "/apps/dummy?x=1#top"],
 ])("safeRedirect(%j) is %j", (target, expected) => {

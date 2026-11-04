@@ -13,9 +13,15 @@ export function safeRedirect(target: string) {
   if (/[\p{Cc}\s]/u.test(target)) return "/";
   try {
     const url = new URL(target, window.location.origin);
-    if (url.origin !== window.location.origin) return "/";
+    // blob: URLs report the inner origin, so the protocol is checked too.
+    if (
+      url.origin !== window.location.origin ||
+      url.protocol !== window.location.protocol
+    )
+      return "/";
     const path = url.pathname + url.search + url.hash;
-    return path.startsWith("//") || path.startsWith("/\\") ? "/" : path;
+    const single = path.startsWith("/") && !/^\/[/\\]/.test(path);
+    return single ? path : "/";
   } catch {
     return "/";
   }
