@@ -121,11 +121,26 @@ def test_non_finite_decimal_is_invalid(value: str) -> None:
     assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
 
 
-def test_finite_decimal_is_ok() -> None:
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("12.50", 12.5), ("3", 3), ("3.000", 3), ("-0.25", -0.25), ("9007199254740991", 2**53 - 1)],
+)
+def test_finite_decimal_goes_out_as_a_number(value: str, expected: float) -> None:
+    # Numeric columns and SUM() give Decimals; a tile wants a number, not a string.
     async def num(_: DateRange) -> Summary:
-        return Summary(metrics={"x": Decimal("1.5")})
+        return Summary(metrics={"x": Decimal(value), "y": [{"z": Decimal(value)}]})
 
-    assert _result(FakePlugin("aa", handler=num))["summary"]["metrics"] == {"x": "1.5"}
+    metrics = _result(FakePlugin("aa", handler=num))["summary"]["metrics"]
+    assert metrics == {"x": expected, "y": [{"z": expected}]}
+    assert type(metrics["x"]) is type(expected)
+
+
+@pytest.mark.parametrize("value", ["1e20", "9007199254740992", "-9007199254740992"])
+def test_integral_decimal_beyond_js_safe_range_is_invalid(value: str) -> None:
+    async def num(_: DateRange) -> Summary:
+        return Summary(metrics={"x": {"y": Decimal(value)}})
+
+    assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
 
 
 def test_datetimes_go_out_in_utc() -> None:

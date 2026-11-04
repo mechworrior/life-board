@@ -6,6 +6,7 @@ import contextlib
 import contextvars
 import json
 import logging
+import math
 import threading
 import time
 import traceback
@@ -87,11 +88,24 @@ def _safe_int(text: str) -> int:
     return value
 
 
-def _jsonable(value: object) -> object:
-    # Pydantic would send a non-finite Decimal as the string "NaN", and a naive datetime
-    # without an offset.
-    if isinstance(value, Decimal) and not value.is_finite():
+def _decimal(value: Decimal) -> int | float:
+    # Pydantic would send a Decimal (from Numeric columns and SUM) as a string, "NaN" included.
+    if not value.is_finite():
         raise ValueError("non-finite Decimal")
+    if value == value.to_integral_value():
+        if abs(value) > MAX_SAFE_INT:  # before int(): 1e999999 would be a huge int
+            raise ValueError("integer too large for a JS number")
+        return int(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Decimal too large for a float")
+    return number
+
+
+def _jsonable(value: object) -> object:
+    # Pydantic would send a naive datetime without an offset.
+    if isinstance(value, Decimal):
+        return _decimal(value)
     if isinstance(value, datetime):
         value = _utc(value)
     return to_jsonable_python(value)

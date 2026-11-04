@@ -47,6 +47,8 @@ The returned `Summary` is validated and turned into JSON on the same thread, ins
 deadline. Anything that goes wrong there, including an exception raised by a computed field
 or a property, is reported as `invalid`. `metrics` must be finite JSON: NaN/inf (float or
 `Decimal`), and integers beyond ±(2^53 - 1) (which a JS number can't hold exactly), are
-`invalid`. Datetimes go out in UTC; naive ones are taken to be UTC already.
+`invalid`. A finite `Decimal` (what `Numeric` columns and `SUM()` return) goes out as a
+number: an int when it is integral (so the same ±(2^53 - 1) limit applies), otherwise a float.
+Datetimes go out in UTC; naive ones are taken to be UTC already.
 
 The web half is in `web/plugins/README.md`.
