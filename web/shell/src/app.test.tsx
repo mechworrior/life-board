@@ -1337,15 +1337,42 @@ it("Retry on the offline summaries marker keeps the marker through the retry win
     await act(() => vi.advanceTimersByTimeAsync(8000));
     const marker = () => screen.queryByText(/showing last known summaries/);
     expect(marker()).toBeInTheDocument();
+    const held = holdSummaries();
     fireEvent.click(
       within(marker()?.parentElement as HTMLElement).getByRole("button", {
         name: "Retry",
       }),
     );
+    // The Retry fetch is still in flight: the marker must stay.
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(marker()).toBeInTheDocument();
+    await act(async () => held[0].resolve());
     for (const ms of [100, 1000, 2000, 4000, 4000]) {
       await act(() => vi.advanceTimersByTimeAsync(ms));
       expect(marker()).toBeInTheDocument();
     }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a first load with nothing cached retries on its own and renders", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    stubApi();
+    const ok = fetchMock.getMockImplementation() as (
+      r: Request,
+    ) => Promise<Response>;
+    let failed = 0;
+    fetchMock.mockImplementation(async (r: Request) => {
+      if (!failed++) return new Response("boom", { status: 500 });
+      return ok(r);
+    });
+    renderApp({ client: prodClient(), webPlugins: [mk("dummy")] });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findByText("generic tile body")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   } finally {
     vi.useRealTimers();
   }
