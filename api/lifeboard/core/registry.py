@@ -13,7 +13,7 @@ _SLUG = re.compile(r"^[a-z][a-z0-9]*$")
 
 
 # Ids the core owns under /api.
-RESERVED_IDS = {"plugins", "summaries", "health"}
+RESERVED_IDS = {"plugins", "summaries", "health", "auth", "core", "mcp"}
 
 
 class PluginRegistryError(ValueError):

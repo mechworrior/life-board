@@ -46,7 +46,7 @@ def test_non_slug_id_rejected(bad: str) -> None:
         validate_plugins([FakePlugin(bad)])
 
 
-@pytest.mark.parametrize("reserved", ["plugins", "summaries", "health"])
+@pytest.mark.parametrize("reserved", ["plugins", "summaries", "health", "auth", "core", "mcp"])
 def test_reserved_id_rejected(reserved: str) -> None:
     with pytest.raises(PluginRegistryError, match="reserved"):
         validate_plugins([FakePlugin(reserved)])

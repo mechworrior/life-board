@@ -4,6 +4,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 from sqlmodel import SQLModel
 
+import lifeboard.core.auth_models  # noqa: F401  (core auth tables)
 import lifeboard.core.plugin  # noqa: F401  (ensures plugin contract models are loaded)
 import lifeboard.core.registry  # noqa: F401  (registers plugin tables in SQLModel.metadata)
 from lifeboard.core.settings import get_settings
