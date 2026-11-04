@@ -34,7 +34,7 @@ def test_upgrade_head_creates_auth_tables(data_dir: Path) -> None:
         "core_credential",
         "core_owner",
         "core_session",
-        "core_auth_challenge",
+        "core_used_flow",
         "core_setup_token",
     } <= names
 

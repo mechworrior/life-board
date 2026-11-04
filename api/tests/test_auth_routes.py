@@ -1,19 +1,23 @@
 import base64
+import hashlib
+import hmac
+import json
 import secrets
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlmodel import Session, select
 
 from lifeboard.core import auth_routes
 from lifeboard.core.auth import CSRF_HEADER, SESSION_COOKIE, b64url, hash_token
 from lifeboard.core.auth_models import (
-    CoreAuthChallenge,
     CoreCredential,
     CoreOwner,
     CoreSetupToken,
+    CoreUsedFlow,
     utcnow,
 )
 from lifeboard.core.auth_routes import owner_user_handle
@@ -22,7 +26,7 @@ from lifeboard.core.settings import get_settings
 from lifeboard.core.webauthn import get_webauthn
 from lifeboard.main import create_app
 from tests.clients import anon_client
-from tests.fakes import FAKE_AAGUID, FakeAuthenticator, FakeWebAuthn
+from tests.fakes import FAKE_AAGUID, FakeAuthenticator, FakeWebAuthn, b64url_decode
 
 ORIGIN = "https://localhost"
 FAILED = {"detail": "Authentication failed"}
@@ -255,23 +259,6 @@ def test_challenge_single_use(client: TestClient) -> None:
     assert response.json() == FAILED
 
 
-def test_challenge_expiry(client: TestClient) -> None:
-    assert register(client, setup_token()).status_code == 200
-    flow = client.post("/api/auth/login/begin").json()
-    with Session(get_engine()) as db:
-        row = db.exec(
-            select(CoreAuthChallenge).where(CoreAuthChallenge.flow_id == flow["flowId"])
-        ).one()
-        row.expires_at = utcnow() - timedelta(seconds=1)
-        db.add(row)
-        db.commit()
-    body = {
-        "flowId": flow["flowId"],
-        "credential": auth_credential(flow["options"]["challenge"], 1),
-    }
-    assert client.post("/api/auth/login/finish", json=body).status_code == 401
-
-
 def test_challenge_kind_must_match(client: TestClient) -> None:
     token = setup_token()
     flow = client.post("/api/auth/login/begin").json()
@@ -284,6 +271,14 @@ def test_challenge_kind_must_match(client: TestClient) -> None:
         },
     )
     assert response.status_code == 401
+    assert register(client, token).status_code == 200
+    flow = client.post("/api/auth/register/begin", json={"setupToken": setup_token()}).json()
+    body = {
+        "flowId": flow["flowId"],
+        "credential": auth_credential(flow["options"]["challenge"], 1),
+    }
+    assert client.post("/api/auth/login/finish", json=body).status_code == 401
+    assert login(client, 1).status_code == 200  # the same credential works with a login flow
 
 
 def test_unknown_credential_rejected(client: TestClient) -> None:
@@ -453,40 +448,6 @@ def test_descriptor_transports_schema_is_not_nullable() -> None:
     }
 
 
-def _challenge_rows() -> int:
-    with Session(get_engine()) as db:
-        return len(db.exec(select(CoreAuthChallenge)).all())
-
-
-def test_live_challenges_are_capped(client: TestClient) -> None:
-    assert register(client, setup_token()).status_code == 200
-    flows = [client.post("/api/auth/login/begin").json() for _ in range(300)]
-    assert _challenge_rows() <= 20
-    oldest, newest = flows[0], flows[-1]
-    body = {
-        "flowId": oldest["flowId"],
-        "credential": auth_credential(oldest["options"]["challenge"], 1),
-    }
-    assert client.post("/api/auth/login/finish", json=body).status_code == 401
-    body = {
-        "flowId": newest["flowId"],
-        "credential": auth_credential(newest["options"]["challenge"], 1),
-    }
-    assert client.post("/api/auth/login/finish", json=body).status_code == 200
-
-
-def test_expired_challenges_swept_on_begin(client: TestClient) -> None:
-    for _ in range(3):
-        client.post("/api/auth/login/begin")
-    with Session(get_engine()) as db:
-        for row in db.exec(select(CoreAuthChallenge)):
-            row.expires_at = utcnow() - timedelta(seconds=1)
-            db.add(row)
-        db.commit()
-    client.post("/api/auth/login/begin")
-    assert _challenge_rows() == 1
-
-
 class RacingWebAuthn(FakeWebAuthn):
     """Another finish claims the setup token while this one is verifying."""
 
@@ -521,23 +482,173 @@ def test_duplicate_credential_is_409_and_keeps_the_token(client: TestClient) -> 
     assert row.used_at is None
 
 
-def test_challenge_ttl(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def _total_rows() -> int:
+    with Session(get_engine()) as db:
+        names = db.exec(text("select name from sqlite_master where type='table'")).all()
+        return sum(db.exec(text(f'select count(*) from "{n}"')).one()[0] for (n,) in names)
+
+
+def test_anonymous_begins_write_nothing_and_keep_a_login_flow(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    client.cookies.clear()
+    mine = client.post("/api/auth/login/begin").json()
+    before = _total_rows()
+    for _ in range(300):
+        assert client.post("/api/auth/login/begin").status_code == 200
+    assert _total_rows() == before
+    body = {
+        "flowId": mine["flowId"],
+        "credential": auth_credential(mine["options"]["challenge"], 1),
+    }
+    assert client.post("/api/auth/login/finish", json=body).status_code == 200
+
+
+def test_anonymous_begins_keep_a_register_flow(client: TestClient) -> None:
+    token = setup_token()
+    mine = client.post("/api/auth/register/begin", json={"setupToken": token}).json()
+    before = _total_rows()
+    for _ in range(300):
+        assert client.post("/api/auth/login/begin").status_code == 200
+    assert _total_rows() == before
+    body = {
+        "flowId": mine["flowId"],
+        "setupToken": token,
+        "credential": reg_credential(mine["options"]["challenge"]),
+    }
+    assert client.post("/api/auth/register/finish", json=body).status_code == 200
+
+
+def _finish_login(client: TestClient, flow: dict[str, Any], count: int) -> int:
+    body = {
+        "flowId": flow["flowId"],
+        "credential": auth_credential(flow["options"]["challenge"], count),
+    }
+    return client.post("/api/auth/login/finish", json=body).status_code
+
+
+def _reflow(flow_id: str, **changes: Any) -> str:
+    """The same flow id with its payload changed and the original signature kept."""
+    payload, _, mac = flow_id.rpartition(".")
+    data = json.loads(b64url_decode(payload)) | changes
+    return f"{b64url(json.dumps(data).encode())}.{mac}"
+
+
+def test_tampered_flow_id_rejected(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    flow = client.post("/api/auth/login/begin").json()
+    payload, _, mac = flow["flowId"].rpartition(".")
+    flipped = ("A" if mac[0] != "A" else "B") + mac[1:]
+    data = json.loads(b64url_decode(payload))
+    for bad in (
+        f"{payload}.{flipped}",
+        payload,
+        "",
+        "x.y",
+        _reflow(flow["flowId"], exp=data["exp"] + 10**9),
+        _reflow(flow["flowId"], kind="register"),
+    ):
+        assert _finish_login(client, flow | {"flowId": bad}, 1) == 401, bad
+    assert _finish_login(client, flow, 1) == 200
+
+
+def test_flow_signed_with_an_old_secret_rejected(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert register(client, setup_token()).status_code == 200
+    flow = client.post("/api/auth/login/begin").json()
+    monkeypatch.setenv("SESSION_SECRET", "r" * 22 + "otated-secret-0123456789")
+    get_settings.cache_clear()
+    assert _finish_login(client, flow, 1) == 401
+    assert login(client, 1).status_code == 200
+
+
+def test_flow_key_is_not_the_session_key(client: TestClient) -> None:
+    flow_id = client.post("/api/auth/login/begin").json()["flowId"]
+    payload, _, mac = flow_id.rpartition(".")
+    raw = hmac.new(get_settings().session_secret.encode(), payload.encode(), hashlib.sha256)
+    assert mac != b64url(raw.digest())
+
+
+def test_flow_ttl_boundary(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert timedelta(minutes=5) == auth_routes.CHALLENGE_TTL
     assert register(client, setup_token()).status_code == 200
     t0 = utcnow()
     monkeypatch.setattr(auth_routes, "utcnow", lambda: t0)
     flows = [client.post("/api/auth/login/begin").json() for _ in range(2)]
     assert flows[0]["options"]["timeout"] == 300_000
-    with Session(get_engine()) as db:
-        rows = db.exec(select(CoreAuthChallenge)).all()
-    assert {r.expires_at for r in rows} == {t0 + timedelta(minutes=5)}
     for count, flow, offset, expected in (
         (1, flows[0], timedelta(minutes=5) - timedelta(microseconds=1), 200),
         (2, flows[1], timedelta(minutes=5), 401),
     ):
         monkeypatch.setattr(auth_routes, "utcnow", lambda o=offset: t0 + o)
-        body = {
-            "flowId": flow["flowId"],
-            "credential": auth_credential(flow["options"]["challenge"], count),
-        }
-        assert client.post("/api/auth/login/finish", json=body).status_code == expected
+        assert _finish_login(client, flow, count) == expected
+
+
+def _used_flows() -> list[CoreUsedFlow]:
+    with Session(get_engine()) as db:
+        return list(db.exec(select(CoreUsedFlow)).all())
+
+
+def test_only_successful_finishes_are_recorded(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    assert len(_used_flows()) == 1
+    flow = client.post("/api/auth/login/begin").json()
+    assert _finish_login(client, flow, 1) == 200
+    used = _used_flows()
+    assert [u.flow_hash for u in used][-1] == hashlib.sha256(flow["flowId"].encode()).hexdigest()
+    before = _total_rows()
+    flow = client.post("/api/auth/login/begin").json()
+    bad = auth_credential(b64url(b"x" * 32), 2)
+    response = client.post(
+        "/api/auth/login/finish", json={"flowId": flow["flowId"], "credential": bad}
+    )
+    assert response.status_code == 401
+    assert _total_rows() == before
+
+
+def test_used_flows_swept_once_expired(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert register(client, setup_token()).status_code == 200
+    t0 = utcnow()
+    monkeypatch.setattr(auth_routes, "utcnow", lambda: t0 + timedelta(minutes=5))
+    assert login(client, 1).status_code == 200
+    assert len(_used_flows()) == 1
+
+
+class RacingFlowWebAuthn(FakeWebAuthn):
+    """A concurrent finish of the same flow records it while this one is verifying."""
+
+    flow_id = ""
+
+    def verify_authentication(self, credential: Any, **kwargs: Any) -> Any:
+        with Session(get_engine()) as db:
+            db.add(
+                CoreUsedFlow(
+                    flow_hash=hash_token(self.flow_id), expires_at=utcnow() + timedelta(minutes=5)
+                )
+            )
+            db.commit()
+        return super().verify_authentication(credential, **kwargs)
+
+
+def test_concurrent_finish_of_one_flow_is_rejected(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    client.cookies.clear()
+    flow = client.post("/api/auth/login/begin").json()
+    RacingFlowWebAuthn.flow_id = flow["flowId"]
+    client.app.dependency_overrides[get_webauthn] = RacingFlowWebAuthn  # type: ignore[attr-defined]
+    assert _finish_login(client, flow, 1) == 401
+    assert client.cookies.get(SESSION_COOKIE) is None
+    with Session(get_engine()) as db:
+        assert db.exec(select(CoreCredential)).one().sign_count == 0
+
+
+@pytest.mark.parametrize("flow_id", ["\ud800.x", "x.\ud800", "é.é", "e30.x", "W10.x"])
+def test_malformed_flow_id_rejected(client: TestClient, flow_id: str) -> None:
+    body = {"flowId": flow_id, "credential": auth_credential(b64url(b"x" * 32), 1)}
+    # json.dumps escapes lone surrogates, which the client's own encoder would refuse.
+    response = client.post(
+        "/api/auth/login/finish",
+        content=json.dumps(body),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code in (401, 422)

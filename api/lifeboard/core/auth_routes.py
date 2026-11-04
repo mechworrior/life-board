@@ -1,8 +1,11 @@
 """Passkey registration and login, logout, and the current session."""
 
+import base64
+import hashlib
+import hmac
 import json
 import secrets
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -22,11 +25,11 @@ from lifeboard.core.auth import (
     set_session_cookie,
 )
 from lifeboard.core.auth_models import (
-    CoreAuthChallenge,
     CoreCredential,
     CoreOwner,
     CoreSession,
     CoreSetupToken,
+    CoreUsedFlow,
     utcnow,
 )
 from lifeboard.core.db import get_session
@@ -50,7 +53,8 @@ from lifeboard.core.webauthn import (
 )
 
 CHALLENGE_TTL = timedelta(minutes=5)
-MAX_LIVE_CHALLENGES = 20  # anonymous begin calls cannot grow the table without bound
+FLOW_KEY_LABEL = b"lifeboard-flow-v1"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 RP_NAME = "Life-Board"
 USER_NAME = "owner"
 
@@ -127,38 +131,53 @@ def _descriptors(db: Session) -> list[PublicKeyCredentialDescriptorJSON]:
     ]
 
 
-def _new_challenge(db: Session, kind: Literal["register", "login"]) -> tuple[str, bytes]:
-    now = utcnow()
-    db.exec(delete(CoreAuthChallenge).where(col(CoreAuthChallenge.expires_at) <= now))
-    # Evict the oldest so that, with the new row, at most MAX_LIVE_CHALLENGES remain.
-    keep = (
-        select(CoreAuthChallenge.id)
-        .order_by(col(CoreAuthChallenge.id).desc())
-        .limit(MAX_LIVE_CHALLENGES - 1)
-    )
-    db.exec(delete(CoreAuthChallenge).where(col(CoreAuthChallenge.id).not_in(keep)))
-    flow_id, challenge = secrets.token_urlsafe(16), secrets.token_bytes(32)
-    db.add(
-        CoreAuthChallenge(
-            flow_id=flow_id, kind=kind, challenge=challenge, expires_at=now + CHALLENGE_TTL
-        )
-    )
-    db.commit()
-    return flow_id, challenge
+def _b64url_decode(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def _consume_challenge(db: Session, flow_id: str, kind: str) -> bytes:
-    """Single use: the row is deleted whether or not the flow then succeeds."""
-    row = db.exec(select(CoreAuthChallenge).where(CoreAuthChallenge.flow_id == flow_id)).first()
-    if row is None:
+def _flow_mac(settings: Settings, payload: str) -> str:
+    # Domain-separated, so the flow key never equals the session-signing key.
+    key = hmac.new(settings.session_secret.encode(), FLOW_KEY_LABEL, hashlib.sha256).digest()
+    return b64url(hmac.new(key, payload.encode(), hashlib.sha256).digest())
+
+
+def _new_flow(settings: Settings, kind: Literal["register", "login"]) -> tuple[str, bytes]:
+    """A signed, self-contained flow id. Begin writes nothing, so anonymous floods cost nothing."""
+    challenge = secrets.token_bytes(32)
+    exp = (utcnow() + CHALLENGE_TTL - _EPOCH) // timedelta(microseconds=1)
+    data = {"kind": kind, "challenge": b64url(challenge), "exp": exp}
+    payload = b64url(json.dumps(data, separators=(",", ":")).encode())
+    return f"{payload}.{_flow_mac(settings, payload)}", challenge
+
+
+def _open_flow(settings: Settings, flow_id: str, kind: str) -> tuple[bytes, datetime]:
+    """Check the signature, kind and expiry; return the challenge and expiry."""
+    payload, _, mac = flow_id.rpartition(".")
+    try:
+        expected = _flow_mac(settings, payload).encode()
+        if not payload or not hmac.compare_digest(mac.encode(), expected):
+            raise _failed()
+        data = json.loads(_b64url_decode(payload))
+        challenge = _b64url_decode(data["challenge"])
+        expires_at = _EPOCH + timedelta(microseconds=data["exp"])
+        flow_kind = data["kind"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise _failed() from e
+    if flow_kind != kind or expires_at <= utcnow():
         raise _failed()
-    row_kind, challenge, expires_at = row.kind, row.challenge, row.expires_at
-    # Conditional delete so two concurrent finishes cannot both consume it.
-    deleted = db.exec(delete(CoreAuthChallenge).where(CoreAuthChallenge.id == row.id))
-    db.commit()
-    if deleted.rowcount != 1 or row_kind != kind or expires_at <= utcnow():
-        raise _failed()
-    return challenge
+    return challenge, expires_at
+
+
+def _claim_flow(db: Session, flow_id: str, expires_at: datetime) -> None:
+    """Record a successful finish. The unique hash makes any second finish, even a concurrent
+    one, fail. Failed finishes write nothing."""
+    db.exec(delete(CoreUsedFlow).where(col(CoreUsedFlow.expires_at) <= utcnow()))
+    db.add(CoreUsedFlow(flow_hash=hash_token(flow_id), expires_at=expires_at))
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        raise _failed() from e
 
 
 def _start_session(db: Session, request: Request, response: Response) -> Me:
@@ -180,7 +199,7 @@ def register_begin(
     # Always needs a setup token: a stolen session must not be able to add a passkey.
     if _valid_setup_token(db, body.setup_token) is None:
         raise HTTPException(status_code=403, detail="Not allowed")
-    flow_id, challenge = _new_challenge(db, "register")
+    flow_id, challenge = _new_flow(settings, "register")
     options = PublicKeyCredentialCreationOptionsJSON(
         rp=PublicKeyCredentialRpEntity(id=settings.rp_id, name=RP_NAME),
         user=PublicKeyCredentialUserEntityJSON(
@@ -206,7 +225,7 @@ def register_finish(
     settings: SettingsDep,
     verifier: Verifier,
 ) -> Me:
-    challenge = _consume_challenge(db, body.flow_id, "register")
+    challenge, flow_expires_at = _open_flow(settings, body.flow_id, "register")
     setup = _valid_setup_token(db, body.setup_token)
     if setup is None:
         raise HTTPException(status_code=403, detail="Not allowed")
@@ -223,6 +242,7 @@ def register_finish(
         raise HTTPException(status_code=503, detail="Passkeys are not available yet") from e
     except WebAuthnError as e:
         raise _failed() from e
+    _claim_flow(db, body.flow_id, flow_expires_at)
     exists = select(CoreCredential).where(CoreCredential.credential_id == verified.credential_id)
     if db.exec(exists).first() is not None:
         raise HTTPException(status_code=409, detail="Passkey already registered")
@@ -251,7 +271,7 @@ def register_finish(
 
 @router.post("/login/begin", response_model=LoginBeginResponse, response_model_exclude_none=True)
 def login_begin(db: Db, settings: SettingsDep) -> LoginBeginResponse:
-    flow_id, challenge = _new_challenge(db, "login")
+    flow_id, challenge = _new_flow(settings, "login")
     options = PublicKeyCredentialRequestOptionsJSON(
         challenge=b64url(challenge),
         timeout=int(CHALLENGE_TTL.total_seconds() * 1000),
@@ -271,7 +291,7 @@ def login_finish(
     settings: SettingsDep,
     verifier: Verifier,
 ) -> Me:
-    challenge = _consume_challenge(db, body.flow_id, "login")
+    challenge, flow_expires_at = _open_flow(settings, body.flow_id, "login")
     credential = db.exec(
         select(CoreCredential).where(CoreCredential.credential_id == body.credential.id)
     ).first()
@@ -296,6 +316,7 @@ def login_finish(
     sign_count = verified.new_sign_count
     if (sign_count or credential.sign_count) and sign_count <= credential.sign_count:
         raise _failed()
+    _claim_flow(db, body.flow_id, flow_expires_at)
     credential.sign_count = sign_count
     credential.credential_backed_up = verified.credential_backed_up
     credential.credential_device_type = verified.credential_device_type

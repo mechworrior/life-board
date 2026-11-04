@@ -46,13 +46,13 @@ class CoreSession(SQLModel, table=True):
     expires_at: datetime  # absolute
 
 
-class CoreAuthChallenge(SQLModel, table=True):
-    __tablename__ = "core_auth_challenge"
+class CoreUsedFlow(SQLModel, table=True):
+    """Signed flow ids that finished successfully, kept until they expire (single use)."""
+
+    __tablename__ = "core_used_flow"
 
     id: int | None = Field(default=None, primary_key=True)
-    flow_id: str = Field(unique=True)
-    kind: Literal["register", "login"] = Field(sa_type=String)
-    challenge: bytes
+    flow_hash: str = Field(unique=True)  # sha256 hex of the flow id
     expires_at: datetime
 
 
