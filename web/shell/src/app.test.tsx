@@ -1082,6 +1082,49 @@ it("a cancelled summaries fetch is aborted", async () => {
   }
 });
 
+it("a Retry aborted by leaving Home still restarts the busy count", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const retry = await giveUp();
+    const held = holdSummaries();
+    fireEvent.click(retry);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    const tabs = within(screen.getByRole("navigation", { name: "Primary" }));
+    fireEvent.click(tabs.getByRole("link", { name: "Apps" }));
+    await vi.waitFor(() => expect(held[0].req.signal.aborted).toBe(true));
+    fireEvent.click(tabs.getByRole("link", { name: "Home" }));
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held[1].resolve());
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    expect(screen.queryByText("Summary unavailable")).toBeNull();
+    const before = summaryCalls();
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(summaryCalls()).toBeGreaterThan(before);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a Retry whose fetch fails still restarts the busy count", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const retry = await giveUp();
+    stubApi({ plugins: [info("a")], fail: ["summaries"] });
+    const before = summaryCalls();
+    fireEvent.click(retry);
+    await vi.waitFor(() => expect(summaryCalls()).toBe(before + 1));
+    expect(
+      await screen.findByText(/showing last known summaries/),
+    ).toBeInTheDocument();
+    stubOne(errResult("busy"));
+    await act(() => vi.advanceTimersByTimeAsync(POLL + 500));
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    expect(screen.queryByText("Summary unavailable")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("an all-ok result is not refetched on a timer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
@@ -1416,4 +1459,17 @@ it("a healthy /api/plugins is not polled", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("a cancelled plugins fetch is aborted", async () => {
+  const held: Request[] = [];
+  fetchMock.mockImplementation((r: Request) => {
+    if (new URL(r.url).pathname === "/api/plugins") held.push(r);
+    return new Promise<Response>(() => {});
+  });
+  const client = prodClient();
+  renderApp({ client });
+  await vi.waitFor(() => expect(held).toHaveLength(1));
+  await client.cancelQueries({ queryKey: ["plugins"] });
+  expect(held[0].signal.aborted).toBe(true);
 });
