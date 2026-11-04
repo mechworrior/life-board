@@ -7,6 +7,8 @@ import os
 import secrets
 import subprocess
 import sys
+import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -47,7 +49,8 @@ GOOD = "abcdefghijklmnopqrstuvwxyz012345"  # 32 distinct characters
         (GOOD, f"  {GOOD}\n", "differ"),
         ("a" * 32, GOOD + "m", "SESSION_SECRET"),
         (GOOD + "s", "ab" * 20, "MCP_TOKEN"),
-        ("abcdefghijklmno" * 3, GOOD + "m", "SESSION_SECRET"),  # 15 distinct
+        ("abcdefg" * 5, GOOD + "m", "SESSION_SECRET"),  # 7 distinct
+        ("31415926535897932384626433832795", GOOD + "m", "SESSION_SECRET"),  # ~106 bits
         (" " * 10 + GOOD[:31] + " " * 10, GOOD + "m", "SESSION_SECRET"),
         (GOOD + "s", GOOD + "é", "MCP_TOKEN.*printable ASCII"),
         (GOOD + "é", GOOD + "m", "SESSION_SECRET.*printable ASCII"),
@@ -89,8 +92,36 @@ def test_import_and_openapi_work_without_secrets() -> None:
     subprocess.run([sys.executable, "-c", code], env=env, cwd=API_DIR, check=True)
 
 
-def test_sixteen_distinct_characters_is_enough() -> None:
-    require_secrets(Settings(session_secret="abcdefghijklmnop" * 2, mcp_token=GOOD))
+def test_eight_distinct_characters_is_enough() -> None:
+    require_secrets(Settings(session_secret="abcdefgh" * 4, mcp_token=GOOD))
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "0123456789" * 4,  # digits: 40 * log2(10) ~ 133 bits, accepted
+        "3" + "1415926535" * 3 + "89793238",  # 39 digits ~ 130 bits
+        "0123456789abcdef" * 2,  # hex: 32 * 4 = 128 bits exactly
+        "0123456789ABCDEF" * 2,
+    ],
+)
+def test_strength_threshold_accepts(secret: str) -> None:
+    require_secrets(Settings(session_secret=secret, mcp_token=GOOD))
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "a" * 32,  # lowercase (~150 bits) but 1 distinct
+        "ab" * 20,
+        "x" * 31,
+        "31415926535897932384626433832795",  # 32 digits ~ 106 bits
+        "3" + "1415926535" * 3 + "8979323",  # 38 digits ~ 126 bits
+    ],
+)
+def test_strength_threshold_refuses(secret: str) -> None:
+    with pytest.raises(ConfigError, match="SESSION_SECRET"):
+        require_secrets(Settings(session_secret=secret, mcp_token=GOOD))
 
 
 def test_runtime_secrets_are_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -303,10 +334,24 @@ def test_half_shared_prefix_is_accepted() -> None:
     require_secrets(Settings(session_secret=GOOD[:16] + "ABCDEFGHIJKLMNOP", mcp_token=GOOD))
 
 
-def test_independent_random_secrets_are_accepted() -> None:
-    for _ in range(500):
-        s = Settings(session_secret=secrets.token_urlsafe(32), mcp_token=secrets.token_urlsafe(32))
-        require_secrets(s)
+def _makefile_secret() -> str:
+    # GEN_SECRET: head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=[:space:]'
+    return base64.b64encode(os.urandom(32)).decode().translate(str.maketrans("+/", "-_", "="))
+
+
+@pytest.mark.parametrize(
+    "generate",
+    [
+        lambda: secrets.token_hex(32),  # openssl rand -hex 32
+        lambda: secrets.token_hex(16),
+        lambda: uuid.uuid4().hex,
+        lambda: secrets.token_urlsafe(32),
+        _makefile_secret,
+    ],
+)
+def test_independent_random_secrets_are_accepted(generate: Callable[[], str]) -> None:
+    for _ in range(2000):
+        require_secrets(Settings(session_secret=generate(), mcp_token=generate()))
 
 
 def _micros_from_now() -> int:

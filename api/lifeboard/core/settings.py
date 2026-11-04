@@ -1,6 +1,7 @@
 """Environment-driven settings."""
 
 import ipaddress
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -12,8 +13,9 @@ from string import hexdigits
 from urllib.parse import urlsplit
 
 MIN_SECRET_LENGTH = 32
-MIN_DISTINCT_CHARS = 16
-_GENERATE = 'python -c "import secrets; print(secrets.token_urlsafe(32))"'
+MIN_SECRET_BITS = 128
+MIN_DISTINCT_CHARS = 8
+_GENERATE = 'python -c "import secrets; print(secrets.token_urlsafe(32))" or openssl rand -hex 32'
 
 
 class ConfigError(RuntimeError):
@@ -131,6 +133,26 @@ def require_config(settings: Settings) -> None:
     _parse_public_url(settings.public_url)
 
 
+def _alphabet_size(value: str) -> int:
+    """The size of the character classes a printable ASCII secret draws from."""
+    chars = set(value)
+    if chars <= set("0123456789"):
+        return 10
+    if chars <= set("0123456789abcdef") or chars <= set("0123456789ABCDEF"):
+        return 16
+    if all(c.islower() for c in chars) or all(c.isupper() for c in chars):
+        return 26
+    if all(c.isalnum() for c in chars):
+        return 62
+    if all(c.isalnum() or c in "-_" for c in chars):
+        return 64
+    return 94
+
+
+def _estimated_bits(value: str) -> float:
+    return len(value) * math.log2(_alphabet_size(value))
+
+
 def require_secrets(settings: Settings) -> None:
     """Refuse to start without strong, distinct SESSION_SECRET and MCP_TOKEN."""
     for name, value in (
@@ -138,14 +160,20 @@ def require_secrets(settings: Settings) -> None:
         ("MCP_TOKEN", settings.mcp_token),
     ):
         value = value.strip()
-        if len(value) < MIN_SECRET_LENGTH or len(set(value)) < MIN_DISTINCT_CHARS:
+        if len(value) < MIN_SECRET_LENGTH:
             raise ConfigError(
-                f"{name} must be set to at least {MIN_SECRET_LENGTH} characters with at least "
-                f"{MIN_DISTINCT_CHARS} distinct ones. Generate one with: {_GENERATE}"
+                f"{name} must be set to at least {MIN_SECRET_LENGTH} characters. "
+                f"Generate one with: {_GENERATE}"
             )
         # Anything else (e.g. unicode) could never be sent back in an HTTP header.
         if not all("!" <= c <= "~" for c in value):
             raise ConfigError(f"{name} must be printable ASCII without spaces.")
+        # Estimated from its length and character classes, so hex secrets pass.
+        if _estimated_bits(value) < MIN_SECRET_BITS or len(set(value)) < MIN_DISTINCT_CHARS:
+            raise ConfigError(
+                f"{name} looks too weak: it needs about {MIN_SECRET_BITS} random bits and at "
+                f"least {MIN_DISTINCT_CHARS} distinct characters. Generate one with: {_GENERATE}"
+            )
     secret, token = settings.session_secret.strip().lower(), settings.mcp_token.strip().lower()
     if secret == token:
         raise ConfigError("SESSION_SECRET and MCP_TOKEN must differ.")

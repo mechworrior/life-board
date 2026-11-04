@@ -14,9 +14,10 @@ shows their notifications, and exposes their data to an AI agent over MCP.
 - **Packaging:** Docker Compose (`deploy/docker/`): `app` (uvicorn serves the API and the built SPA) and
   `caddy` (HTTPS: local CA for `localhost`, Let's Encrypt for a real domain). Images build for amd64 + arm64.
 - **Config:** env vars only, all documented in `.env.example`. No cloud SDKs in app code.
-  `SESSION_SECRET` and `MCP_TOKEN` are required (at least 32 printable ASCII chars with 16
-  distinct, neither containing the other ignoring case, surrounding whitespace stripped);
-  startup refuses otherwise. `make dev` and `make up` generate throwaway values when they are unset.
+  `SESSION_SECRET` and `MCP_TOKEN` are required (at least 32 printable ASCII chars, about 128
+  bits estimated from length and character classes, at least 8 distinct, neither containing
+  the other ignoring case, surrounding whitespace stripped); startup refuses otherwise.
+  Generate with `secrets.token_urlsafe(32)` or `openssl rand -hex 32`. `make dev` and `make up` generate throwaway values when they are unset.
 - Ask the user before adding dependencies beyond this stack or changing the plugin contract.
 
 ## Layout
