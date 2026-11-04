@@ -73,3 +73,51 @@ def test_non_api_prefix_paths_are_not_api(client: TestClient) -> None:
         assert "<title>Life-Board</title>" in response.text
     else:
         assert response.status_code == 404
+
+
+def test_head_on_streamed_get_ends_response_once() -> None:
+    import asyncio
+
+    from fastapi import FastAPI
+    from fastapi.responses import StreamingResponse
+
+    from lifeboard.core.api_http import ApiHttpMiddleware
+
+    app = FastAPI()
+
+    @app.get("/api/stream")
+    async def stream() -> StreamingResponse:
+        return StreamingResponse(iter([b"a", b"b", b"c"]))
+
+    sent: list[dict] = []
+
+    received = False
+
+    async def receive() -> dict:
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()  # never disconnects
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "HEAD",
+        "path": "/api/stream",
+        "raw_path": b"/api/stream",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [],
+        "http_version": "1.1",
+        "scheme": "http",
+        "server": ("test", 80),
+        "client": ("test", 1),
+    }
+    asyncio.run(ApiHttpMiddleware(app)(scope, receive, send))
+    bodies = [m for m in sent if m["type"] == "http.response.body"]
+    assert [m.get("more_body", False) for m in bodies] == [False]
+    assert all(m.get("body", b"") == b"" for m in bodies)

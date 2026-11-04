@@ -38,6 +38,8 @@ class ApiHttpMiddleware:
 
         async def send_no_body(message: Message) -> None:
             if message["type"] == "http.response.body":
+                if message.get("more_body", False):
+                    return  # end the response once, on the final chunk
                 message = {"type": "http.response.body", "body": b"", "more_body": False}
             await send(message)
 
