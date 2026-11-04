@@ -1,5 +1,7 @@
 """FastAPI application factory."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -9,6 +11,7 @@ from pydantic import BaseModel
 from lifeboard.core import registry
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
+from lifeboard.core.settings import get_settings, require_secrets
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -17,10 +20,17 @@ class Health(BaseModel):
     status: Literal["ok"]
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    # Checked here, not at import, so the OpenAPI export runs without secrets.
+    require_secrets(get_settings())
+    yield
+
+
 def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     plugins = registry.PLUGINS if plugins is None else plugins
     registry.validate_plugins(plugins)
-    app = FastAPI(title="Life-Board", version="0.1.0")
+    app = FastAPI(title="Life-Board", version="0.1.0", lifespan=lifespan)
 
     @app.get("/api/health", response_model=Health)
     async def health() -> Health:

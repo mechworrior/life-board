@@ -4,6 +4,14 @@ import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
+
+MIN_SECRET_LENGTH = 32
+_GENERATE = 'python -c "import secrets; print(secrets.token_urlsafe(32))"'
+
+
+class ConfigError(RuntimeError):
+    """Raised at startup when required configuration is missing or unsafe."""
 
 
 def _data_dir() -> Path:
@@ -16,7 +24,6 @@ class Settings:
     public_url: str = field(
         default_factory=lambda: os.environ.get("PUBLIC_URL", "https://localhost")
     )
-    # TODO(M2): refuse to start when SESSION_SECRET or MCP_TOKEN is unset.
     session_secret: str = field(default_factory=lambda: os.environ.get("SESSION_SECRET", ""))
     mcp_token: str = field(default_factory=lambda: os.environ.get("MCP_TOKEN", ""))
     github_token: str = field(default_factory=lambda: os.environ.get("GITHUB_TOKEN", ""))
@@ -28,6 +35,30 @@ class Settings:
     @property
     def database_url(self) -> str:
         return f"sqlite:///{(self.data_dir / 'lifeboard.db').as_posix()}"
+
+    @property
+    def rp_id(self) -> str:
+        return urlsplit(self.public_url).hostname or ""
+
+    @property
+    def origin(self) -> str:
+        url = urlsplit(self.public_url)
+        return f"{url.scheme}://{url.netloc.rsplit('@', 1)[-1]}"
+
+
+def require_secrets(settings: Settings) -> None:
+    """Refuse to start without strong, distinct SESSION_SECRET and MCP_TOKEN."""
+    for name, value in (
+        ("SESSION_SECRET", settings.session_secret),
+        ("MCP_TOKEN", settings.mcp_token),
+    ):
+        if len(value.strip()) < MIN_SECRET_LENGTH:
+            raise ConfigError(
+                f"{name} must be set to at least {MIN_SECRET_LENGTH} characters. "
+                f"Generate one with: {_GENERATE}"
+            )
+    if settings.session_secret == settings.mcp_token:
+        raise ConfigError("SESSION_SECRET and MCP_TOKEN must differ.")
 
 
 @lru_cache
