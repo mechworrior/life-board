@@ -450,3 +450,37 @@ def test_descriptor_transports_schema_is_not_nullable() -> None:
         "smart-card",
         "usb",
     }
+
+
+def _challenge_rows() -> int:
+    with Session(get_engine()) as db:
+        return len(db.exec(select(CoreAuthChallenge)).all())
+
+
+def test_live_challenges_are_capped(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    flows = [client.post("/api/auth/login/begin").json() for _ in range(300)]
+    assert _challenge_rows() <= 20
+    oldest, newest = flows[0], flows[-1]
+    body = {
+        "flowId": oldest["flowId"],
+        "credential": auth_credential(oldest["options"]["challenge"], 1),
+    }
+    assert client.post("/api/auth/login/finish", json=body).status_code == 401
+    body = {
+        "flowId": newest["flowId"],
+        "credential": auth_credential(newest["options"]["challenge"], 1),
+    }
+    assert client.post("/api/auth/login/finish", json=body).status_code == 200
+
+
+def test_expired_challenges_swept_on_begin(client: TestClient) -> None:
+    for _ in range(3):
+        client.post("/api/auth/login/begin")
+    with Session(get_engine()) as db:
+        for row in db.exec(select(CoreAuthChallenge)):
+            row.expires_at = utcnow() - timedelta(seconds=1)
+            db.add(row)
+        db.commit()
+    client.post("/api/auth/login/begin")
+    assert _challenge_rows() == 1

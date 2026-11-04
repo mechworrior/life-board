@@ -7,7 +7,8 @@ import secrets
 from datetime import timedelta
 
 from fastapi import Request, Response
-from sqlmodel import Session, select
+from sqlalchemy import delete, or_
+from sqlmodel import Session, col, select
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.requests import cookie_parser
@@ -64,9 +65,17 @@ def _token_from_cookie(cookie: str | None) -> str | None:
 
 
 def create_session(db: Session) -> str:
-    """Store a new session and return the signed cookie value."""
+    """Store a new session, sweeping expired ones, and return the signed cookie value."""
     token = secrets.token_urlsafe(32)
     now = utcnow()
+    db.exec(
+        delete(CoreSession).where(
+            or_(
+                col(CoreSession.expires_at) <= now,
+                col(CoreSession.last_seen_at) <= now - SESSION_IDLE,
+            )
+        )
+    )
     db.add(
         CoreSession(
             token_hash=hash_token(token),

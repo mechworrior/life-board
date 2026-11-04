@@ -204,7 +204,8 @@ def test_cookie_is_signed_with_session_secret(tables: None) -> None:
 def _age_session(**changes: timedelta) -> str:
     with Session(get_engine()) as db:
         value = create_session(db)
-        row = db.exec(select(CoreSession)).one()
+        token_hash = hashlib.sha256(value.rpartition(".")[0].encode()).hexdigest()
+        row = db.exec(select(CoreSession).where(CoreSession.token_hash == token_hash)).one()
         for field, delta in changes.items():
             setattr(row, field, getattr(row, field) - delta)
         db.add(row)
@@ -273,3 +274,12 @@ def test_csrf_header_required_on_unsafe_methods() -> None:
         response = client.request(method, "/api/anything")
         assert response.status_code == 403, method
     assert client.post("/api/anything", headers={"X-Lifeboard-CSRF": "1"}).status_code == 404
+
+
+def test_expired_sessions_swept_on_create(tables: None) -> None:
+    _age_session(expires_at=auth.SESSION_MAX_AGE + timedelta(seconds=1))
+    _age_session(last_seen_at=auth.SESSION_IDLE + timedelta(seconds=1))
+    with Session(get_engine()) as db:
+        live = create_session(db)
+    assert _session_rows() == 1
+    assert _get_with_cookie(live) == 200

@@ -50,6 +50,7 @@ from lifeboard.core.webauthn import (
 )
 
 CHALLENGE_TTL = timedelta(minutes=5)
+MAX_LIVE_CHALLENGES = 20  # anonymous begin calls cannot grow the table without bound
 RP_NAME = "Life-Board"
 USER_NAME = "owner"
 
@@ -128,8 +129,14 @@ def _descriptors(db: Session) -> list[PublicKeyCredentialDescriptorJSON]:
 
 def _new_challenge(db: Session, kind: Literal["register", "login"]) -> tuple[str, bytes]:
     now = utcnow()
-    for stale in db.exec(select(CoreAuthChallenge).where(CoreAuthChallenge.expires_at <= now)):
-        db.delete(stale)
+    db.exec(delete(CoreAuthChallenge).where(col(CoreAuthChallenge.expires_at) <= now))
+    # Evict the oldest so that, with the new row, at most MAX_LIVE_CHALLENGES remain.
+    keep = (
+        select(CoreAuthChallenge.id)
+        .order_by(col(CoreAuthChallenge.id).desc())
+        .limit(MAX_LIVE_CHALLENGES - 1)
+    )
+    db.exec(delete(CoreAuthChallenge).where(col(CoreAuthChallenge.id).not_in(keep)))
     flow_id, challenge = secrets.token_urlsafe(16), secrets.token_bytes(32)
     db.add(
         CoreAuthChallenge(
