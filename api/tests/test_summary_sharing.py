@@ -180,6 +180,7 @@ def test_joiner_of_a_hung_call_times_out_at_its_deadline(
             elapsed = time.monotonic() - started
             kinds = [(await first).json()["results"]["aa"]["kind"]]
             kinds.append(second.json()["results"]["aa"]["kind"])
+            await asyncio.sleep(0.2)  # clearly past the deadline, not on its edge
             third = await client.get("/api/summaries")
             kinds.append(third.json()["results"]["aa"]["kind"])
             return kinds, elapsed
