@@ -37,14 +37,21 @@ function stubApi({
   finishStatus?: number;
 } = {}) {
   const calls: Calls = [];
+  let signedOut = false;
   fetchMock.mockImplementation(async (input: Request) => {
     const { pathname } = new URL(input.url);
     const text = input.method === "GET" ? "" : await input.clone().text();
     calls.push({ path: pathname, body: text ? JSON.parse(text) : undefined });
-    if (pathname === "/api/auth/me")
+    if (pathname === "/api/auth/logout") {
+      signedOut = true;
+      return new Response(null, { status: 204 });
+    }
+    if (pathname === "/api/auth/me") {
+      if (signedOut) return new Response("", { status: 401 });
       return meStatus === 200
         ? Response.json(me)
         : new Response("", { status: meStatus });
+    }
     if (pathname.endsWith("/begin")) return Response.json(beginResponse);
     if (pathname.endsWith("/finish"))
       return finishStatus === 200
@@ -291,4 +298,16 @@ it.each([
   ["/apps/dummy?x=1#top", "/apps/dummy?x=1#top"],
 ])("safeRedirect(%j) is %j", (target, expected) => {
   expect(safeRedirect(target)).toBe(expected);
+});
+
+it.each([
+  ["/login?redirect=%2Fsettings", "/settings"],
+  ["/login", "/"],
+  ["/login?redirect=%2F%2Fevil.example", "/"],
+])("visiting %s while signed in lands on %s", async (path, expected) => {
+  stubApi({ meStatus: 200 });
+  const router = renderApp(path);
+  await screen.findByRole("navigation", { name: "Primary" });
+  expect(router.state.location.pathname).toBe(expected);
+  expect(screen.queryByText("Sign in to Life-Board")).toBeNull();
 });
