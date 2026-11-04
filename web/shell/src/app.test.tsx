@@ -955,6 +955,67 @@ it("a busy result is refetched automatically until it is ok", async () => {
   }
 });
 
+const stubOne = (r: Summaries["results"][string]) =>
+  stubApi({ plugins: [info("a")], results: { a: r } });
+
+it("three consecutive busy results give up: Summary unavailable, no more polling", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    stubOne(errResult("busy"));
+    renderApp({ webPlugins: [mk("a")] });
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(11000));
+    expect(await screen.findByText("Summary unavailable")).toBeInTheDocument();
+    expect(screen.queryByText(/Still working/)).toBeNull();
+    const settled = summaryCalls();
+    expect(settled).toBe(3);
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(summaryCalls()).toBe(settled);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("an ok result resets the busy count", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    stubOne(errResult("busy"));
+    renderApp({ client, webPlugins: [mk("a")] });
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(5500)); // busy #2
+    stubOne(okSummary(0));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findByText("generic tile body")).toBeInTheDocument();
+    stubOne(errResult("busy"));
+    await act(() => client.invalidateQueries({ queryKey: ["summaries"] })); // busy #1 again
+    await act(() => vi.advanceTimersByTimeAsync(5500)); // busy #2
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    expect(screen.queryByText("Summary unavailable")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("Retry after giving up fetches again and shows Still working if still busy", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    stubOne(errResult("timeout"));
+    renderApp({ webPlugins: [mk("a")] });
+    await act(() => vi.advanceTimersByTimeAsync(11000));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(await screen.findByText("Summary unavailable")).toBeInTheDocument();
+    const before = summaryCalls();
+    fireEvent.click(retry);
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    expect(summaryCalls()).toBe(before + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("an all-ok result is not refetched on a timer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

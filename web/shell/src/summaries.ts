@@ -1,26 +1,53 @@
 import type { Summaries } from "@lifeboard/api-client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 export type SummaryResult = Summaries["results"][string];
+// Summaries plus, per plugin, consecutive busy/timeout fetches.
+export type SummariesData = Summaries & { busyStreak: Record<string, number> };
 
 const POLL_MS = 5000;
+// Give up on a plugin after this many busy/timeout results in a row.
+export const MAX_BUSY_RESULTS = 3;
+const KEY = ["summaries"];
 
 // busy/timeout mean the plugin is still working: keep polling until it settles.
 export const isStillWorking = (r: SummaryResult | undefined) =>
   r?.status === "error" && (r.kind === "busy" || r.kind === "timeout");
 
+// Still working and not yet given up on.
+export const isWaiting = (data: SummariesData | undefined, id: string) =>
+  isStillWorking(data?.results[id]) &&
+  (data?.busyStreak[id] ?? 0) < MAX_BUSY_RESULTS;
+
 export function useSummaries() {
-  return useQuery({
-    queryKey: ["summaries"],
+  const client = useQueryClient();
+  const query = useQuery<SummariesData>({
+    queryKey: KEY,
     queryFn: async () => {
       const { data, error } = await api.GET("/api/summaries");
       if (error || !data) throw new Error("failed to load summaries");
-      return data;
+      // Counted per fetch (here, not in render) so StrictMode can't double it.
+      const prev = client.getQueryData<SummariesData>(KEY)?.busyStreak ?? {};
+      const busyStreak: Record<string, number> = {};
+      for (const [id, r] of Object.entries(data.results))
+        busyStreak[id] = isStillWorking(r) ? (prev[id] ?? 0) + 1 : 0;
+      return { ...data, busyStreak };
     },
-    refetchInterval: (query) =>
-      Object.values(query.state.data?.results ?? {}).some(isStillWorking)
+    refetchInterval: (q) =>
+      Object.keys(q.state.data?.results ?? {}).some((id) =>
+        isWaiting(q.state.data, id),
+      )
         ? POLL_MS
         : false,
   });
+  // Retry starts counting afresh.
+  const retry = () => {
+    client.setQueryData<SummariesData>(
+      KEY,
+      (d) => d && { ...d, busyStreak: {} },
+    );
+    return query.refetch();
+  };
+  return { ...query, retry };
 }

@@ -11,12 +11,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { type ResolvedPlugin, useVisiblePlugins } from "@/plugins-context";
-import { isStillWorking, useSummaries } from "@/summaries";
+import { isWaiting, useSummaries } from "@/summaries";
 
 function useSummaryFor(id: string) {
-  const { data, isPending, isError, refetch } = useSummaries();
+  const { data, isPending, isError, retry } = useSummaries();
   const result = data?.results[id];
-  return { result, isPending, isError, refetch };
+  return { result, waiting: isWaiting(data, id), isPending, isError, retry };
 }
 
 function StillWorking() {
@@ -47,20 +47,22 @@ function RetryButton({ onRetry }: { onRetry: () => void }) {
 }
 
 function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
-  const { result, isPending, isError, refetch } = useSummaryFor(plugin.web.id);
+  const { result, waiting, isPending, isError, retry } = useSummaryFor(
+    plugin.web.id,
+  );
   if (isPending)
     return <p className="text-sm text-foreground/60">Loading...</p>;
-  if (isStillWorking(result))
+  if (waiting)
     return (
       <div className="flex flex-wrap items-center gap-2">
         <StillWorking />
-        <RetryButton onRetry={() => void refetch()} />
+        <RetryButton onRetry={() => void retry()} />
       </div>
     );
   if (isError || !result || result.status === "error")
     return (
       <ErrorState>
-        <RetryButton onRetry={() => void refetch()} />
+        <RetryButton onRetry={() => void retry()} />
       </ErrorState>
     );
   return (
@@ -126,7 +128,7 @@ function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
 }
 
 function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
-  const { result, refetch } = useSummaryFor(plugin.web.id);
+  const { result, waiting, retry } = useSummaryFor(plugin.web.id);
   const count = result?.status === "ok" ? result.summary.attention.length : 0;
   return (
     // The link stretches over the box; the status row and Retry sit above it.
@@ -151,7 +153,7 @@ function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
       </Link>
       {result?.status === "error" && (
         <div className="flex flex-col items-center gap-1 text-xs">
-          {isStillWorking(result) ? (
+          {waiting ? (
             <span className="flex items-center gap-1 text-foreground/60">
               <LoaderCircle className="size-3 animate-spin" />
               Still working...
@@ -162,7 +164,7 @@ function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
               Summary unavailable
             </span>
           )}
-          <RetryButton onRetry={() => void refetch()} />
+          <RetryButton onRetry={() => void retry()} />
         </div>
       )}
     </div>
