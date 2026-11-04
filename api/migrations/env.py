@@ -13,6 +13,16 @@ config = context.config
 target_metadata = SQLModel.metadata
 
 
+def include_object(_object, _name, type_, reflected, compare_to) -> bool:
+    """Leave alone tables that exist only in the database.
+
+    They are FTS5/virtual tables (and their shadow tables) made in a migration with
+    op.execute, or the tables of a removed plugin: dropping those loses data, so write that
+    drop by hand.
+    """
+    return not (type_ == "table" and reflected and compare_to is None)
+
+
 def run_migrations_offline() -> None:
     context.configure(
         url=get_settings().database_url,
@@ -21,6 +31,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         render_as_batch=True,
         compare_type=True,
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -38,6 +49,7 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             render_as_batch=True,
             compare_type=True,
+            include_object=include_object,
         )
         with context.begin_transaction():
             context.run_migrations()
