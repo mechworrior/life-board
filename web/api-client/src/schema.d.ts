@@ -165,7 +165,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "failed" | "timeout" | "invalid";
+            kind: "failed" | "timeout" | "invalid" | "busy";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
