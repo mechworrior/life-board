@@ -11,6 +11,8 @@ export function installUnauthorizedHandler(
   const onUnauthorized = () => {
     const { pathname, href } = router.state.location;
     if (pathname === "/login") return;
+    // Drop cached data from the dead session; null keeps the guard from refetching me.
+    queryClient.clear();
     queryClient.setQueryData(meQueryOptions.queryKey, null);
     void router.navigate({ to: "/login", search: { redirect: href } });
   };

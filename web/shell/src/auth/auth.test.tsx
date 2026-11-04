@@ -1,3 +1,4 @@
+import { UNAUTHORIZED_EVENT } from "@lifeboard/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -9,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PluginsProvider } from "@/plugins-context";
 import { routeTree } from "@/routeTree.gen";
 import { type PasskeyClient, PasskeyProvider } from "./passkey";
+import { meQueryOptions } from "./session";
 import { installUnauthorizedHandler } from "./unauthorized";
 
 const fetchMock = vi.hoisted(() => {
@@ -207,4 +209,58 @@ it("logout from Settings posts logout, clears the session and goes to login", as
   ).toBeInTheDocument();
   expect(calls.some((c) => c.path === "/api/auth/logout")).toBe(true);
   expect(router.state.location.pathname).toBe("/login");
+});
+
+const deepLink = "/apps/dummy?x=1";
+const loginHeading = { name: "Sign in to Life-Board" };
+
+it("the guard keeps a deep link as the redirect and login returns to it", async () => {
+  stubApi();
+  const router = renderApp(deepLink, fakePasskey());
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Sign in with passkey" }),
+  );
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/apps/dummy"),
+  );
+  expect(router.state.location.href).toBe(deepLink);
+});
+
+it("the guard puts the deep link in the login redirect", async () => {
+  stubApi();
+  const router = renderApp(deepLink);
+  await screen.findByRole("heading", loginHeading);
+  expect(router.state.location.search).toEqual({ redirect: deepLink });
+});
+
+it("a 401 event redirects to login with the current deep link", async () => {
+  stubApi({ meStatus: 200 });
+  const router = renderApp(deepLink);
+  await screen.findByRole("navigation", { name: "Primary" });
+  window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+  await screen.findByRole("heading", loginHeading);
+  expect(router.state.location.search).toEqual({ redirect: deepLink });
+});
+
+it("a 401 event clears cached data and marks the session signed out", async () => {
+  stubApi({ meStatus: 200 });
+  const router = renderApp("/settings");
+  const queryClient = router.options.context.queryClient;
+  await screen.findByRole("button", { name: "Log out" });
+  queryClient.setQueryData(["summaries"], { results: {} });
+  window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+  await screen.findByRole("heading", loginHeading);
+  expect(queryClient.getQueryData(["summaries"])).toBeUndefined();
+  expect(queryClient.getQueryData(meQueryOptions.queryKey)).toBeNull();
+});
+
+it("logout clears cached data", async () => {
+  stubApi({ meStatus: 200 });
+  const router = renderApp("/settings");
+  const queryClient = router.options.context.queryClient;
+  const logoutButton = await screen.findByRole("button", { name: "Log out" });
+  queryClient.setQueryData(["summaries"], { results: {} });
+  fireEvent.click(logoutButton);
+  await screen.findByRole("heading", loginHeading);
+  expect(queryClient.getQueryData(["summaries"])).toBeUndefined();
 });
