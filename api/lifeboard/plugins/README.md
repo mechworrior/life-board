@@ -55,6 +55,8 @@ or a property, is reported as `invalid`. `metrics` must be finite JSON: NaN/inf 
 `Decimal`), and integers or `Decimal`s beyond ±(2^53 - 1) (which a JS number can't hold
 exactly), are `invalid`. A finite `Decimal` (what `Numeric` columns and `SUM()` return) goes
 out as a number: an int when it is integral, otherwise a float.
+Between 2^52 and 2^53 a JS double has no fractional bits, so a non-integral value there loses its
+fraction on the client.
 Datetimes go out in UTC; naive ones are taken to be UTC already.
 
 Design note: `/api/summaries` gathers every plugin into one response, so one slow plugin

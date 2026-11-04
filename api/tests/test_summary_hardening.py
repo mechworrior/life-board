@@ -126,7 +126,14 @@ def test_non_finite_decimal_is_invalid(value: str) -> None:
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [("12.50", 12.5), ("3", 3), ("3.000", 3), ("-0.25", -0.25), ("9007199254740991", 2**53 - 1)],
+    [
+        ("12.50", 12.5),
+        ("3", 3),
+        ("3.000", 3),
+        ("-0.25", -0.25),
+        ("9007199254740991", 2**53 - 1),
+        ("-9007199254740991", 1 - 2**53),
+    ],
 )
 def test_finite_decimal_goes_out_as_a_number(value: str, expected: float) -> None:
     # Numeric columns and SUM() give Decimals; a tile wants a number, not a string.
@@ -140,7 +147,15 @@ def test_finite_decimal_goes_out_as_a_number(value: str, expected: float) -> Non
 
 @pytest.mark.parametrize(
     "value",
-    ["1e20", "9007199254740992", "-9007199254740992", "9007199254740993.5", "-9007199254740993.5"],
+    [
+        "1e20",
+        "9007199254740992",
+        "-9007199254740992",
+        "9007199254740991.5",
+        "-9007199254740991.5",
+        "9007199254740993.5",
+        "-9007199254740993.5",
+    ],
 )
 def test_decimal_beyond_js_safe_range_is_invalid(value: str) -> None:
     async def num(_: DateRange) -> Summary:
@@ -149,11 +164,12 @@ def test_decimal_beyond_js_safe_range_is_invalid(value: str) -> None:
     assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
 
 
-@pytest.mark.parametrize("value", ["1E+999999999", "-1E+999999999"])
+# 1E+300000 takes ~2s to int() without the guard (bounded, so a removed guard fails fast);
+# 1E+999999999 would hold the GIL for hours.
+@pytest.mark.parametrize("value", ["1E+300000", "-1E+300000", "1E+999999999", "-1E+999999999"])
 def test_huge_decimal_is_invalid_without_building_the_int(
-    monkeypatch: pytest.MonkeyPatch, value: str
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
 ) -> None:
-    # int(Decimal("1E+1000000")) alone takes ~20s holding the GIL.
     async def num(_: DateRange) -> Summary:
         return Summary(metrics={"x": Decimal(value)})
 
@@ -162,6 +178,10 @@ def test_huge_decimal_is_invalid_without_building_the_int(
     result = _result(FakePlugin("aa", handler=num))
     assert result["kind"] == "invalid"
     assert time.monotonic() - started < 0.5
+    # The size guard raised, not decimal.Overflow from abs().
+    [record] = caplog.records
+    assert ": ValueError" in record.getMessage()
+    assert "Overflow" not in record.getMessage()
 
 
 def test_datetimes_go_out_in_utc() -> None:
