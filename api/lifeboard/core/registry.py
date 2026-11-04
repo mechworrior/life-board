@@ -2,6 +2,8 @@
 
 import re
 
+from sqlalchemy import MetaData
+
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.plugins import dummy
 
@@ -12,8 +14,11 @@ PLUGINS: list[ServerPlugin] = [
 _SLUG = re.compile(r"^[a-z][a-z0-9]*$")
 
 
-# Ids the core owns under /api.
-RESERVED_IDS = {"plugins", "summaries", "health"}
+# Ids the core owns under /api, plus names of internal tables (alembic_version, sqlite_sequence).
+RESERVED_IDS = {"plugins", "summaries", "health", "sync", "auth", "alembic", "sqlite"}
+
+# Core-owned tables allowed outside any plugin prefix.
+CORE_TABLES: set[str] = set()
 
 
 class PluginRegistryError(ValueError):
@@ -40,3 +45,14 @@ def validate_plugins(plugins: list[ServerPlugin]) -> None:
             if name in tables:
                 raise PluginRegistryError(f"duplicate table name {name!r}")
             tables.add(name)
+
+
+def validate_metadata(metadata: MetaData, plugin_ids: set[str]) -> None:
+    """Every table Alembic would create must be core-owned or carry a plugin prefix."""
+    for name in metadata.tables:
+        if name in CORE_TABLES:
+            continue
+        if not any(name.startswith(f"{pid}_") for pid in plugin_ids):
+            raise PluginRegistryError(
+                f"table {name!r} is not core-owned and has no registered plugin prefix"
+            )

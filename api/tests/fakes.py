@@ -16,11 +16,13 @@ class FakePlugin:
         tables: list | None = None,
         fail: bool = False,
         handler: Callable[[DateRange], Awaitable[Summary]] | None = None,
+        ctx_handler: Callable[[Ctx], Awaitable[Summary]] | None = None,
     ) -> None:
         self.id = id
         self.name = id.title()
         self.fail = fail
         self.handler = handler
+        self.ctx_handler = ctx_handler
         self.ranges: list[DateRange] = []
         if tables is not None:
             self.tables = tables
@@ -32,6 +34,8 @@ class FakePlugin:
 
     async def summary(self, ctx: Ctx, range: DateRange) -> Summary:
         self.ranges.append(range)
+        if self.ctx_handler:
+            return await self.ctx_handler(ctx)
         if self.handler:
             return await self.handler(range)
         if self.fail:
