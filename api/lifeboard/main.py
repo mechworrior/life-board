@@ -9,8 +9,10 @@ from sqlmodel import SQLModel
 
 from lifeboard.core import registry
 from lifeboard.core.api_http import ApiHttpMiddleware
+from lifeboard.core.log import configure_logging
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
+from lifeboard.core.settings import get_settings
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -24,6 +26,7 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     registry.validate_plugins(plugins)
     # Importing the registry loads every real plugin's tables into the metadata.
     registry.validate_metadata(SQLModel.metadata, [*plugins, *registry.PLUGINS])
+    configure_logging(get_settings().log_level)
     app = FastAPI(title="Life-Board", version="0.1.0")
     app.add_middleware(ApiHttpMiddleware)
 
