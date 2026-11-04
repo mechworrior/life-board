@@ -1,5 +1,7 @@
 """Alembic environment; the database URL comes from lifeboard settings."""
 
+import logging
+
 from alembic import context
 from sqlalchemy import create_engine, event, pool
 from sqlmodel import SQLModel
@@ -11,16 +13,31 @@ from lifeboard.core.settings import get_settings
 
 config = context.config
 target_metadata = SQLModel.metadata
+logger = logging.getLogger("alembic.env")
 
 
-def include_object(_object, _name, type_, reflected, compare_to) -> bool:
+def _is_fts(name: str) -> bool:
+    """A virtual table or one of its shadow tables (<name>_data, _config, ...)."""
+    if context.is_offline_mode():
+        return False
+    rows = context.get_bind().exec_driver_sql(
+        "select name from sqlite_master where sql like 'CREATE VIRTUAL TABLE%'"
+    )
+    return any(name == v or name.startswith(f"{v}_") for (v,) in rows)
+
+
+def include_object(_object, name, type_, reflected, compare_to) -> bool:
     """Leave alone tables that exist only in the database.
 
     They are FTS5/virtual tables (and their shadow tables) made in a migration with
     op.execute, or the tables of a removed plugin: dropping those loses data, so write that
     drop by hand.
     """
-    return not (type_ == "table" and reflected and compare_to is None)
+    if type_ == "table" and reflected and compare_to is None:
+        if not _is_fts(name):
+            logger.warning("autogenerate skips table %r: in the database only", name)
+        return False
+    return True
 
 
 def run_migrations_offline() -> None:

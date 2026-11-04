@@ -138,12 +138,30 @@ def test_finite_decimal_goes_out_as_a_number(value: str, expected: float) -> Non
     assert type(metrics["x"]) is type(expected)
 
 
-@pytest.mark.parametrize("value", ["1e20", "9007199254740992", "-9007199254740992"])
-def test_integral_decimal_beyond_js_safe_range_is_invalid(value: str) -> None:
+@pytest.mark.parametrize(
+    "value",
+    ["1e20", "9007199254740992", "-9007199254740992", "9007199254740993.5", "-9007199254740993.5"],
+)
+def test_decimal_beyond_js_safe_range_is_invalid(value: str) -> None:
     async def num(_: DateRange) -> Summary:
         return Summary(metrics={"x": {"y": Decimal(value)}})
 
     assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
+
+
+@pytest.mark.parametrize("value", ["1E+999999999", "-1E+999999999"])
+def test_huge_decimal_is_invalid_without_building_the_int(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    # int(Decimal("1E+1000000")) alone takes ~20s holding the GIL.
+    async def num(_: DateRange) -> Summary:
+        return Summary(metrics={"x": Decimal(value)})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 1.0)
+    started = time.monotonic()
+    result = _result(FakePlugin("aa", handler=num))
+    assert result["kind"] == "invalid"
+    assert time.monotonic() - started < 0.5
 
 
 def test_datetimes_go_out_in_utc() -> None:
@@ -459,6 +477,14 @@ class _LoudRepr:
 )
 def test_log_quotes_the_message_only_when_it_is_safe(exc: BaseException, header: str) -> None:
     assert _header(exc) == header
+
+
+def test_log_ignores_a_str_subclass_argument() -> None:
+    class Sneaky(str):
+        def __str__(self) -> str:
+            raise AssertionError("__str__ called")
+
+    assert _header(ValueError(Sneaky("x"))) == "builtins.ValueError"
 
 
 def test_log_truncates_a_long_message() -> None:

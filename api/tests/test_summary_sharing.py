@@ -25,6 +25,15 @@ def gate() -> Iterator[threading.Event]:
     event.set()
 
 
+def _until(check, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.01)
+    return check()
+
+
 def _slow(seconds: float, calls: list[int], fail: bool = False):
     async def slow(_: DateRange) -> Summary:
         calls.append(1)
@@ -266,6 +275,30 @@ def test_default_range_is_not_held_up_by_other_ranges(
     started = time.monotonic()
     assert TestClient(app).get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
     assert time.monotonic() - started < 0.3
+
+
+def test_held_default_call_does_not_use_up_a_slot_of_the_others(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    async def hang_default(range: DateRange) -> Summary:
+        if range.start.isoformat().startswith("2026-01-0"):
+            time.sleep(0.6)  # overlap, so both others are in flight together
+        else:
+            gate.wait()
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 1.0)
+    app = create_app([FakePlugin("aa", handler=hang_default)])
+    held = threading.Thread(target=lambda: TestClient(app).get("/api/summaries"), daemon=True)
+    held.start()
+    try:
+        assert _until(lambda: plugin_routes.DEFAULT_RANGE in plugin_routes._inflight.get("aa", {}))
+        started = time.monotonic()
+        assert asyncio.run(_get_ranges(app, _ranges(2))) == ["ok", "ok"]
+        assert time.monotonic() - started < 0.9
+    finally:
+        gate.set()
+        held.join(5)
 
 
 def test_range_over_the_cap_is_busy_at_its_deadline(
