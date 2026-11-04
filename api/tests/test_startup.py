@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import subprocess
@@ -124,7 +125,12 @@ def test_printable_ascii_bounds_are_accepted() -> None:
     [
         ("https://localhost:443", "https://localhost", "localhost"),
         ("HTTPS://LifeBoard.Example.COM", "https://lifeboard.example.com", "lifeboard.example.com"),
-        ("https://bücher.example", "https://xn--bcher-kva.example", "xn--bcher-kva.example"),
+        ("https://xn--bcher-kva.example", "https://xn--bcher-kva.example", "xn--bcher-kva.example"),
+        ("https://127.0.0.1:8443", "https://127.0.0.1:8443", "127.0.0.1"),
+        ("https://[::1]", "https://[::1]", "::1"),
+        ("http://localhost", "http://localhost", "localhost"),
+        ("https://life.example.com", "https://life.example.com", "life.example.com"),
+        ("https://user:pw@host/a@b", "https://host", "host"),
         ("https://host:8443/some/path?q", "https://host:8443", "host"),
         ("https://host/#frag", "https://host", "host"),
         ("http://localhost:8300", "http://localhost:8300", "localhost"),
@@ -151,11 +157,50 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
         "",
         "https://host:99999",
         "https://bad..label",
+        "https://straße.de",
+        "https://faß.example",
+        "https://b%C3%BCcher.example",
+        "https://example.com%2F.evil.com",
+        "https://example.com\\@evil.com",
+        "https://example.com\\evil.com",
+        "https://a@b@example.com",
+        "https://exa mple.com",
+        "https://exa\tmple.com",
+        "https://example.com\n.evil.com",
+        "https://10.0.0.5",
+        "http://10.0.0.5",
+        "https://[2001:db8::1]",
+        "https://[::ffff:127.0.0.1]",
+        "https://[fe80::1%25eth0]",
+        "https://2130706433",
+        "https://127.1",
+        "https://0x7f.0.0.1",
     ],
 )
 def test_bad_public_url_is_refused(public_url: str) -> None:
     with pytest.raises(ConfigError, match="PUBLIC_URL"):
         require_config(Settings(public_url=public_url))
+
+
+def test_unicode_host_must_be_given_as_punycode() -> None:
+    with pytest.raises(ConfigError, match=r"xn--"):
+        require_config(Settings(public_url="https://bücher.example"))
+
+
+@pytest.mark.parametrize(
+    "public_url",
+    [
+        "https://user:hunter2-pw@10.0.0.5",
+        "http://user:hunter2-pw@example.com",
+        "https://user:hunter2-pw@host:99999",
+        "https://user:hunter2-pw@straße.de",
+    ],
+)
+def test_config_errors_redact_userinfo(public_url: str) -> None:
+    with pytest.raises(ConfigError) as e:
+        require_config(Settings(public_url=public_url))
+    assert "hunter2" not in str(e.value)
+    assert "://***@" in str(e.value)
 
 
 def test_startup_refuses_bad_public_url(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -175,6 +220,13 @@ def test_startup_refuses_bad_public_url(monkeypatch: pytest.MonkeyPatch) -> None
     ],
 )
 def test_near_duplicate_secrets_are_refused(secret: str, token: str) -> None:
+    with pytest.raises(ConfigError, match="too similar"):
+        require_secrets(Settings(session_secret=secret, mcp_token=token))
+
+
+def test_secrets_differing_only_in_the_middle_are_refused() -> None:
+    secret = GOOD[:10] + "ABCDEFGHIJKL" + GOOD[22:]
+    token = GOOD[:10] + "MNOPQRSTUVWX" + GOOD[22:]  # 10 + 10 of 32 shared
     with pytest.raises(ConfigError, match="too similar"):
         require_secrets(Settings(session_secret=secret, mcp_token=token))
 
@@ -280,3 +332,18 @@ def test_without_lifespan_websockets_close_on_bad_config(
     ):
         pass
     assert e.value.code == 1011
+
+
+def test_misconfiguration_is_logged_once_and_redacted(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("PUBLIC_URL", "https://user:hunter2-pw@10.0.0.5")
+    get_settings.cache_clear()
+    client = TestClient(create_app(), base_url="https://testserver")  # no `with`: no lifespan
+    with caplog.at_level(logging.ERROR, logger="lifeboard.core.auth"):
+        assert [client.get("/api/health").status_code for _ in range(3)] == [500] * 3
+    records = [r for r in caplog.records if r.name == "lifeboard.core.auth"]
+    assert len(records) == 1
+    assert records[0].exc_info is not None
+    assert "hunter2" not in caplog.text
+    assert "https://***@10.0.0.5" in caplog.text

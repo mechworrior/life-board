@@ -199,6 +199,7 @@ class AuthMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         self.config_ok = False
+        self.config_logged = False  # log a misconfiguration once, not on every request
 
     def _check_config(self) -> bool:
         if not self.config_ok:
@@ -206,7 +207,9 @@ class AuthMiddleware:
                 require_secrets(get_settings())
                 require_config(get_settings())
             except ConfigError:
-                logger.exception("refusing to serve: invalid configuration")
+                if not self.config_logged:
+                    self.config_logged = True
+                    logger.exception("refusing to serve: invalid configuration")
                 return False
             self.config_ok = True
         return True

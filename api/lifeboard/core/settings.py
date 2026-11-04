@@ -1,10 +1,13 @@
 """Environment-driven settings."""
 
+import ipaddress
 import os
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from os.path import commonprefix
 from pathlib import Path
+from string import hexdigits
 from urllib.parse import urlsplit
 
 MIN_SECRET_LENGTH = 32
@@ -18,22 +21,64 @@ class ConfigError(RuntimeError):
 
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_LOOPBACK_IPS = frozenset({"127.0.0.1", "::1"})
+
+
+def redact_url(url: str) -> str:
+    """The URL with any userinfo masked, for messages and logs."""
+    return re.sub(r"^([^:/?#]*://)[^/?#]*@", r"\1***@", url)
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    # Browsers parse a host whose last label is a number as IPv4 (2130706433, 127.1, 0x7f.0.0.1).
+    last = host.removesuffix(".").rpartition(".")[2]
+    return last.isdigit() or (last.startswith("0x") and all(c in hexdigits for c in last[2:]))
 
 
 def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
-    """(scheme, IDNA host, non-default port) of PUBLIC_URL; userinfo, path, query and fragment
-    are ignored. Browsers send the origin in exactly this form, and WebAuthn compares it exactly.
+    """(scheme, host, non-default port) of PUBLIC_URL; userinfo, path, query and fragment are
+    ignored. Browsers send the origin in exactly this form, and WebAuthn compares it exactly.
+    Anything that browsers (WHATWG URL, UTS-46) could parse differently from urlsplit and the
+    stdlib IDNA2003 codec is refused.
     """
-    url = urlsplit(public_url.strip())
+    raw = public_url.strip()
+    shown = redact_url(raw)
+    # urlsplit drops tabs and newlines and keeps backslashes; browsers read a backslash as "/".
+    if "\\" in raw or any(c.isspace() for c in raw):
+        raise ConfigError(f"PUBLIC_URL {shown!r} must not contain backslashes or whitespace.")
+    url = urlsplit(raw)
+    if url.netloc.count("@") > 1:
+        raise ConfigError(f"PUBLIC_URL {shown!r} must not contain more than one '@'.")
     scheme = url.scheme.lower()
     try:
-        host = (url.hostname or "").encode("idna").decode("ascii").lower()
+        hostname = url.hostname or ""
         port = url.port
-    except (UnicodeError, ValueError) as e:
-        raise ConfigError(f"PUBLIC_URL {public_url!r} has an invalid host or port.") from e
+    except ValueError as e:
+        raise ConfigError(f"PUBLIC_URL {shown!r} has an invalid host or port.") from e
+    if not hostname.isascii():
+        raise ConfigError(
+            f"PUBLIC_URL {shown!r} has a non-ASCII host: give it in its punycode (xn--...) form, "
+            "e.g. https://xn--bcher-kva.example for bücher.example."
+        )
+    if "%" in hostname:
+        raise ConfigError(f"PUBLIC_URL {shown!r} must not percent-encode the host.")
+    try:
+        host = hostname.encode("idna").decode("ascii").lower()
+    except UnicodeError as e:
+        raise ConfigError(f"PUBLIC_URL {shown!r} has an invalid host or port.") from e
+    if _is_ip(host) and host not in _LOOPBACK_IPS:
+        raise ConfigError(
+            f"PUBLIC_URL {shown!r} must use a domain name; passkeys never work on an IP address "
+            "(only 127.0.0.1 and [::1] are allowed, for local development)."
+        )
     if not ((scheme == "https" and host) or (scheme == "http" and host in _LOOPBACK_HOSTS)):
         raise ConfigError(
-            f"PUBLIC_URL {public_url!r} must be https://<host>, or http:// only for localhost, "
+            f"PUBLIC_URL {shown!r} must be https://<host>, or http:// only for localhost, "
             "127.0.0.1 or [::1]."
         )
     return scheme, host, None if port == _DEFAULT_PORTS[scheme] else port
@@ -102,7 +147,7 @@ def require_secrets(settings: Settings) -> None:
         raise ConfigError("SESSION_SECRET and MCP_TOKEN must differ.")
     if secret in token or token in secret:
         raise ConfigError("Neither SESSION_SECRET nor MCP_TOKEN may contain the other.")
-    shared = max(len(commonprefix([secret, token])), len(commonprefix([secret[::-1], token[::-1]])))
+    shared = len(commonprefix([secret, token])) + len(commonprefix([secret[::-1], token[::-1]]))
     if shared * 2 > min(len(secret), len(token)):
         raise ConfigError(
             "SESSION_SECRET and MCP_TOKEN are too similar; generate each one separately."
