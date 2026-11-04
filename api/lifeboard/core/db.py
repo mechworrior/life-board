@@ -26,12 +26,39 @@ _READ_ACTIONS = {
 }
 
 
+# Pragmas whose argument only names what to describe.
+_SCHEMA_PRAGMAS = {
+    "foreign_key_list",
+    "index_info",
+    "index_list",
+    "index_xinfo",
+    "table_info",
+    "table_list",
+    "table_xinfo",
+}
+# Pragmas that only read when given no value (`PRAGMA query_only`, not `... = OFF`).
+_VALUE_PRAGMAS = {
+    "application_id",
+    "data_version",
+    "encoding",
+    "foreign_keys",
+    "journal_mode",
+    "page_count",
+    "page_size",
+    "query_only",
+    "read_uncommitted",
+    "schema_version",
+    "user_version",
+}
+
+
 def _read_only(action: int, arg1: str | None, arg2: str | None, *_: str | None) -> int:
     if action in _READ_ACTIONS:
         return sqlite3.SQLITE_OK
-    # PRAGMA with no value only reads it (`PRAGMA query_only`, not `PRAGMA query_only=OFF`).
-    if action == sqlite3.SQLITE_PRAGMA and arg2 is None:
-        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_PRAGMA:
+        name = (arg1 or "").lower()
+        if name in _SCHEMA_PRAGMAS or (name in _VALUE_PRAGMAS and arg2 is None):
+            return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
 
 

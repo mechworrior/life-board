@@ -6,6 +6,8 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -18,7 +20,7 @@ from sqlalchemy.pool import NullPool
 
 from lifeboard.core import plugin_routes
 from lifeboard.core.db import get_engine, get_summary_engine
-from lifeboard.core.plugin import Ctx, DateRange, Summary
+from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
 from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
 from tests.fakes import FakePlugin
@@ -111,6 +113,39 @@ def test_ints_beyond_js_safe_range_are_invalid(value: int, status: str) -> None:
         assert result["summary"]["metrics"] == {"x": [{"y": value}]}
 
 
+@pytest.mark.parametrize("value", ["NaN", "-NaN", "sNaN", "Infinity", "-Infinity"])
+def test_non_finite_decimal_is_invalid(value: str) -> None:
+    async def num(_: DateRange) -> Summary:
+        return Summary(metrics={"x": {"y": Decimal(value)}})
+
+    assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
+
+
+def test_finite_decimal_is_ok() -> None:
+    async def num(_: DateRange) -> Summary:
+        return Summary(metrics={"x": Decimal("1.5")})
+
+    assert _result(FakePlugin("aa", handler=num))["summary"]["metrics"] == {"x": "1.5"}
+
+
+def test_datetimes_go_out_in_utc() -> None:
+    naive = datetime(2026, 1, 2, 3, 4, 5)
+    plus_two = datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2)))
+
+    async def dates(_: DateRange) -> Summary:
+        return Summary(
+            metrics={"naive": naive, "nested": [{"at": plus_two}]},
+            attention=[AttentionItem(id="a", title="A", action="open", due=naive)],
+        )
+
+    summary = _result(FakePlugin("aa", handler=dates))["summary"]
+    assert summary["metrics"] == {
+        "naive": "2026-01-02T03:04:05Z",
+        "nested": [{"at": "2026-01-02T03:04:05Z"}],
+    }
+    assert summary["attention"][0]["due"] == "2026-01-02T03:04:05Z"
+
+
 def test_sync_summary_is_failed() -> None:
     class SyncPlugin(FakePlugin):
         def summary(self, ctx: Ctx, range: DateRange) -> Summary:  # type: ignore[override]
@@ -200,6 +235,39 @@ def test_summary_reads_still_work(probe_rows: None) -> None:
 
     result = _result(FakePlugin("aa", ctx_handler=read))
     assert result["summary"]["metrics"] == {"ids": [1, 2], "n": 1, "query_only": 1}
+
+
+@pytest.mark.parametrize(
+    ("sql", "allowed"),
+    [
+        ("PRAGMA table_info(probe)", True),
+        ("PRAGMA main.table_xinfo(probe)", True),
+        ("PRAGMA index_list(probe)", True),
+        ("PRAGMA foreign_key_list(probe)", True),
+        ("PRAGMA query_only", True),
+        ("PRAGMA journal_mode", True),
+        ("PRAGMA user_version", True),
+        ("PRAGMA schema_version", True),
+        # A value makes the same pragma a write.
+        ("PRAGMA user_version=5", False),
+        ("PRAGMA query_only=OFF", False),
+        # Not on the list, though they take no value.
+        ("PRAGMA wal_checkpoint", False),
+        ("PRAGMA wal_checkpoint(TRUNCATE)", False),
+        ("PRAGMA optimize", False),
+        ("PRAGMA shrink_memory", False),
+    ],
+)
+def test_summary_pragmas_are_allowlisted(probe_rows: None, sql: str, allowed: bool) -> None:
+    async def run(ctx: Ctx) -> Summary:
+        try:
+            ctx.session.execute(text(sql)).all()
+        except Exception as exc:
+            return Summary(metrics={"denied": "not authorized" in str(exc)})
+        return Summary(metrics={})
+
+    expected = {} if allowed else {"denied": True}
+    assert _result(FakePlugin("aa", ctx_handler=run))["summary"]["metrics"] == expected
 
 
 def test_summary_connections_are_closed_after_the_call() -> None:
