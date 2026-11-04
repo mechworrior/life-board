@@ -895,3 +895,101 @@ it("a render failure and a failed fetch show different tile messages", async () 
   expect(alerts[0]).toHaveTextContent("This tile failed to render");
   expect(alerts[1]).toHaveTextContent("Summary unavailable");
 });
+
+// ---- busy / timeout summaries ----
+
+const errResult = (kind: "failed" | "timeout" | "invalid" | "busy") =>
+  ({ status: "error", kind, error: kind }) as Summaries["results"][string];
+const summaryCalls = () =>
+  fetchMock.mock.calls.filter(
+    ([r]) => new URL((r as Request).url).pathname === "/api/summaries",
+  ).length;
+
+for (const kind of ["busy", "timeout"] as const) {
+  for (const desktop of [false, true]) {
+    it(`a ${kind} summary shows "Still working" on ${desktop ? "desktop" : "phone"}`, async () => {
+      stubApi({ plugins: [info("a")], results: { a: errResult(kind) } });
+      renderApp({ desktop, webPlugins: [mk("a")] });
+      expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+      expect(screen.queryByText("Summary unavailable")).toBeNull();
+    });
+  }
+}
+
+for (const kind of ["failed", "invalid"] as const) {
+  it(`a ${kind} summary keeps "Summary unavailable"`, async () => {
+    stubApi({ plugins: [info("a")], results: { a: errResult(kind) } });
+    renderApp({ webPlugins: [mk("a")] });
+    expect(await screen.findByText("Summary unavailable")).toBeInTheDocument();
+    expect(screen.queryByText(/Still working/)).toBeNull();
+  });
+}
+
+for (const desktop of [false, true]) {
+  it(`Retry refetches summaries on ${desktop ? "desktop" : "phone"}`, async () => {
+    stubApi({ plugins: [info("a")], results: { a: errResult("failed") } });
+    renderApp({ desktop, webPlugins: [mk("a")] });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(retry.closest("a")).toBeNull();
+    const before = summaryCalls();
+    fireEvent.click(retry);
+    await vi.waitFor(() => expect(summaryCalls()).toBe(before + 1));
+  });
+}
+
+it("a busy result is refetched automatically until it is ok", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    stubApi({ plugins: [info("a")], results: { a: errResult("busy") } });
+    renderApp({ webPlugins: [mk("a")] });
+    expect(await screen.findByText(/Still working/)).toBeInTheDocument();
+    stubApi({ plugins: [info("a")], results: { a: okSummary(0) } });
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(await screen.findByText("generic tile body")).toBeInTheDocument();
+    expect(screen.queryByText(/Still working/)).toBeNull();
+    const settled = summaryCalls();
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(summaryCalls()).toBe(settled);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("an all-ok result is not refetched on a timer", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    stubApi({ plugins: [info("a")], results: { a: okSummary(0) } });
+    renderApp({ webPlugins: [mk("a")] });
+    expect(await screen.findByText("generic tile body")).toBeInTheDocument();
+    const settled = summaryCalls();
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(summaryCalls()).toBe(settled);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("phone quick actions show the plugin name visibly", async () => {
+  const qa = {
+    id: "go",
+    label: "Go",
+    icon: Smile,
+    Sheet: lazy(async () => ({ default: () => <p>s</p> })),
+    worksOffline: false,
+  };
+  stubApi({
+    plugins: [info("a"), info("b")],
+    results: { a: okSummary(0), b: okSummary(0) },
+  });
+  renderApp({
+    webPlugins: [
+      mk("a", { quickActions: [qa] }),
+      mk("b", { quickActions: [qa] }),
+    ],
+  });
+  const a = await screen.findByRole("button", { name: "A: Go" });
+  expect(a.textContent).toMatch(/A\s*·?\s*Go/);
+  expect(screen.getByRole("button", { name: "B: Go" }).textContent).toMatch(
+    /B\s*·?\s*Go/,
+  );
+});

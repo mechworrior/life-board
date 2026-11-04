@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { TriangleAlert } from "lucide-react";
+import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import {
   ErrorState,
@@ -11,19 +11,58 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { type ResolvedPlugin, useVisiblePlugins } from "@/plugins-context";
-import { useSummaries } from "@/summaries";
+import { isStillWorking, useSummaries } from "@/summaries";
 
 function useSummaryFor(id: string) {
-  const { data, isPending, isError } = useSummaries();
+  const { data, isPending, isError, refetch } = useSummaries();
   const result = data?.results[id];
-  return { result, isPending, isError };
+  return { result, isPending, isError, refetch };
+}
+
+function StillWorking() {
+  return (
+    <p
+      role="status"
+      className="flex items-center gap-2 text-sm text-foreground/60"
+    >
+      <LoaderCircle className="size-4 animate-spin" />
+      Still working...
+    </p>
+  );
+}
+
+function RetryButton({ onRetry }: { onRetry: () => void }) {
+  // relative z-10 keeps it clickable above the stretched link.
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="relative z-10"
+      onClick={onRetry}
+    >
+      Retry
+    </Button>
+  );
 }
 
 function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
-  const { result, isPending, isError } = useSummaryFor(plugin.web.id);
+  const { result, isPending, isError, refetch } = useSummaryFor(plugin.web.id);
   if (isPending)
     return <p className="text-sm text-foreground/60">Loading...</p>;
-  if (isError || !result || result.status === "error") return <ErrorState />;
+  if (isStillWorking(result))
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <StillWorking />
+        <RetryButton onRetry={() => void refetch()} />
+      </div>
+    );
+  if (isError || !result || result.status === "error")
+    return (
+      <ErrorState>
+        <RetryButton onRetry={() => void refetch()} />
+      </ErrorState>
+    );
   return (
     <PluginErrorBoundary message="This tile failed to render">
       <plugin.web.Tile summary={result.summary} />
@@ -55,6 +94,7 @@ function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
               onClick={() => sheet.open({ pluginId, actionId: action.id })}
             >
               <action.icon />
+              <span className="text-foreground/60">{pluginName} &middot;</span>{" "}
               {action.label}
             </Button>
           ))}
@@ -86,33 +126,46 @@ function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
 }
 
 function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
-  const { result } = useSummaryFor(plugin.web.id);
+  const { result, refetch } = useSummaryFor(plugin.web.id);
   const count = result?.status === "ok" ? result.summary.attention.length : 0;
   return (
-    <Link
-      to="/apps/$id"
-      params={{ id: plugin.web.id }}
-      aria-label={
-        count > 0
-          ? `${plugin.name}, ${count} ${count === 1 ? "item needs" : "items need"} attention`
-          : undefined
-      }
-      className="relative flex flex-col items-center gap-2 rounded-xl border p-5 text-sm font-medium shadow-xs transition-colors hover:bg-accent"
-    >
-      <plugin.web.icon className="size-8" />
-      {plugin.name}
-      {count > 0 && (
-        <Badge className="absolute top-2 right-2" aria-hidden="true">
-          {count}
-        </Badge>
-      )}
+    // The link stretches over the box; the status row and Retry sit above it.
+    <div className="relative flex flex-col items-center gap-2 rounded-xl border p-5 text-sm font-medium shadow-xs transition-colors hover:bg-accent">
+      <Link
+        to="/apps/$id"
+        params={{ id: plugin.web.id }}
+        aria-label={
+          count > 0
+            ? `${plugin.name}, ${count} ${count === 1 ? "item needs" : "items need"} attention`
+            : undefined
+        }
+        className="flex flex-col items-center gap-2 after:absolute after:inset-0"
+      >
+        <plugin.web.icon className="size-8" />
+        {plugin.name}
+        {count > 0 && (
+          <Badge className="absolute top-2 right-2" aria-hidden="true">
+            {count}
+          </Badge>
+        )}
+      </Link>
       {result?.status === "error" && (
-        <span className="flex items-center gap-1 text-xs text-destructive">
-          <TriangleAlert className="size-3" />
-          Summary unavailable
-        </span>
+        <div className="flex flex-col items-center gap-1 text-xs">
+          {isStillWorking(result) ? (
+            <span className="flex items-center gap-1 text-foreground/60">
+              <LoaderCircle className="size-3 animate-spin" />
+              Still working...
+            </span>
+          ) : (
+            <span className="flex items-center gap-1 text-destructive">
+              <TriangleAlert className="size-3" />
+              Summary unavailable
+            </span>
+          )}
+          <RetryButton onRetry={() => void refetch()} />
+        </div>
       )}
-    </Link>
+    </div>
   );
 }
 
