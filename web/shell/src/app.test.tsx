@@ -1498,8 +1498,12 @@ it("a healthy /api/plugins is not polled", async () => {
 
 it("a cancelled plugins fetch is aborted", async () => {
   const held: Request[] = [];
-  fetchMock.mockImplementation((r: Request) => {
-    if (new URL(r.url).pathname === "/api/plugins") held.push(r);
+  fetchMock.mockImplementation(async (r: Request) => {
+    const { pathname } = new URL(r.url);
+    // Signed in: plugins load only with a session.
+    if (pathname === "/api/auth/me")
+      return Response.json({ expiresAt: "2030-01-01T00:00:00Z" });
+    if (pathname === "/api/plugins") held.push(r);
     return new Promise<Response>(() => {});
   });
   const client = prodClient();

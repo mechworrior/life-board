@@ -1,7 +1,9 @@
 import type { Me } from "@lifeboard/api-client";
 import {
+  type QueryClient,
   queryOptions,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -17,6 +19,18 @@ export const meQueryOptions = queryOptions({
     return data;
   },
 });
+
+// Signed in per the cached session. Never fetches: the route guards do.
+export function useSignedIn() {
+  return !!useQuery({ ...meQueryOptions, enabled: false }).data;
+}
+
+// A new session: data from before sign-in (or its failures) is stale.
+function signedIn(queryClient: QueryClient, me: Me) {
+  queryClient.setQueryData(meQueryOptions.queryKey, me);
+  for (const queryKey of [["plugins"], ["summaries"]])
+    void queryClient.invalidateQueries({ queryKey });
+}
 
 // Server errors are { detail: string } (e.g. the 503 "not available yet").
 function failure(error: unknown, fallback: string) {
@@ -39,7 +53,7 @@ export function useLogin() {
       return finish.data;
     },
     // ensureQueryData in the route guard ignores staleness, so set, not invalidate.
-    onSuccess: (me) => queryClient.setQueryData(meQueryOptions.queryKey, me),
+    onSuccess: (me) => signedIn(queryClient, me),
   });
 }
 
@@ -60,7 +74,7 @@ export function useRegister() {
       return finish.data;
     },
     // ensureQueryData in the route guard ignores staleness, so set, not invalidate.
-    onSuccess: (me) => queryClient.setQueryData(meQueryOptions.queryKey, me),
+    onSuccess: (me) => signedIn(queryClient, me),
   });
 }
 

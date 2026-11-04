@@ -5,7 +5,13 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PluginsProvider } from "@/plugins-context";
 import { routeTree } from "@/routeTree.gen";
@@ -26,20 +32,28 @@ const beginResponse = { flowId: "flow-1", options: { challenge: "c" } };
 
 type Calls = { path: string; body: unknown }[];
 
+const okResults = {
+  dummy: {
+    status: "ok" as const,
+    summary: { metrics: { pings: 3, streak_days: 5 }, attention: [] },
+  },
+};
+
 // Answers the auth routes; `me` and `summaries` set the status each returns.
+// Like the server, data routes answer 401 until there is a session.
 function stubApi({
   meStatus = 401,
   summariesStatus = 200,
   finishStatus = 200,
   logoutStatus = 204,
 }: {
-  meStatus?: number;
+  meStatus?: number; // 0 = network error
   summariesStatus?: number;
   finishStatus?: number;
   logoutStatus?: number; // 0 = network error
 } = {}) {
   const calls: Calls = [];
-  let signedOut = false;
+  let session = meStatus === 200;
   fetchMock.mockImplementation(async (input: Request) => {
     const { pathname } = new URL(input.url);
     const text = input.method === "GET" ? "" : await input.clone().text();
@@ -48,28 +62,31 @@ function stubApi({
       if (logoutStatus === 0) throw new TypeError("network down");
       if (logoutStatus !== 204)
         return new Response("", { status: logoutStatus });
-      signedOut = true;
+      session = false;
       return new Response(null, { status: 204 });
     }
     if (pathname === "/api/auth/me") {
-      if (signedOut) return new Response("", { status: 401 });
-      return meStatus === 200
-        ? Response.json(me)
-        : new Response("", { status: meStatus });
+      if (meStatus === 0) throw new TypeError("network down");
+      if (meStatus !== 200 && meStatus !== 401)
+        return new Response("", { status: meStatus });
+      return session ? Response.json(me) : new Response("", { status: 401 });
     }
     if (pathname.endsWith("/begin")) return Response.json(beginResponse);
-    if (pathname.endsWith("/finish"))
-      return finishStatus === 200
-        ? Response.json(me)
-        : Response.json(
-            { detail: "Passkeys are not available yet" },
-            { status: finishStatus },
-          );
+    if (pathname.endsWith("/finish")) {
+      if (finishStatus !== 200)
+        return Response.json(
+          { detail: "Passkeys are not available yet" },
+          { status: finishStatus },
+        );
+      session = true;
+      return Response.json(me);
+    }
+    if (!session) return new Response("", { status: 401 });
     if (pathname === "/api/plugins")
       return Response.json([{ id: "dummy", name: "Dummy", description: "d" }]);
     if (pathname === "/api/summaries")
       return summariesStatus === 200
-        ? Response.json({ range, results: {} })
+        ? Response.json({ range, results: okResults })
         : new Response("", { status: summariesStatus });
     return new Response("not found", { status: 404 });
   });
@@ -87,7 +104,10 @@ function fakePasskey(): PasskeyClient {
 const cleanups: (() => void)[] = [];
 
 function renderApp(path: string, passkey?: PasskeyClient) {
-  const queryClient = new QueryClient();
+  // Production retry counts, without the backoff waits.
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retryDelay: 0 } },
+  });
   const router = createRouter({
     routeTree,
     context: { queryClient },
@@ -290,6 +310,40 @@ it("a 502 from /api/auth/me shows a retry screen that recovers", async () => {
     await screen.findByRole("navigation", { name: "Primary" }),
   ).toBeInTheDocument();
   expect(screen.queryByText("Life-Board can't reach the server")).toBeNull();
+});
+
+const dataPaths = ["/api/plugins", "/api/summaries"];
+
+it("signing in from / loads home and apps without a Retry", async () => {
+  const calls = stubApi();
+  const router = renderApp("/", fakePasskey());
+  const signIn = await screen.findByRole("button", {
+    name: "Sign in with passkey",
+  });
+  // Time for any anonymous data query to fail and use up its retries.
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  expect(calls.filter((c) => dataPaths.includes(c.path))).toEqual([]);
+  fireEvent.click(signIn);
+  expect(await screen.findByText("Pings")).toBeInTheDocument();
+  expect(screen.queryByText("Could not load apps.")).toBeNull();
+  // One session check: watching the session never fetches it again.
+  expect(calls.filter((c) => c.path === "/api/auth/me")).toHaveLength(1);
+  await act(() => router.navigate({ to: "/apps" }));
+  expect(
+    await screen.findByRole("link", { name: /Dummy/ }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Could not load apps.")).toBeNull();
+});
+
+it("logging out and signing in again loads home without a Retry", async () => {
+  stubApi({ meStatus: 200 });
+  renderApp("/settings", fakePasskey());
+  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Sign in with passkey" }),
+  );
+  expect(await screen.findByText("Pings")).toBeInTheDocument();
+  expect(screen.queryByText("Could not load apps.")).toBeNull();
 });
 
 it.each([
