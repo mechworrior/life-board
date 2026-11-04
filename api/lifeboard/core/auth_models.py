@@ -19,8 +19,21 @@ class CoreCredential(SQLModel, table=True):
     public_key: bytes
     sign_count: int = 0
     transports: str = "[]"  # JSON list
+    aaguid: str
+    credential_device_type: Literal["single_device", "multi_device"] = Field(sa_type=String)
+    credential_backed_up: bool
+    user_verified: bool
     created_at: datetime = Field(default_factory=utcnow)
     last_used_at: datetime | None = None
+
+
+class CoreOwner(SQLModel, table=True):
+    """Single row (id 1): the owner's random WebAuthn user handle."""
+
+    __tablename__ = "core_owner"
+
+    id: int = Field(default=1, primary_key=True)
+    user_handle: bytes
 
 
 class CoreSession(SQLModel, table=True):

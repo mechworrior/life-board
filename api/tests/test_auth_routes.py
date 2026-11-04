@@ -1,5 +1,4 @@
 import base64
-import json
 import secrets
 from datetime import timedelta
 from typing import Any
@@ -9,12 +8,20 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from lifeboard.core.auth import CSRF_HEADER, SESSION_COOKIE, b64url, hash_token
-from lifeboard.core.auth_models import CoreAuthChallenge, CoreCredential, CoreSetupToken, utcnow
+from lifeboard.core.auth_models import (
+    CoreAuthChallenge,
+    CoreCredential,
+    CoreOwner,
+    CoreSetupToken,
+    utcnow,
+)
+from lifeboard.core.auth_routes import owner_user_handle
 from lifeboard.core.db import get_engine
+from lifeboard.core.settings import get_settings
 from lifeboard.core.webauthn import get_webauthn
 from lifeboard.main import create_app
 from tests.clients import anon_client
-from tests.fakes import TEST_MARKER, FakeWebAuthn
+from tests.fakes import FAKE_AAGUID, FakeAuthenticator, FakeWebAuthn
 
 ORIGIN = "https://localhost"
 FAILED = {"detail": "Authentication failed"}
@@ -38,37 +45,26 @@ def setup_token(expires_in: timedelta = timedelta(minutes=15)) -> str:
     return raw
 
 
-def _client_data(kind: str, challenge: str, origin: str = ORIGIN) -> str:
-    data = {"type": kind, "challenge": challenge, "origin": origin, "marker": TEST_MARKER}
-    return b64url(json.dumps(data).encode())
+RP_ID = "localhost"
+
+
+def owner_handle() -> bytes:
+    with Session(get_engine()) as db:
+        return owner_user_handle(db)
 
 
 def reg_credential(challenge: str, cred_id: str = "cred-1") -> dict[str, Any]:
-    return {
-        "id": cred_id,
-        "rawId": cred_id,
-        "type": "public-key",
-        "response": {
-            "clientDataJSON": _client_data("webauthn.create", challenge),
-            "attestationObject": b64url(b"none"),
-            "transports": ["internal", "hybrid"],
-        },
-        "clientExtensionResults": {},
-    }
+    return FakeAuthenticator(cred_id).register(challenge=challenge, origin=ORIGIN, rp_id=RP_ID)
 
 
 def auth_credential(challenge: str, sign_count: int, cred_id: str = "cred-1") -> dict[str, Any]:
-    return {
-        "id": cred_id,
-        "rawId": cred_id,
-        "type": "public-key",
-        "response": {
-            "clientDataJSON": _client_data("webauthn.get", challenge),
-            "authenticatorData": b64url(str(sign_count).encode()),
-            "signature": b64url(b"sig"),
-        },
-        "clientExtensionResults": {},
-    }
+    return FakeAuthenticator(cred_id).authenticate(
+        challenge=challenge,
+        origin=ORIGIN,
+        rp_id=RP_ID,
+        user_handle=owner_handle(),
+        sign_count=sign_count,
+    )
 
 
 def register(client: TestClient, token: str | None, cred_id: str = "cred-1") -> Any:
@@ -355,3 +351,102 @@ def test_finish_rotates_the_callers_session(client: TestClient) -> None:
     client.cookies.clear()
     client.cookies.set(SESSION_COOKIE, third)
     assert client.get("/api/auth/me").status_code == 200
+
+
+class SpyWebAuthn(FakeWebAuthn):
+    calls: list[dict[str, Any]] = []
+
+    def verify_registration(self, credential: Any, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        return super().verify_registration(credential, **kwargs)
+
+    def verify_authentication(self, credential: Any, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        return super().verify_authentication(credential, **kwargs)
+
+
+def test_routes_pass_expected_values_to_the_verifier(client: TestClient) -> None:
+    SpyWebAuthn.calls = []
+    client.app.dependency_overrides[get_webauthn] = SpyWebAuthn  # type: ignore[attr-defined]
+    assert register(client, setup_token()).status_code == 200
+    assert login(client, 1).status_code == 200
+    reg, auth = SpyWebAuthn.calls
+    common = {"expected_origin": ORIGIN, "expected_rp_id": RP_ID}
+    assert reg | common == reg
+    assert auth | common == auth
+    assert reg["require_user_verification"] is True
+    assert auth["require_user_verification"] is True
+    assert list(reg["supported_pub_key_algs"]) == [-7, -257]
+    assert auth["expected_user_handle"] == owner_handle()
+
+
+def test_credential_metadata_stored_and_refreshed(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    with Session(get_engine()) as db:
+        row = db.exec(select(CoreCredential)).one()
+    assert row.aaguid == FAKE_AAGUID
+    assert row.credential_device_type == "multi_device"
+    assert row.credential_backed_up is True
+    assert row.user_verified is True
+    with Session(get_engine()) as db:
+        row.credential_backed_up = False
+        db.add(row)
+        db.commit()
+    assert login(client, 1).status_code == 200
+    with Session(get_engine()) as db:
+        assert db.exec(select(CoreCredential)).one().credential_backed_up is True
+
+
+def test_login_rejects_a_foreign_user_handle(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    flow = client.post("/api/auth/login/begin").json()
+    credential = FakeAuthenticator().authenticate(
+        challenge=flow["options"]["challenge"],
+        origin=ORIGIN,
+        rp_id=RP_ID,
+        user_handle=b"o" * 32,
+        sign_count=1,
+    )
+    response = client.post(
+        "/api/auth/login/finish", json={"flowId": flow["flowId"], "credential": credential}
+    )
+    assert response.status_code == 401
+
+
+def _user_id(client: TestClient) -> str:
+    begin = client.post("/api/auth/register/begin", json={"setupToken": setup_token()})
+    return begin.json()["options"]["user"]["id"]
+
+
+def test_user_handle_survives_session_secret_rotation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _user_id(client)
+    assert len(base64.urlsafe_b64decode(first + "==")) == 32
+    monkeypatch.setenv("SESSION_SECRET", "r" * 22 + "otated-secret-0123456789")
+    get_settings.cache_clear()
+    assert _user_id(client) == first
+    with Session(get_engine()) as db:
+        assert b64url(db.exec(select(CoreOwner)).one().user_handle) == first
+
+
+def test_begin_options_have_no_nulls(client: TestClient) -> None:
+    assert register(client, setup_token()).status_code == 200
+    for path, body in (("register/begin", {"setupToken": setup_token()}), ("login/begin", None)):
+        text = client.post(f"/api/auth/{path}", json=body).text
+        assert "null" not in text, path
+
+
+def test_descriptor_transports_schema_is_not_nullable() -> None:
+    schemas = create_app().openapi()["components"]["schemas"]
+    transports = schemas["PublicKeyCredentialDescriptorJSON"]["properties"]["transports"]
+    assert transports["type"] == "array"
+    assert set(transports["items"]["enum"]) == {
+        "ble",
+        "cable",
+        "hybrid",
+        "internal",
+        "nfc",
+        "smart-card",
+        "usb",
+    }

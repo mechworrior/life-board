@@ -30,7 +30,13 @@ def test_upgrade_head_creates_auth_tables(data_dir: Path) -> None:
     command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
     with sqlite3.connect(data_dir / "lifeboard.db") as conn:
         names = {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
-    assert {"core_credential", "core_session", "core_auth_challenge", "core_setup_token"} <= names
+    assert {
+        "core_credential",
+        "core_owner",
+        "core_session",
+        "core_auth_challenge",
+        "core_setup_token",
+    } <= names
 
 
 def test_single_head() -> None:

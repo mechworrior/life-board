@@ -1,6 +1,9 @@
 import base64
+import hashlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Any, get_args
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -14,6 +17,8 @@ from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
 from lifeboard.core.webauthn import (
     AuthenticationCredential,
     RegistrationCredential,
+    Transport,
+    VerifiedAuthentication,
     VerifiedRegistration,
     WebAuthnError,
 )
@@ -89,32 +94,139 @@ def raw_routes_plugin(id: str = "raw") -> FakePlugin:
 
 
 TEST_MARKER = "lifeboard-test"
+FAKE_AAGUID = "00000000-0000-4000-8000-000000000001"
 
 
 def b64url_decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-class FakeWebAuthn:
-    """Accepts credentials whose clientDataJSON carries the expected challenge and TEST_MARKER.
+def _b64json(data: dict[str, Any]) -> str:
+    return b64url(json.dumps(data).encode())
 
-    authenticatorData is the base64url of the new sign count; the public key is derived from
-    the credential id.
+
+def _rp_id_hash(rp_id: str) -> str:
+    return hashlib.sha256(rp_id.encode()).hexdigest()
+
+
+@dataclass
+class FakeAuthenticator:
+    """A fake passkey that emits W3C-shaped JSON for FakeWebAuthn.
+
+    clientDataJSON is the real JSON shape plus TEST_MARKER. attestationObject and
+    authenticatorData are base64url JSON stand-ins for the CBOR/binary structures, carrying the
+    fields a real verifier checks: rpIdHash, flags (up/uv/be/bs), signCount, aaguid and alg.
     """
 
-    def _check(self, client_data_json: str, kind: str, challenge: bytes, origin: str) -> None:
-        try:
-            data = json.loads(b64url_decode(client_data_json))
-        except ValueError as e:
-            raise WebAuthnError("bad clientDataJSON") from e
+    cred_id: str = "cred-1"
+    alg: int = -7
+    backed_up: bool = True
+
+    def _auth_data(self, rp_id: str, user_verified: bool, sign_count: int) -> dict[str, Any]:
+        return {
+            "rpIdHash": _rp_id_hash(rp_id),
+            "flags": {"up": True, "uv": user_verified, "be": self.backed_up, "bs": self.backed_up},
+            "signCount": sign_count,
+        }
+
+    def register(
+        self,
+        *,
+        challenge: str,
+        origin: str,
+        rp_id: str,
+        user_verified: bool = True,
+        transports: tuple[str, ...] = ("internal", "hybrid"),
+    ) -> dict[str, Any]:
+        client_data = {
+            "type": "webauthn.create",
+            "challenge": challenge,
+            "origin": origin,
+            "marker": TEST_MARKER,
+        }
+        auth_data = self._auth_data(rp_id, user_verified, 0) | {
+            "aaguid": FAKE_AAGUID,
+            "alg": self.alg,
+        }
+        return {
+            "id": self.cred_id,
+            "rawId": self.cred_id,
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": _b64json(client_data),
+                "attestationObject": _b64json({"fmt": "none", "authData": auth_data}),
+                "transports": list(transports),
+            },
+            "clientExtensionResults": {},
+        }
+
+    def authenticate(
+        self,
+        *,
+        challenge: str,
+        origin: str,
+        rp_id: str,
+        user_handle: bytes | None,
+        sign_count: int,
+        user_verified: bool = True,
+    ) -> dict[str, Any]:
+        client_data = {
+            "type": "webauthn.get",
+            "challenge": challenge,
+            "origin": origin,
+            "marker": TEST_MARKER,
+        }
+        response: dict[str, Any] = {
+            "clientDataJSON": _b64json(client_data),
+            "authenticatorData": _b64json(self._auth_data(rp_id, user_verified, sign_count)),
+            "signature": b64url(b"sig"),
+        }
+        if user_handle is not None:
+            response["userHandle"] = b64url(user_handle)
+        return {
+            "id": self.cred_id,
+            "rawId": self.cred_id,
+            "type": "public-key",
+            "response": response,
+            "clientExtensionResults": {},
+        }
+
+
+def _decode_json(value: str | None) -> dict[str, Any]:
+    try:
+        data = json.loads(b64url_decode(value or ""))
+    except ValueError as e:
+        raise WebAuthnError("bad encoding") from e
+    if not isinstance(data, dict):
+        raise WebAuthnError("bad encoding")
+    return data
+
+
+class FakeWebAuthn:
+    """Verifies FakeAuthenticator output the way a real verifier would: client data type,
+    challenge and origin, rp_id hash, user presence and verification, the algorithm, the user
+    handle on login, and a public key derived from the credential id.
+    """
+
+    def _client_data(self, encoded: str, kind: str, challenge: bytes, origin: str) -> None:
         expected = {
             "type": kind,
             "challenge": b64url(challenge),
             "origin": origin,
             "marker": TEST_MARKER,
         }
-        if data != expected:
+        if _decode_json(encoded) != expected:
             raise WebAuthnError("client data mismatch")
+
+    def _flags(self, auth: dict[str, Any], rp_id: str, require_uv: bool) -> dict[str, bool]:
+        if auth.get("rpIdHash") != _rp_id_hash(rp_id):
+            raise WebAuthnError("rp_id mismatch")
+        flags = auth.get("flags") or {}
+        if not flags.get("up"):
+            raise WebAuthnError("user not present")
+        if require_uv and not flags.get("uv"):
+            raise WebAuthnError("user not verified")
+        return flags
 
     def verify_registration(
         self,
@@ -123,18 +235,27 @@ class FakeWebAuthn:
         expected_challenge: bytes,
         expected_origin: str,
         expected_rp_id: str,
+        require_user_verification: bool,
+        supported_pub_key_algs: Sequence[int],
     ) -> VerifiedRegistration:
-        self._check(
-            credential.response.client_data_json,
-            "webauthn.create",
-            expected_challenge,
-            expected_origin,
+        response = credential.response
+        self._client_data(
+            response.client_data_json, "webauthn.create", expected_challenge, expected_origin
         )
+        auth = _decode_json(response.attestation_object).get("authData") or {}
+        flags = self._flags(auth, expected_rp_id, require_user_verification)
+        if auth.get("alg") not in supported_pub_key_algs:
+            raise WebAuthnError("unsupported algorithm")
+        known = get_args(Transport)
         return VerifiedRegistration(
             credential_id=credential.id,
             public_key=f"key:{credential.id}".encode(),
-            sign_count=0,
-            transports=credential.response.transports or [],
+            sign_count=auth["signCount"],
+            transports=[t for t in response.transports or [] if t in known],
+            aaguid=auth["aaguid"],
+            credential_device_type="multi_device" if flags.get("be") else "single_device",
+            credential_backed_up=bool(flags.get("bs")),
+            user_verified=bool(flags.get("uv")),
         )
 
     def verify_authentication(
@@ -144,15 +265,27 @@ class FakeWebAuthn:
         expected_challenge: bytes,
         expected_origin: str,
         expected_rp_id: str,
+        require_user_verification: bool,
+        expected_user_handle: bytes | None,
         public_key: bytes,
         current_sign_count: int,
-    ) -> int:
-        self._check(
-            credential.response.client_data_json,
-            "webauthn.get",
-            expected_challenge,
-            expected_origin,
+    ) -> VerifiedAuthentication:
+        response = credential.response
+        self._client_data(
+            response.client_data_json, "webauthn.get", expected_challenge, expected_origin
         )
+        auth = _decode_json(response.authenticator_data)
+        flags = self._flags(auth, expected_rp_id, require_user_verification)
+        if expected_user_handle is not None and (
+            response.user_handle is None
+            or b64url_decode(response.user_handle) != expected_user_handle
+        ):
+            raise WebAuthnError("user handle mismatch")
         if public_key != f"key:{credential.id}".encode():
             raise WebAuthnError("wrong key")
-        return int(b64url_decode(credential.response.authenticator_data))
+        return VerifiedAuthentication(
+            new_sign_count=auth["signCount"],
+            credential_backed_up=bool(flags.get("bs")),
+            credential_device_type="multi_device" if flags.get("be") else "single_device",
+            user_verified=bool(flags.get("uv")),
+        )

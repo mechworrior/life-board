@@ -1,7 +1,5 @@
 """Passkey registration and login, logout, and the current session."""
 
-import hashlib
-import hmac
 import json
 import secrets
 from datetime import datetime, timedelta
@@ -9,6 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from lifeboard.core.auth import (
@@ -25,6 +24,7 @@ from lifeboard.core.auth import (
 from lifeboard.core.auth_models import (
     CoreAuthChallenge,
     CoreCredential,
+    CoreOwner,
     CoreSession,
     CoreSetupToken,
     utcnow,
@@ -32,6 +32,7 @@ from lifeboard.core.auth_models import (
 from lifeboard.core.db import get_session
 from lifeboard.core.settings import Settings, get_settings
 from lifeboard.core.webauthn import (
+    SUPPORTED_PUB_KEY_ALGS,
     AuthenticationResponseJSON,
     AuthenticatorSelectionCriteria,
     CamelModel,
@@ -51,7 +52,6 @@ from lifeboard.core.webauthn import (
 CHALLENGE_TTL = timedelta(minutes=5)
 RP_NAME = "Life-Board"
 USER_NAME = "owner"
-ES256, RS256 = -7, -257
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -94,9 +94,18 @@ def _failed() -> HTTPException:
     return HTTPException(status_code=401, detail="Authentication failed")
 
 
-def _user_id(settings: Settings) -> bytes:
-    # Fixed 32-byte handle for the single owner; stored nowhere.
-    return hmac.new(settings.session_secret.encode(), b"webauthn-user-id", hashlib.sha256).digest()
+def owner_user_handle(db: Session) -> bytes:
+    """The owner's random 32-byte WebAuthn user handle, created on first use."""
+    row = db.get(CoreOwner, 1)
+    if row is None:
+        db.add(CoreOwner(id=1, user_handle=secrets.token_bytes(32)))
+        try:
+            db.commit()
+        except IntegrityError:  # a concurrent request created it first
+            db.rollback()
+        row = db.get(CoreOwner, 1)
+        assert row is not None
+    return row.user_handle
 
 
 def _valid_setup_token(db: Session, raw: str | None) -> CoreSetupToken | None:
@@ -155,7 +164,9 @@ def _start_session(db: Session, request: Request, response: Response) -> Me:
     return Me(expires_at=row.expires_at)
 
 
-@router.post("/register/begin", response_model=RegisterBeginResponse)
+@router.post(
+    "/register/begin", response_model=RegisterBeginResponse, response_model_exclude_none=True
+)
 def register_begin(
     body: RegisterBeginRequest, db: Db, settings: SettingsDep
 ) -> RegisterBeginResponse:
@@ -166,13 +177,10 @@ def register_begin(
     options = PublicKeyCredentialCreationOptionsJSON(
         rp=PublicKeyCredentialRpEntity(id=settings.rp_id, name=RP_NAME),
         user=PublicKeyCredentialUserEntityJSON(
-            id=b64url(_user_id(settings)), name=USER_NAME, display_name=USER_NAME
+            id=b64url(owner_user_handle(db)), name=USER_NAME, display_name=USER_NAME
         ),
         challenge=b64url(challenge),
-        pub_key_cred_params=[
-            PublicKeyCredentialParameters(alg=ES256),
-            PublicKeyCredentialParameters(alg=RS256),
-        ],
+        pub_key_cred_params=[PublicKeyCredentialParameters(alg=a) for a in SUPPORTED_PUB_KEY_ALGS],
         timeout=int(CHALLENGE_TTL.total_seconds() * 1000),
         exclude_credentials=_descriptors(db),
         authenticator_selection=AuthenticatorSelectionCriteria(
@@ -201,6 +209,8 @@ def register_finish(
             expected_challenge=challenge,
             expected_origin=settings.origin,
             expected_rp_id=settings.rp_id,
+            require_user_verification=True,
+            supported_pub_key_algs=SUPPORTED_PUB_KEY_ALGS,
         )
     except WebAuthnUnavailable as e:
         raise HTTPException(status_code=503, detail="Passkeys are not available yet") from e
@@ -222,13 +232,17 @@ def register_finish(
             public_key=verified.public_key,
             sign_count=verified.sign_count,
             transports=json.dumps(verified.transports),
+            aaguid=verified.aaguid,
+            credential_device_type=verified.credential_device_type,
+            credential_backed_up=verified.credential_backed_up,
+            user_verified=verified.user_verified,
         )
     )
     db.commit()
     return _start_session(db, request, response)
 
 
-@router.post("/login/begin", response_model=LoginBeginResponse)
+@router.post("/login/begin", response_model=LoginBeginResponse, response_model_exclude_none=True)
 def login_begin(db: Db, settings: SettingsDep) -> LoginBeginResponse:
     flow_id, challenge = _new_challenge(db, "login")
     options = PublicKeyCredentialRequestOptionsJSON(
@@ -257,11 +271,13 @@ def login_finish(
     if credential is None:
         raise _failed()
     try:
-        sign_count = verifier.verify_authentication(
+        verified = verifier.verify_authentication(
             body.credential,
             expected_challenge=challenge,
             expected_origin=settings.origin,
             expected_rp_id=settings.rp_id,
+            require_user_verification=True,
+            expected_user_handle=owner_user_handle(db),
             public_key=credential.public_key,
             current_sign_count=credential.sign_count,
         )
@@ -270,9 +286,13 @@ def login_finish(
     except WebAuthnError as e:
         raise _failed() from e
     # A counter that fails to increase suggests a cloned authenticator; 0/0 means "no counter".
+    sign_count = verified.new_sign_count
     if (sign_count or credential.sign_count) and sign_count <= credential.sign_count:
         raise _failed()
     credential.sign_count = sign_count
+    credential.credential_backed_up = verified.credential_backed_up
+    credential.credential_device_type = verified.credential_device_type
+    credential.user_verified = verified.user_verified
     credential.last_used_at = utcnow()
     db.add(credential)
     db.commit()

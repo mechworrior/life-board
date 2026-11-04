@@ -4,11 +4,19 @@ Binary fields are base64url strings. The real verifier (py_webauthn) is not appr
 default reports passkeys as unavailable.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
+
+# COSE algorithm ids we advertise and accept: ES256, RS256.
+ES256, RS256 = -7, -257
+SUPPORTED_PUB_KEY_ALGS = (ES256, RS256)
+
+Transport = Literal["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"]
+DeviceType = Literal["single_device", "multi_device"]
 
 
 class CamelModel(BaseModel):
@@ -72,7 +80,7 @@ class PublicKeyCredentialParameters(CamelModel):
 class PublicKeyCredentialDescriptorJSON(CamelModel):
     id: str
     type: Literal["public-key"] = "public-key"
-    transports: list[str] | None = None
+    transports: list[Transport] = []
 
 
 class AuthenticatorSelectionCriteria(CamelModel):
@@ -113,10 +121,26 @@ class VerifiedRegistration:
     credential_id: str  # base64url
     public_key: bytes
     sign_count: int
-    transports: list[str]
+    transports: list[Transport]
+    aaguid: str
+    credential_device_type: DeviceType
+    credential_backed_up: bool
+    user_verified: bool
+
+
+@dataclass
+class VerifiedAuthentication:
+    new_sign_count: int
+    credential_backed_up: bool
+    credential_device_type: DeviceType
+    user_verified: bool
 
 
 class WebAuthnVerifier(Protocol):
+    """Shaped after py_webauthn's verify_*_response. Implementations must check the challenge,
+    origin, rp_id hash, user presence, and user verification when required. On login they must
+    also check the response's userHandle against expected_user_handle when it is given."""
+
     def verify_registration(
         self,
         credential: RegistrationCredential,
@@ -124,6 +148,8 @@ class WebAuthnVerifier(Protocol):
         expected_challenge: bytes,
         expected_origin: str,
         expected_rp_id: str,
+        require_user_verification: bool,
+        supported_pub_key_algs: Sequence[int],
     ) -> VerifiedRegistration: ...
 
     def verify_authentication(
@@ -133,9 +159,11 @@ class WebAuthnVerifier(Protocol):
         expected_challenge: bytes,
         expected_origin: str,
         expected_rp_id: str,
+        require_user_verification: bool,
+        expected_user_handle: bytes | None,
         public_key: bytes,
         current_sign_count: int,
-    ) -> int: ...
+    ) -> VerifiedAuthentication: ...
 
 
 class UnavailableWebAuthn:
@@ -146,6 +174,8 @@ class UnavailableWebAuthn:
         expected_challenge: bytes,
         expected_origin: str,
         expected_rp_id: str,
+        require_user_verification: bool,
+        supported_pub_key_algs: Sequence[int],
     ) -> VerifiedRegistration:
         raise WebAuthnUnavailable
 
@@ -156,9 +186,11 @@ class UnavailableWebAuthn:
         expected_challenge: bytes,
         expected_origin: str,
         expected_rp_id: str,
+        require_user_verification: bool,
+        expected_user_handle: bytes | None,
         public_key: bytes,
         current_sign_count: int,
-    ) -> int:
+    ) -> VerifiedAuthentication:
         raise WebAuthnUnavailable
 
 
