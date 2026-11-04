@@ -85,11 +85,15 @@ def _get(url: str) -> tuple[int, str]:
         return response.status, response.read().decode()
 
 
-def test_system_exit_plugin_does_not_stop_uvicorn(data_dir: Path) -> None:
+@pytest.mark.parametrize(
+    ("factory", "kind"),
+    [("system_exit_app", "failed"), ("computed_interrupt_app", "invalid")],
+)
+def test_bad_plugin_does_not_stop_uvicorn(data_dir: Path, factory: str, kind: str) -> None:
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "tests.fakes:system_exit_app", "--factory"]
+        [sys.executable, "-m", "uvicorn", f"tests.fakes:{factory}", "--factory"]
         + ["--port", str(port), "--log-level", "warning"],
         cwd=API_DIR,
         env={**os.environ, "DATA_DIR": str(data_dir)},
@@ -107,7 +111,8 @@ def test_system_exit_plugin_does_not_stop_uvicorn(data_dir: Path) -> None:
         assert _until(up, timeout=8), "uvicorn did not start"
         status, body = _get(f"{base}/api/summaries")
         assert status == 200
-        assert '"kind":"failed"' in body
+        assert f'"kind":"{kind}"' in body
+        assert '"good":{"status":"ok"' in body
         assert _get(f"{base}/api/health") == (200, '{"status":"ok"}')
         assert proc.poll() is None
     finally:
@@ -207,10 +212,14 @@ def test_hung_reader_does_not_block_writer(
 ) -> None:
     entered = threading.Event()
 
+    with get_engine().begin() as conn:
+        conn.execute(text("insert into probe values (1), (2), (3)"))
+
     async def reader(ctx: Ctx) -> Summary:
-        ctx.session.execute(text("select count(*) from probe")).scalar()
+        rows = ctx.session.execute(text("select id from probe"))
+        rows.fetchone()  # statement still open: holds a read lock while it hangs
         with contextlib.suppress(Exception):
-            ctx.session.execute(text("insert into probe values (1)"))
+            ctx.session.execute(text("insert into probe values (9)"))
         entered.set()
         gate.wait()
         return Summary(metrics={})
@@ -225,10 +234,12 @@ def test_hung_reader_does_not_block_writer(
     )
     try:
         with Session(engine) as session:
-            session.execute(text("insert into probe values (2)"))
+            session.execute(text("insert into probe values (4)"))
             session.commit()
     finally:
         engine.dispose()
+    with get_engine().connect() as conn:
+        assert conn.execute(text("select count(*) from probe")).scalar() == 4
 
 
 class _SpySession(Session):

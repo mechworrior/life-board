@@ -144,12 +144,13 @@ def test_metrics_overflowing_a_double_are_invalid(metrics: dict) -> None:
     assert results["bad"]["kind"] == "invalid"
 
 
-def test_large_finite_int_metric_is_ok() -> None:
+def test_large_finite_int_metric_is_invalid() -> None:
+    # A double holds it, but not exactly; see test_ints_beyond_js_safe_range_are_invalid.
     async def big(_: DateRange) -> Summary:
         return Summary(metrics={"x": 2**1023})
 
     app = create_app([FakePlugin("aa", handler=big)])
-    assert TestClient(app).get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
+    assert TestClient(app).get("/api/summaries").json()["results"]["aa"]["kind"] == "invalid"
 
 
 @pytest.mark.parametrize("value", ["253402300800", "0", "1.5", "-86400", "1e10"])

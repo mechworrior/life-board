@@ -24,6 +24,7 @@ class Settings:
         default_factory=lambda: os.environ.get("BACKUP_S3_ENDPOINT", "")
     )
     backup_s3_bucket: str = field(default_factory=lambda: os.environ.get("BACKUP_S3_BUCKET", ""))
+    log_level: str = field(default_factory=lambda: os.environ.get("LOG_LEVEL") or "INFO")
 
     @property
     def database_url(self) -> str:

@@ -54,3 +54,21 @@ def system_exit_app():
         raise SystemExit(0)
 
     return create_app([FakePlugin("good"), FakePlugin("bad", handler=exit_)])
+
+
+def computed_interrupt_app():
+    """uvicorn --factory target: a metrics value whose computed field raises KeyboardInterrupt."""
+    from pydantic import BaseModel, computed_field
+
+    from lifeboard.main import create_app
+
+    class Bomb(BaseModel):
+        @computed_field
+        @property
+        def boom(self) -> int:
+            raise KeyboardInterrupt
+
+    async def bomb(_: DateRange) -> Summary:
+        return Summary(metrics={"x": Bomb()})
+
+    return create_app([FakePlugin("good"), FakePlugin("bad", handler=bomb)])

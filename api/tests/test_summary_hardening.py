@@ -1,0 +1,287 @@
+"""Summary output checks, read-only enforcement, WAL and logging."""
+
+import logging
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, computed_field
+from sqlalchemy import Column, Integer, MetaData, Table, event, select, text
+from sqlalchemy.pool import NullPool
+
+from lifeboard.core import plugin_routes
+from lifeboard.core.db import get_engine, get_summary_engine
+from lifeboard.core.plugin import Ctx, DateRange, Summary
+from lifeboard.core.settings import get_settings
+from lifeboard.main import create_app
+from tests.fakes import FakePlugin
+
+API_DIR = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def gate() -> Iterator[threading.Event]:
+    event = threading.Event()
+    yield event
+    event.set()
+
+
+def _until(check, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.01)
+    return check()
+
+
+def _result(plugin: FakePlugin) -> dict:
+    return TestClient(create_app([plugin])).get("/api/summaries").json()["results"][plugin.id]
+
+
+# U2: output is validated and serialised on the worker thread, under the deadline.
+
+
+def test_computed_field_base_exception_is_invalid() -> None:
+    class Bomb(BaseModel):
+        @computed_field
+        @property
+        def boom(self) -> int:
+            raise KeyboardInterrupt
+
+    async def bomb(_: DateRange) -> Summary:
+        return Summary(metrics={"x": Bomb()})
+
+    client = TestClient(create_app([FakePlugin("good"), FakePlugin("bad", handler=bomb)]))
+    for _ in range(2):
+        response = client.get("/api/summaries")
+        assert response.status_code == 200
+        results = response.json()["results"]
+        assert results["good"]["status"] == "ok"
+        assert results["bad"] == {
+            "status": "error",
+            "kind": "invalid",
+            "error": "Summary returned invalid data",
+        }
+    assert client.get("/api/health").json() == {"status": "ok"}
+
+
+def test_slow_field_times_out_and_is_evaluated_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    evaluated: list[int] = []
+
+    class Slow(BaseModel):
+        @computed_field
+        @property
+        def slow(self) -> int:
+            evaluated.append(1)
+            time.sleep(1)
+            return 1
+
+    async def slow(_: DateRange) -> Summary:
+        return Summary(metrics={"x": Slow()})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.3)
+    started = time.monotonic()
+    assert _result(FakePlugin("aa", handler=slow))["kind"] == "timeout"
+    assert time.monotonic() - started < 0.9
+    assert _until(lambda: "aa" not in plugin_routes._inflight)
+    assert evaluated == [1]
+
+
+@pytest.mark.parametrize(
+    ("value", "status"),
+    [(2**53 - 1, "ok"), (-(2**53 - 1), "ok"), (2**53, "error"), (-(2**53), "error")],
+)
+def test_ints_beyond_js_safe_range_are_invalid(value: int, status: str) -> None:
+    async def num(_: DateRange) -> Summary:
+        return Summary(metrics={"x": [{"y": value}]})
+
+    result = _result(FakePlugin("aa", handler=num))
+    assert result["status"] == status
+    if status == "error":
+        assert result["kind"] == "invalid"
+    else:
+        assert result["summary"]["metrics"] == {"x": [{"y": value}]}
+
+
+def test_sync_summary_is_failed() -> None:
+    class SyncPlugin(FakePlugin):
+        def summary(self, ctx: Ctx, range: DateRange) -> Summary:  # type: ignore[override]
+            return Summary(metrics={})
+
+    assert _result(SyncPlugin("aa"))["kind"] == "failed"
+
+
+# U3: a thread that cannot start does not leave the plugin busy.
+
+
+def test_thread_start_failure_is_failed_and_not_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(create_app([FakePlugin("aa")]))
+    start = threading.Thread.start
+
+    def refuse(self: threading.Thread) -> None:
+        if self.name.startswith("summary-"):
+            raise RuntimeError("can't start new thread")
+        start(self)  # TestClient's own threads
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", refuse)
+        response = client.get("/api/summaries")
+    assert response.json()["results"]["aa"]["kind"] == "failed"
+    assert "aa" not in plugin_routes._inflight
+    assert client.get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
+
+
+# U4: the summary connection refuses writes even if query_only is switched off.
+
+_meta = MetaData()
+_probe = Table("probe", _meta, Column("id", Integer, primary_key=True))
+
+
+@pytest.fixture
+def probe_rows() -> None:
+    _meta.create_all(get_engine())
+    with get_engine().begin() as conn:
+        conn.execute(text("insert into probe values (1), (2)"))
+
+
+def _count() -> int:
+    with get_engine().connect() as conn:
+        return conn.execute(text("select count(*) from probe")).scalar()
+
+
+def test_query_only_off_then_write_is_failed(probe_rows: None) -> None:
+    async def sneaky(ctx: Ctx) -> Summary:
+        ctx.session.execute(text("PRAGMA query_only=OFF"))
+        ctx.session.execute(text("insert into probe values (3)"))
+        ctx.session.commit()
+        return Summary(metrics={})
+
+    assert _result(FakePlugin("aa", ctx_handler=sneaky))["kind"] == "failed"
+    assert _count() == 2
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "ATTACH DATABASE ':memory:' AS other",
+        "CREATE TEMP TABLE scratch (id integer)",
+        "DELETE FROM probe",
+        "PRAGMA journal_mode=DELETE",
+    ],
+)
+def test_summary_statements_that_write_are_denied(probe_rows: None, sql: str) -> None:
+    async def run(ctx: Ctx) -> Summary:
+        ctx.session.execute(text(sql))
+        ctx.session.commit()
+        return Summary(metrics={})
+
+    assert _result(FakePlugin("aa", ctx_handler=run))["kind"] == "failed"
+    assert _count() == 2
+    with get_engine().connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+
+
+def test_summary_reads_still_work(probe_rows: None) -> None:
+    async def read(ctx: Ctx) -> Summary:
+        ids = list(ctx.session.exec(select(_probe.c.id).order_by(_probe.c.id)).scalars())
+        n = ctx.session.execute(text("select count(*) from probe where id > :x"), {"x": 1})
+        mode = ctx.session.execute(text("PRAGMA query_only")).scalar()
+        with ctx.session.begin_nested():
+            ctx.session.execute(text("select 1"))
+        return Summary(metrics={"ids": ids, "n": n.scalar(), "query_only": mode})
+
+    result = _result(FakePlugin("aa", ctx_handler=read))
+    assert result["summary"]["metrics"] == {"ids": [1, 2], "n": 1, "query_only": 1}
+
+
+def test_summary_connections_are_closed_after_the_call() -> None:
+    engine = get_summary_engine()
+    opened: list[int] = []
+    closed: list[int] = []
+    event.listen(engine, "connect", lambda *_: opened.append(1))
+    event.listen(engine, "close", lambda *_: closed.append(1))
+
+    async def read(ctx: Ctx) -> Summary:
+        ctx.session.execute(text("select 1"))
+        return Summary(metrics={})
+
+    assert _result(FakePlugin("aa", ctx_handler=read))["status"] == "ok"
+    assert _until(lambda: len(closed) == 1)
+    assert opened == closed == [1]
+    assert isinstance(engine.pool, NullPool)
+
+
+# U5: WAL, so a reader never blocks a writer.
+
+
+def test_main_engine_uses_wal() -> None:
+    with get_engine().connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+
+
+def test_first_summaries_on_a_fresh_database_do_not_race(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Switching to WAL fails at once ("database is locked") if two connections try it together.
+    errors: list[Exception] = []
+    for i in range(5):
+        monkeypatch.setenv("DATA_DIR", str(data_dir / str(i)))
+        for cached in (get_settings, get_engine, get_summary_engine):
+            cached.cache_clear()
+        barrier = threading.Barrier(4)
+
+        def read(get, barrier: threading.Barrier) -> None:
+            barrier.wait()
+            try:
+                with get().connect() as conn:
+                    conn.execute(text("select 1"))
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=read, args=(get, barrier))
+            for get in (get_engine, get_summary_engine) * 2
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+    assert errors == []
+
+
+def test_upgrade_head_on_a_wal_database(data_dir: Path) -> None:
+    with get_engine().connect() as conn:
+        conn.execute(text("select 1"))
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    with get_engine().connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+        assert conn.execute(text("select count(*) from alembic_version")).scalar() == 1
+
+
+# Logging.
+
+
+def test_failure_after_the_deadline_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def late(_: DateRange) -> Summary:
+        time.sleep(0.4)
+        raise ValueError("late boom")
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.1)
+    caplog.set_level(logging.WARNING, logger="lifeboard")
+    assert _result(FakePlugin("aa", handler=late))["kind"] == "timeout"
+    assert _until(lambda: "aa" not in plugin_routes._inflight)
+    assert _until(
+        lambda: any(
+            r.levelno == logging.WARNING
+            and r.getMessage() == "summary failed for plugin aa after its deadline: ValueError"
+            for r in caplog.records
+        )
+    )
