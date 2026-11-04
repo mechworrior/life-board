@@ -57,7 +57,9 @@ def test_autogenerate_sees_new_plugin_table(data_dir: Path) -> None:
         SQLModel.metadata.remove(table)
 
 
-def test_autogenerate_ignores_tables_only_in_the_database(data_dir: Path) -> None:
+def test_autogenerate_ignores_tables_only_in_the_database(
+    data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     # A plugin's FTS5 index is made in a migration with op.execute; it and its shadow tables
     # are not in the metadata, and autogenerate must not drop them.
     config = Config(toml_file=str(API_DIR / "pyproject.toml"))
@@ -66,7 +68,9 @@ def test_autogenerate_ignores_tables_only_in_the_database(data_dir: Path) -> Non
         conn.execute("create virtual table notes_fts using fts5(body)")
         tables = {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
     assert {"notes_fts", "notes_fts_data", "notes_fts_config"} <= tables  # control
-    command.check(config)
+    with caplog.at_level("WARNING", logger="alembic.env"):
+        command.check(config)
+    assert not caplog.records  # FTS5 and its shadow tables are skipped quietly
 
     table = Table("zz_things", SQLModel.metadata, Column("id", Integer, primary_key=True))
     try:
@@ -74,3 +78,18 @@ def test_autogenerate_ignores_tables_only_in_the_database(data_dir: Path) -> Non
             command.check(config)
     finally:
         SQLModel.metadata.remove(table)
+
+
+def test_autogenerate_warns_about_a_leftover_table(
+    data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A removed model's table, or the old one after a rename, is skipped: say so.
+    config = Config(toml_file=str(API_DIR / "pyproject.toml"))
+    command.upgrade(config, "head")
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        conn.execute("create table old_things (id integer primary key)")
+    with caplog.at_level("WARNING", logger="alembic.env"):
+        command.check(config)
+    assert [r.getMessage() for r in caplog.records] == [
+        "autogenerate skips table 'old_things': in the database only"
+    ]
