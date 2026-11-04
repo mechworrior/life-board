@@ -258,3 +258,19 @@ def test_reset_token_issued_after_upgrading_a_database_without_the_column(
     with sqlite3.connect(data_dir / "lifeboard.db") as conn:
         rows = conn.execute("select token_hash, reset_passkeys from core_setup_token").fetchall()
     assert sorted(r[1] for r in rows) == [0, 1]
+
+
+@pytest.mark.parametrize("rev", [ROUND_2_REV, SESSION_CREDENTIAL_REV])
+def test_upgrade_keeps_a_pending_reset_token(rev: str, data_dir: Path) -> None:
+    # 17d9e7cda4f4 must leave an existing column alone: re-adding it would reset the flag.
+    config = _config()
+    command.upgrade(config, rev)
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        conn.execute(
+            "insert into core_setup_token (token_hash, expires_at, reset_passkeys)"
+            " values ('h', '2026-01-01 00:00:00', 1)"
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        rows = conn.execute("select token_hash, reset_passkeys from core_setup_token").fetchall()
+    assert rows == [("h", 1)]
