@@ -58,7 +58,7 @@ def test_autogenerate_sees_new_plugin_table(data_dir: Path) -> None:
 
 
 def test_autogenerate_ignores_tables_only_in_the_database(
-    data_dir: Path, caplog: pytest.LogCaptureFixture
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # A plugin's FTS5 index is made in a migration with op.execute; it and its shadow tables
     # are not in the metadata, and autogenerate must not drop them.
@@ -68,9 +68,8 @@ def test_autogenerate_ignores_tables_only_in_the_database(
         conn.execute("create virtual table notes_fts using fts5(body)")
         tables = {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
     assert {"notes_fts", "notes_fts_data", "notes_fts_config"} <= tables  # control
-    with caplog.at_level("WARNING", logger="alembic.env"):
-        command.check(config)
-    assert not caplog.records  # FTS5 and its shadow tables are skipped quietly
+    command.check(config)
+    assert not capsys.readouterr().err  # FTS5 and its shadow tables are skipped quietly
 
     table = Table("zz_things", SQLModel.metadata, Column("id", Integer, primary_key=True))
     try:
@@ -81,15 +80,47 @@ def test_autogenerate_ignores_tables_only_in_the_database(
 
 
 def test_autogenerate_warns_about_a_leftover_table(
-    data_dir: Path, caplog: pytest.LogCaptureFixture
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # A removed model's table, or the old one after a rename, is skipped: say so.
     config = Config(toml_file=str(API_DIR / "pyproject.toml"))
     command.upgrade(config, "head")
     with sqlite3.connect(data_dir / "lifeboard.db") as conn:
         conn.execute("create table old_things (id integer primary key)")
-    with caplog.at_level("WARNING", logger="alembic.env"):
-        command.check(config)
-    assert [r.getMessage() for r in caplog.records] == [
-        "autogenerate skips table 'old_things': in the database only"
-    ]
+    command.check(config)
+    err = capsys.readouterr().err
+    assert err == "autogenerate skips table 'old_things': in the database only\n"
+
+
+def _alembic_check(data_dir: Path) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "DATA_DIR": str(data_dir)}
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", "check"],
+        cwd=API_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_cli_prints_the_leftover_table_warning(data_dir: Path) -> None:
+    # caplog attaches its own handler; the real CLI has none configured.
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        conn.execute("create table old_things (id integer primary key)")
+    out = _alembic_check(data_dir)
+    assert out.returncode == 0, out.stderr
+    assert "old_things" in out.stderr
+
+
+def test_fts_skip_matches_shadow_suffixes_only(data_dir: Path) -> None:
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    with sqlite3.connect(data_dir / "lifeboard.db") as conn:
+        conn.execute("create virtual table notes_fts using fts5(body)")
+        conn.execute("create virtual table geo using rtree(id, x0, x1)")
+        conn.execute("create table notes_fts_old (id integer primary key)")
+    out = _alembic_check(data_dir)
+    assert out.returncode == 0, out.stderr
+    assert "notes_fts_old" in out.stderr
+    for quiet in ("notes_fts", "notes_fts_data", "notes_fts_config", "geo", "geo_node"):
+        assert f"'{quiet}'" not in out.stderr

@@ -1,6 +1,6 @@
 """Alembic environment; the database URL comes from lifeboard settings."""
 
-import logging
+import sys
 
 from alembic import context
 from sqlalchemy import create_engine, event, pool
@@ -13,7 +13,8 @@ from lifeboard.core.settings import get_settings
 
 config = context.config
 target_metadata = SQLModel.metadata
-logger = logging.getLogger("alembic.env")
+# FTS5 and rtree shadow tables.
+_SHADOW = ("_data", "_idx", "_content", "_docsize", "_config", "_node", "_parent", "_rowid")
 
 
 def _is_fts(name: str) -> bool:
@@ -23,7 +24,7 @@ def _is_fts(name: str) -> bool:
     rows = context.get_bind().exec_driver_sql(
         "select name from sqlite_master where sql like 'CREATE VIRTUAL TABLE%'"
     )
-    return any(name == v or name.startswith(f"{v}_") for (v,) in rows)
+    return any(name == v or name in {v + s for s in _SHADOW} for (v,) in rows)
 
 
 def include_object(_object, name, type_, reflected, compare_to) -> bool:
@@ -35,7 +36,8 @@ def include_object(_object, name, type_, reflected, compare_to) -> bool:
     """
     if type_ == "table" and reflected and compare_to is None:
         if not _is_fts(name):
-            logger.warning("autogenerate skips table %r: in the database only", name)
+            # Not logging: the CLI configures no handler, so a warning would be silent.
+            print(f"autogenerate skips table {name!r}: in the database only", file=sys.stderr)
         return False
     return True
 
