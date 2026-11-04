@@ -6,7 +6,10 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
     restart: unless-stopped
+    # Later files win: a value in .env overrides the one `make up` generated.
     env_file:
+      - path: .env.dev-secrets
+        required: false
       - path: ../../.env
         required: false
     environment:

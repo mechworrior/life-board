@@ -14,7 +14,8 @@ shows their notifications, and exposes their data to an AI agent over MCP.
 - **Packaging:** Docker Compose (`deploy/docker/`): `app` (uvicorn serves the API and the built SPA) and
   `caddy` (HTTPS: local CA for `localhost`, Let's Encrypt for a real domain). Images build for amd64 + arm64.
 - **Config:** env vars only, all documented in `.env.example`. No cloud SDKs in app code.
-  `SESSION_SECRET` and `MCP_TOKEN` may be empty until M2 (auth), when startup must refuse either unset.
+  `SESSION_SECRET` and `MCP_TOKEN` are required (at least 32 chars, distinct); startup refuses
+  otherwise. `make dev` and `make up` generate throwaway values when they are unset.
 - Ask the user before adding dependencies beyond this stack or changing the plugin contract.
 
 ## Layout
@@ -54,6 +55,15 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
 - Plugins never import each other. Shared code lives in `web/shell` and `api/lifeboard/core`.
 - Notifications come only from `Summary.attention`.
 
+## Auth
+
+- Default-deny: every `/api` route needs a session cookie unless its route template is in
+  `PUBLIC_API_PATHS` (`api/lifeboard/core/auth.py`). New routes are protected automatically.
+- Unsafe methods (POST/PUT/PATCH/DELETE) under `/api` also need the header `X-Lifeboard-CSRF: 1`.
+- Passkeys (WebAuthn) only. `make issue-setup-token` prints a one-time token for registering the
+  first passkey or recovering after losing them all.
+- MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`); it never accepts the cookie.
+
 ## Commands
 
 ```
@@ -65,6 +75,7 @@ make lint         # ruff check/format --check, biome, tsc
 make api-client   # regenerate web/api-client from the OpenAPI schema
 make api-client-check  # fail if web/api-client is stale
 make migrate      # alembic upgrade head against $DATA_DIR/lifeboard.db
+make issue-setup-token  # one-time passkey setup/recovery token (docker: compose exec app python -m lifeboard.cli issue-setup-token)
 make build        # build the SPA to web/shell/dist
 make up           # docker compose up --build (https://localhost); make down / make logs
 ```
