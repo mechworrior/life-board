@@ -15,7 +15,10 @@ from urllib.parse import urlsplit
 MIN_SECRET_LENGTH = 32
 MAX_SECRET_LENGTH = 1024  # the similarity check in require_secrets is quadratic
 MIN_SECRET_BITS = 128
+# Distinct characters needed: hex and digits draw from at most 16, larger alphabets from more.
 MIN_DISTINCT_CHARS = 8
+MIN_DISTINCT_CHARS_WIDE = 16
+_MIN_DIGITS = math.ceil(MIN_SECRET_BITS / math.log2(10))  # 39
 _GENERATE = 'python -c "import secrets; print(secrets.token_urlsafe(32))" or openssl rand -hex 32'
 
 
@@ -155,6 +158,17 @@ def _estimated_bits(value: str) -> float:
     return len(value) * math.log2(_alphabet_size(value))
 
 
+def _looks_weak(value: str) -> bool:
+    """Too few bits for its length and classes (only binds for digits), too few distinct
+    characters, or one block repeated (abcdabcd...)."""
+    distinct = MIN_DISTINCT_CHARS_WIDE if _alphabet_size(value) > 16 else MIN_DISTINCT_CHARS
+    return (
+        _estimated_bits(value) < MIN_SECRET_BITS
+        or len(set(value)) < distinct
+        or any(value[i:] == value[:-i] for i in range(1, len(value) // 2 + 1))
+    )
+
+
 def require_secrets(settings: Settings) -> None:
     """Refuse to start without strong, distinct SESSION_SECRET and MCP_TOKEN."""
     for name, value in (
@@ -172,11 +186,11 @@ def require_secrets(settings: Settings) -> None:
         # Anything else (e.g. unicode) could never be sent back in an HTTP header.
         if not all("!" <= c <= "~" for c in value):
             raise ConfigError(f"{name} must be printable ASCII without spaces.")
-        # Estimated from its length and character classes, so hex secrets pass.
-        if _estimated_bits(value) < MIN_SECRET_BITS or len(set(value)) < MIN_DISTINCT_CHARS:
+        if _looks_weak(value):
             raise ConfigError(
-                f"{name} looks too weak: it needs about {MIN_SECRET_BITS} random bits and at "
-                f"least {MIN_DISTINCT_CHARS} distinct characters. Generate one with: {_GENERATE}"
+                f"{name} looks too weak: it needs {MIN_DISTINCT_CHARS_WIDE} distinct characters "
+                f"({MIN_DISTINCT_CHARS} if hex or digits only, and {_MIN_DIGITS} digits if digits "
+                f"only) and no repeated block. Generate one with: {_GENERATE}"
             )
     secret, token = settings.session_secret.strip().lower(), settings.mcp_token.strip().lower()
     if secret == token:

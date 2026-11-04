@@ -93,17 +93,17 @@ def test_import_and_openapi_work_without_secrets() -> None:
     subprocess.run([sys.executable, "-c", code], env=env, cwd=API_DIR, check=True)
 
 
-def test_eight_distinct_characters_is_enough() -> None:
-    require_secrets(Settings(session_secret="abcdefgh" * 4, mcp_token=GOOD))
-
-
+# One accept and one refuse case per alphabet class, at its threshold.
 @pytest.mark.parametrize(
     "secret",
     [
-        "0123456789" * 4,  # digits: 40 * log2(10) ~ 133 bits, accepted
-        "3" + "1415926535" * 3 + "89793238",  # 39 digits ~ 130 bits
-        "0123456789abcdef" * 2,  # hex: 32 * 4 = 128 bits exactly
-        "0123456789ABCDEF" * 2,
+        "3" + "1415926535" * 3 + "89793238",  # digits: 39 * log2(10) ~ 130 bits
+        "28a082a08ac6f1f2a2668a82f8f1fa2a",  # hex: 32 * 4 = 128 bits, 8 distinct
+        "28A082A08AC6F1F2A2668A82F8F1FA2A",
+        "xgtmxmnuprufeeficeympyrkrtpnmgdo",  # one-case letters: 16 distinct
+        "zcXXs4sGGQcF99ueF99XccemMWWMMOxO",  # letters and digits: 16 distinct
+        "-9Eo8_GG4__D52o5_CCgm-oC9-jlo4D8",  # with - or _: 16 distinct
+        "dhHC=7md..G==hsH.qh4ksClkth7tn4G",  # other printable: 16 distinct
     ],
 )
 def test_strength_threshold_accepts(secret: str) -> None:
@@ -118,11 +118,34 @@ def test_strength_threshold_accepts(secret: str) -> None:
         "x" * 31,
         "31415926535897932384626433832795",  # 32 digits ~ 106 bits
         "3" + "1415926535" * 3 + "8979323",  # 38 digits ~ 126 bits
+        "4bb797bf55f94ffe99e497e577bfb557",  # hex: 7 distinct
+        "nggbsmcbwithhmldltublstgpleceueb",  # one-case letters: 15 distinct
+        "daPiiQaaIqSaqqWaddDgqwdIPUlaPSQv",  # letters and digits: 15 distinct
+        "-Ezrzmzj_EvnnyneA-v-99m_fd_ry-jv",  # with - or _: 15 distinct
+        "qtll@qvJpCqCanpxvtxxJCauprcrwCuw",  # other printable: 15 distinct
     ],
 )
 def test_strength_threshold_refuses(secret: str) -> None:
     with pytest.raises(ConfigError, match="SESSION_SECRET"):
         require_secrets(Settings(session_secret=secret, mcp_token=GOOD))
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "abcdefgh" * 4,
+        "ABCDabcd" * 4,
+        "a" * 25 + "bcdefgh",
+        "0123456789" * 4,
+        "0123456789abcdef" * 2,
+        "Password1!" * 4,
+        "changeme-changeme-changeme-12345",
+        "0123456789abcdefghijklmnopqrstuv" * 2,  # periodic despite 32 distinct
+    ],
+)
+def test_patterned_secrets_are_refused(secret: str) -> None:
+    with pytest.raises(ConfigError, match="SESSION_SECRET looks too weak"):
+        require_secrets(Settings(session_secret=secret, mcp_token=GOOD + "m"))
 
 
 def test_runtime_secrets_are_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -374,6 +397,7 @@ def _makefile_secret() -> str:
         lambda: secrets.token_hex(16),
         lambda: uuid.uuid4().hex,
         lambda: secrets.token_urlsafe(32),
+        lambda: base64.b64encode(os.urandom(32)).decode(),
         _makefile_secret,
     ],
 )
