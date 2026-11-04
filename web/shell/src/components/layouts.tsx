@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { navItems } from "@/components/nav";
 import { OfflineNotice } from "@/components/offline-notice";
@@ -47,6 +47,8 @@ function PhoneLayout({ children }: { children: ReactNode }) {
 
 function DesktopLayout({ children }: { children: ReactNode }) {
   const { plugins } = useVisiblePlugins();
+  const { id } = useParams({ strict: false });
+  const inSidebar = plugins.some((p) => p.web.id === id);
   return (
     <div className="flex min-h-screen">
       <aside className="flex w-60 shrink-0 flex-col gap-6 border-r p-4">
@@ -56,9 +58,10 @@ function DesktopLayout({ children }: { children: ReactNode }) {
             <Link
               key={to}
               to={to}
-              // The Apps sidebar entry is the current page on /apps/<id>.
+              // A plugin in the sidebar is the current page on /apps/<id>;
+              // otherwise (e.g. mobile-only) Apps is.
               activeOptions={{
-                exact: exact || (to === "/apps" && plugins.length > 0),
+                exact: exact || (to === "/apps" && inSidebar),
               }}
               className={linkBase}
               activeProps={{ className: cn(linkBase, linkActive) }}
