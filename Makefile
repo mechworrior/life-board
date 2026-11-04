@@ -81,13 +81,17 @@ $(DEV_SECRETS):
 		echo "SESSION_SECRET=$$($(GEN_SECRET))"; echo "MCP_TOKEN=$$($(GEN_SECRET))"; } > $@
 
 # An empty SESSION_SECRET=/MCP_TOKEN= in .env overrides the generated values. Also catches
-# `export KEY=`, KEY='' and KEY="   ", a trailing ` # comment`, and KEY=${VAR} (often unset).
-EMPTY_SECRET_RE = ^[[:space:]]*(export[[:space:]]+)?(SESSION_SECRET|MCP_TOKEN)[[:space:]]*=[[:space:]]*(\"[[:space:]]*\"|'[[:space:]]*'|[$$][{][^}]*[}])?([[:space:]]+\#.*)?[[:space:]]*$$
+# `export KEY=`, KEY='' and KEY="   ", a trailing ` # comment`, and a reference to a variable
+# that may be unset: $VAR, ${VAR}, ${VAR:-}, ${VAR:+x}, also in double quotes. A non-empty
+# default (${VAR:-x}) is fine.
+SECRET_REF_RE = [$$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*(:?-|:?[+][^}]*)?[}])
+EMPTY_SECRET_RE = ^[[:space:]]*(export[[:space:]]+)?(SESSION_SECRET|MCP_TOKEN)[[:space:]]*=[[:space:]]*(\"[[:space:]]*\"|'[[:space:]]*'|$(SECRET_REF_RE)|\"$(SECRET_REF_RE)\")?([[:space:]]+\#.*)?[[:space:]]*$$
 
 warn-empty-secrets:
 	@if [ -f .env ] && grep -Eq "$(EMPTY_SECRET_RE)" .env; then \
-		echo "warning: .env sets SESSION_SECRET or MCP_TOKEN to an empty or \$${...} value, which overrides"; \
-		echo "  $(DEV_SECRETS); the app will refuse to start. Remove or comment out that line."; \
+		echo "warning: .env sets SESSION_SECRET or MCP_TOKEN to an empty value or a variable that may be"; \
+		echo "  unset, which overrides $(DEV_SECRETS); the app will refuse to start. Remove or comment"; \
+		echo "  out that line."; \
 	fi
 
 up: $(DEV_SECRETS) warn-empty-secrets ## Build and start the Docker stack (https://localhost)
