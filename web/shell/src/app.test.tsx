@@ -1,10 +1,6 @@
 import type { PluginInfo, Summaries } from "@lifeboard/api-client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { QueryClient } from "@tanstack/react-query";
+import { createMemoryHistory } from "@tanstack/react-router";
 import {
   act,
   cleanup,
@@ -16,9 +12,8 @@ import {
 import { Smile } from "lucide-react";
 import { Fragment, lazy, StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { App, setupApp } from "./app-setup";
 import type { WebPlugin } from "./plugin";
-import { PluginsProvider } from "./plugins-context";
-import { routeTree } from "./routeTree.gen";
 
 // openapi-fetch captures globalThis.fetch when the api client is created (at
 // import time), so install one delegating mock before any module loads.
@@ -109,6 +104,8 @@ function stubApi({
   });
 }
 
+const appCleanups: (() => void)[] = [];
+
 function renderApp({
   desktop = false,
   width,
@@ -126,19 +123,15 @@ function renderApp({
 } = {}) {
   if (width === undefined) setDesktop(desktop);
   else setWidth(width);
-  const router = createRouter({
-    routeTree,
-    context: { queryClient: client },
+  const app = setupApp({
+    queryClient: client,
     history: createMemoryHistory({ initialEntries: [path] }),
   });
+  appCleanups.push(app.cleanup);
   const Root = strict ? StrictMode : Fragment;
   const tree = () => (
     <Root>
-      <QueryClientProvider client={client}>
-        <PluginsProvider plugins={webPlugins}>
-          <RouterProvider router={router} />
-        </PluginsProvider>
-      </QueryClientProvider>
+      <App app={app} plugins={webPlugins} />
     </Root>
   );
   const { rerender } = render(tree());
@@ -147,6 +140,7 @@ function renderApp({
 }
 
 afterEach(() => {
+  for (const stop of appCleanups.splice(0)) stop();
   fetchMock.mockReset();
   vi.restoreAllMocks();
   setDesktop(false);

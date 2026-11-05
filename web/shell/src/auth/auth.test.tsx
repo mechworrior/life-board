@@ -1,10 +1,6 @@
 import { UNAUTHORIZED_EVENT } from "@lifeboard/api-client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { QueryClient } from "@tanstack/react-query";
+import { createMemoryHistory } from "@tanstack/react-router";
 import {
   act,
   fireEvent,
@@ -14,12 +10,10 @@ import {
 } from "@testing-library/react";
 import { Fragment, StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PluginsProvider } from "@/plugins-context";
-import { routeTree } from "@/routeTree.gen";
+import { App, setupApp } from "@/app-setup";
 import { safeRedirect } from "@/screens/login";
-import { type PasskeyClient, PasskeyProvider } from "./passkey";
-import { meQueryOptions, watchSession } from "./session";
-import { installUnauthorizedHandler } from "./unauthorized";
+import type { PasskeyClient } from "./passkey";
+import { meQueryOptions } from "./session";
 
 const fetchMock = vi.hoisted(() => {
   const mock = vi.fn();
@@ -108,31 +102,27 @@ function fakePasskey(): PasskeyClient {
 
 const cleanups: (() => void)[] = [];
 
-function renderApp(path: string, passkey?: PasskeyClient, strict = false) {
+function renderApp(
+  path: string,
+  passkey?: PasskeyClient,
+  strict = false,
   // Production retry counts, without the backoff waits.
-  const queryClient = new QueryClient({
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0 } },
-  });
-  const router = createRouter({
-    routeTree,
-    context: { queryClient },
+  }),
+) {
+  const app = setupApp({
+    queryClient,
     history: createMemoryHistory({ initialEntries: [path] }),
   });
-  cleanups.push(installUnauthorizedHandler(router, queryClient));
-  cleanups.push(watchSession(queryClient));
+  cleanups.push(app.cleanup);
   const Root = strict ? StrictMode : Fragment;
   render(
     <Root>
-      <QueryClientProvider client={queryClient}>
-        <PasskeyProvider client={passkey}>
-          <PluginsProvider>
-            <RouterProvider router={router} />
-          </PluginsProvider>
-        </PasskeyProvider>
-      </QueryClientProvider>
+      <App app={app} passkey={passkey} />
     </Root>,
   );
-  return router;
+  return app.router;
 }
 
 afterEach(() => {
