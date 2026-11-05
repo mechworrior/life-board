@@ -1,3 +1,7 @@
+import asyncio
+import asyncio.base_events
+import asyncio.proactor_events
+import asyncio.selector_events
 import ipaddress
 import socket
 from collections.abc import Iterator
@@ -39,38 +43,79 @@ def tables() -> None:
     create_tables()
 
 
-def _is_local(sock: socket.socket, address: Any) -> bool:
-    if sock.family == getattr(socket, "AF_UNIX", None):
-        return True
-    host = address[0] if isinstance(address, tuple) else address
-    if host in ("localhost", ""):
+def _is_local_host(host: Any) -> bool:
+    if host in (None, "", "localhost"):
         return True
     try:
         ip = ipaddress.ip_address(str(host).split("%")[0])
     except ValueError:
-        return False  # connect() gets resolved IPs; any other name is unexpected
+        return False  # any other name would need DNS
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
     return ip.is_loopback or ip.is_unspecified
 
 
+def _is_local(sock: socket.socket, address: Any) -> bool:
+    if sock.family == getattr(socket, "AF_UNIX", None):
+        return True
+    return _is_local_host(address[0] if isinstance(address, tuple) else address)
+
+
+def _refuse(target: Any) -> None:
+    raise RuntimeError(f"tests must not use the network: refused connect to {target!r}")
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Tests never leave the machine: only loopback and Unix sockets may connect."""
-    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+    """Tests never leave the machine: only loopback and Unix sockets may connect.
 
-    def refuse(address: Any) -> None:
-        raise RuntimeError(f"tests must not use the network: refused connect to {address!r}")
+    Guards socket connect/connect_ex, asyncio connects (Windows' Proactor loop bypasses
+    socket.connect via ConnectEx) and non-loopback name resolution. Not covered: UDP
+    sendto, subprocesses, and C extensions that open their own sockets.
+    """
+    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+    real_getaddrinfo = socket.getaddrinfo
+    base, selector, proactor = (
+        asyncio.base_events.BaseEventLoop,
+        asyncio.selector_events.BaseSelectorEventLoop,
+        asyncio.proactor_events.BaseProactorEventLoop,
+    )
+    real_create_connection = base.create_connection
+    real_selector_connect, real_proactor_connect = selector.sock_connect, proactor.sock_connect
 
     def connect(self: socket.socket, address: Any) -> None:
         if not _is_local(self, address):
-            refuse(address)
+            _refuse(address)
         real_connect(self, address)
 
     def connect_ex(self: socket.socket, address: Any) -> int:
         if not _is_local(self, address):
-            refuse(address)
+            _refuse(address)
         return real_connect_ex(self, address)
+
+    def getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if not _is_local_host(host):
+            _refuse(host)
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    async def create_connection(
+        self: Any, protocol_factory: Any, host: Any = None, *a: Any, **kw: Any
+    ) -> Any:
+        if kw.get("sock") is None and not _is_local_host(host):
+            _refuse(host)
+        return await real_create_connection(self, protocol_factory, host, *a, **kw)
+
+    def sock_connect_guard(real: Any) -> Any:
+        async def sock_connect(self: Any, sock: socket.socket, address: Any) -> Any:
+            if not _is_local(sock, address):
+                _refuse(address)
+            return await real(self, sock, address)
+
+        return sock_connect
 
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(base, "create_connection", create_connection)
+    monkeypatch.setattr(selector, "sock_connect", sock_connect_guard(real_selector_connect))
+    monkeypatch.setattr(proactor, "sock_connect", sock_connect_guard(real_proactor_connect))
