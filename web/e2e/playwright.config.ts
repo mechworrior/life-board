@@ -1,6 +1,35 @@
 import { defineConfig, devices } from "@playwright/test";
+import { BASE_URL, DATA_DIR, MCP_TOKEN, PORT, SESSION_SECRET } from "./env";
 
 export default defineConfig({
   testDir: "./tests",
+  // One server and one database: tests run one at a time, in file order.
+  workers: 1,
+  fullyParallel: false,
+  forbidOnly: !!process.env.CI,
+  reporter: [["list"], ["html", { open: "never" }]],
+  globalSetup: "./global-setup.ts",
+  use: {
+    baseURL: BASE_URL,
+    trace: "retain-on-failure",
+  },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  webServer: {
+    // Builds the SPA, migrates the temp database, then runs uvicorn serving API and SPA.
+    command: "node scripts/serve.mjs",
+    url: `http://127.0.0.1:${PORT}/api/health`,
+    // Always a fresh server on the run's temp DATA_DIR, never one left running.
+    reuseExistingServer: false,
+    timeout: 240_000,
+    // Build output and access logs stay quiet; startup errors (stderr) are shown.
+    stdout: "ignore",
+    stderr: "pipe",
+    env: {
+      DATA_DIR,
+      PUBLIC_URL: BASE_URL,
+      SESSION_SECRET,
+      MCP_TOKEN,
+      E2E_PORT: String(PORT),
+    },
+  },
 });

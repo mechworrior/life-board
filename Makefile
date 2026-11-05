@@ -10,7 +10,7 @@ COMPOSE = docker compose $(if $(wildcard .env),--env-file .env )-f deploy/docker
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
-	api-client api-client-check migrate migration issue-setup-token build warn-empty-secrets up down logs
+	api-client api-client-check migrate migration issue-setup-token build e2e warn-empty-secrets up down logs
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
@@ -79,6 +79,11 @@ issue-setup-token: migrate ## Print a one-time token to register a passkey (firs
 
 build: ## Build the SPA to web/shell/dist
 	cd web && $(PNPM) --filter @lifeboard/shell build
+
+# Builds the SPA into api/lifeboard/static and serves it with the API on :8300, on a temp DATA_DIR.
+# Passkeys come from Playwright's Chromium virtual authenticator. Not part of `make test`.
+e2e: ## Playwright end-to-end tests (Chromium) against a fresh server on :8300
+	cd web && UV="$(UV)" PNPM="$(PNPM)" $(PNPM) --filter @lifeboard/e2e test
 
 # Generated once and kept, so sessions survive restarts; values in .env take precedence.
 $(DEV_SECRETS):
