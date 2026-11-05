@@ -252,13 +252,74 @@ it("editing the token while registration is pending still lands on the redirect"
   fireEvent.change(input, { target: { value: "tok" } });
   fireEvent.click(screen.getByRole("button", { name: "Set up passkey" }));
   await waitFor(() => expect(passkey.register).toHaveBeenCalled());
-  expect(input).toBeDisabled();
+  expect(input).toHaveAttribute("readonly");
   expect(
     screen.getByRole("button", { name: "Sign in with passkey" }),
   ).toBeDisabled();
   fireEvent.change(input, { target: { value: "tok2" } });
   resolve({ id: "reg" } as never);
   await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+});
+
+it("two synchronous submits start one registration ceremony", async () => {
+  const calls = stubApi();
+  const passkey = fakePasskey();
+  const router = renderApp("/login", passkey);
+  const input = await screen.findByLabelText("Setup token");
+  fireEvent.change(input, { target: { value: "tok" } });
+  const form = input.closest("form") as HTMLFormElement;
+  // One act: React has no chance to re-render between the two, as with a fast double-click.
+  act(() => {
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+  });
+  await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  expect(passkey.register).toHaveBeenCalledTimes(1);
+  expect(
+    calls.filter((c) => c.path === "/api/auth/register/begin"),
+  ).toHaveLength(1);
+});
+
+it("two synchronous sign-in clicks start one login ceremony", async () => {
+  const calls = stubApi();
+  const passkey = fakePasskey();
+  const router = renderApp("/login", passkey);
+  const button = await screen.findByRole("button", {
+    name: "Sign in with passkey",
+  });
+  act(() => {
+    fireEvent.click(button);
+    fireEvent.click(button);
+  });
+  await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  expect(passkey.authenticate).toHaveBeenCalledTimes(1);
+  expect(calls.filter((c) => c.path === "/api/auth/login/begin")).toHaveLength(
+    1,
+  );
+});
+
+it("the token input keeps focus through a pending and a cancelled registration", async () => {
+  stubApi();
+  const passkey = fakePasskey();
+  let reject: (error: Error) => void = () => {};
+  vi.mocked(passkey.register).mockReturnValue(
+    new Promise<never>((_, r) => {
+      reject = r;
+    }),
+  );
+  renderApp("/login", passkey);
+  const input = await screen.findByLabelText("Setup token");
+  fireEvent.change(input, { target: { value: "tok" } });
+  input.focus();
+  fireEvent.submit(input.closest("form") as HTMLFormElement);
+  await waitFor(() => expect(passkey.register).toHaveBeenCalled());
+  expect(input).toHaveAttribute("readonly");
+  expect(input).toHaveAttribute("aria-disabled", "true");
+  expect(document.activeElement).toBe(input);
+  reject(new Error("Passkey request was cancelled or timed out."));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(input).not.toHaveAttribute("readonly");
+  expect(document.activeElement).toBe(input);
 });
 
 it("an unsupported browser shows a notice and disables both buttons", async () => {

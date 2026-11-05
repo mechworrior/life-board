@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { usePasskey } from "@/auth/passkey";
 import { useLogin, useRegister } from "@/auth/session";
 import { Button } from "@/components/ui/button";
@@ -40,12 +40,26 @@ export function Login({ redirect }: { redirect: string }) {
   // reset() detaches a pending mutate's onSuccess, so nothing that resets
   // either mutation may run while one is in flight.
   const busy = login.isPending || register.isPending;
+  // `busy` is stale until the next render, so a fast double-click would start
+  // two ceremonies; this ref is set synchronously.
+  const inFlight = useRef(false);
+
+  function start(ceremony: () => Promise<unknown>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    ceremony()
+      .then(done, () => {}) // the error shows through the mutation's state
+      .finally(() => {
+        inFlight.current = false;
+      });
+  }
 
   function onRegister(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
-    login.reset();
-    register.mutate(token.trim(), { onSuccess: done });
+    start(() => {
+      login.reset();
+      return register.mutateAsync(token.trim());
+    });
   }
 
   return (
@@ -57,10 +71,12 @@ export function Login({ redirect }: { redirect: string }) {
         <CardContent className="flex flex-col gap-3">
           <Button
             disabled={!supported || busy}
-            onClick={() => {
-              register.reset();
-              login.mutate(undefined, { onSuccess: done });
-            }}
+            onClick={() =>
+              start(() => {
+                register.reset();
+                return login.mutateAsync(undefined);
+              })
+            }
           >
             Sign in with passkey
           </Button>
@@ -84,7 +100,9 @@ export function Login({ redirect }: { redirect: string }) {
             <Input
               id="setup-token"
               value={token}
-              disabled={busy}
+              // Not `disabled`: that would drop focus to <body> mid-ceremony.
+              readOnly={busy}
+              aria-disabled={busy}
               onChange={(e) => {
                 setToken(e.target.value);
                 if (!busy) register.reset();
