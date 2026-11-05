@@ -11,3 +11,4 @@ deploy/docker/.env.dev-secrets
 *.db
 playwright-report/
 test-results/
+.tanstack/
