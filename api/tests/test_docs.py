@@ -6,26 +6,61 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCS = ["AGENTS.md", "api/AGENTS.md", "web/AGENTS.md", "README.md"]
-PATH_RE = re.compile(
-    r"^(?:(?:api|web|docs|deploy|\.claude|\.github|lifeboard|tests|migrations|\.\.)/[\w.<>/*-]*|Makefile|\.env\.example|\.\./[\w.-]+|[\w-]+\.md)$"
-)
+DOCS = [
+    "AGENTS.md",
+    "api/AGENTS.md",
+    "web/AGENTS.md",
+    "README.md",
+    "docs/ROADMAP.md",
+    "docs/OPERATIONS.md",
+    "docs/WORKFLOW.md",
+    "api/lifeboard/plugins/README.md",
+    "web/plugins/README.md",
+    ".claude/agents/reviewer.md",
+    *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob(".claude/skills/*/SKILL.md")),
+]
+ROOT_FILE_RE = re.compile(r"^(?:Makefile|\.env\.example|[A-Z]+\.md)$")
 
 
 def _text(doc: str) -> str:
     return (ROOT / doc).read_text(encoding="utf-8")
 
 
+def _looks_like_path(token: str) -> bool:
+    """A backticked token worth checking: a root file, or a relative path with an extension,
+    a trailing slash, or an existing top-level directory as its first segment."""
+    if ROOT_FILE_RE.match(token):
+        return True
+    if "/" not in token or token.startswith("/") or ":" in token or re.search(r"[<>*{}$=]", token):
+        return False
+    first = token.split("/", 1)[0]
+    return (
+        token.endswith("/")
+        or bool(re.search(r"\.\w+$", token))
+        or (ROOT / first).is_dir()
+        or first == ".."
+    )
+
+
 def _paths(doc: str) -> set[str]:
     text = _text(doc)
     found = set(re.findall(r"`([^`\s]+)`", text))
-    found |= {t.split()[0] for t in re.findall(r"\]\(([^)]+)\)", text)}
+    found |= {t.split()[0] for t in re.findall(r"\]\(([^)]+)\)", text) if "://" not in t}
     out = set()
     for raw in found:
         path = re.sub(r"#.*$|:\d+$", "", raw)
-        if PATH_RE.match(path) and not re.search(r"[<*]", path):
+        if path and _looks_like_path(path):
             out.add(path)
     return out
+
+
+def _bases(doc: str) -> list[Path]:
+    """Where a path in `doc` may be relative to: its own directory, the repo root, and the
+    `lifeboard` package for api docs (which write `core/json_body.py`)."""
+    bases = [ROOT / Path(doc).parent, ROOT]
+    if doc.startswith("api/"):
+        bases.append(ROOT / "api" / "lifeboard")
+    return bases
 
 
 def _make_targets() -> set[str]:
@@ -35,10 +70,8 @@ def _make_targets() -> set[str]:
 
 @pytest.mark.parametrize("doc", DOCS)
 def test_named_paths_exist(doc: str) -> None:
-    base = ROOT / Path(doc).parent
-    missing = [
-        p for p in sorted(_paths(doc)) if not (ROOT / p).exists() and not (base / p).exists()
-    ]
+    bases = _bases(doc)
+    missing = [p for p in sorted(_paths(doc)) if not any((b / p).exists() for b in bases)]
     assert not missing, f"{doc} names paths that do not exist: {missing}"
 
 
@@ -49,8 +82,10 @@ def test_named_make_targets_exist(doc: str) -> None:
     assert not missing, f"{doc} names make targets not in the Makefile: {missing}"
 
 
-def test_claude_md_only_imports_agents_md() -> None:
-    assert _text("CLAUDE.md").strip() == "@AGENTS.md"
+@pytest.mark.parametrize("claude_md", ["CLAUDE.md", "api/CLAUDE.md", "web/CLAUDE.md"])
+def test_claude_md_only_imports_agents_md(claude_md: str) -> None:
+    # Claude Code reads CLAUDE.md, not AGENTS.md, so each AGENTS.md needs this one-line import.
+    assert _text(claude_md).strip() == "@AGENTS.md"
 
 
 def test_agents_md_stays_short() -> None:
