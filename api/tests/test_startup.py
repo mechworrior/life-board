@@ -235,6 +235,11 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
         "https://exa\x7fmple.com",
         "https://example.com/\x00",
         "https://example.com/?a\x1fb",
+        "https://lifeboard.example.com;8443",  # a typo for ':'
+        "https://life{board.example",
+        "https://life_board.example",
+        "https://-lifeboard.example",
+        "https://lifeboard-.example",
     ],
 )
 def test_bad_public_url_is_refused(public_url: str) -> None:

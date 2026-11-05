@@ -67,6 +67,9 @@ def _is_ip(host: str) -> bool:
     return last.isdigit() or (last.startswith("0x") and all(c in hexdigits for c in last[2:]))
 
 
+_HOST_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
 def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
     """(scheme, host, non-default port) of PUBLIC_URL; a path, query, fragment or userinfo is
     refused. Browsers send the origin in exactly this form, and WebAuthn
@@ -113,6 +116,12 @@ def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
     if host.endswith("."):
         # Browsers keep the dot in the origin, and the rp id would then never match it.
         raise ConfigError(f"PUBLIC_URL {shown!r} must not end its host with a trailing dot.")
+    # urlsplit keeps any character in the host (";" for ":", "{", "_"); Caddy refuses them later.
+    if not all(_HOST_LABEL.fullmatch(label) for label in host.split(".")):
+        raise ConfigError(
+            f"PUBLIC_URL {shown!r} has an invalid host: each dot-separated part must be letters, "
+            "digits and inner hyphens (1 to 63 characters), and the port follows a ':'."
+        )
     if not ((scheme == "https" and host) or (scheme == "http" and host == "localhost")):
         raise ConfigError(
             f"PUBLIC_URL {shown!r} must be https://<host>, or http:// only for localhost."
