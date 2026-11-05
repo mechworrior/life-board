@@ -45,6 +45,7 @@ function stubApi({
   meStatus = 401,
   pluginsStatus = 200,
   summariesStatus = 200,
+  beginStatus = 200,
   finishStatus = 200,
   finishDetail = "Finish failed",
   logoutStatus = 204,
@@ -52,6 +53,7 @@ function stubApi({
   meStatus?: number; // 0 = network error
   pluginsStatus?: number;
   summariesStatus?: number;
+  beginStatus?: number; // an error answers a 422-style array detail
   finishStatus?: number;
   finishDetail?: string;
   logoutStatus?: number; // 0 = network error
@@ -76,7 +78,14 @@ function stubApi({
         return new Response("", { status: meStatus });
       return session ? Response.json(me) : new Response("", { status: 401 });
     }
-    if (pathname.endsWith("/begin")) return Response.json(beginResponse);
+    if (pathname.endsWith("/begin")) {
+      if (beginStatus !== 200)
+        return Response.json(
+          { detail: [{ type: "string_pattern_mismatch", loc: ["body"] }] },
+          { status: beginStatus },
+        );
+      return Response.json(beginResponse);
+    }
     if (pathname.endsWith("/finish")) {
       if (finishStatus !== 200)
         return Response.json(
@@ -197,6 +206,36 @@ it.each([
   });
   fireEvent.click(screen.getByRole("button", { name: "Set up passkey" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+});
+
+it.each(["begin", "finish"])(
+  "a 422 with an array detail from register/%s shows the malformed message",
+  async (step) => {
+    stubApi(
+      step === "begin"
+        ? { beginStatus: 422 }
+        : { finishStatus: 422, finishDetail: "ignored" },
+    );
+    renderApp("/login", fakePasskey());
+    fireEvent.change(await screen.findByLabelText("Setup token"), {
+      target: { value: "a+b c" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set up passkey" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Setup token is malformed. Copy it again from make issue-setup-token.",
+    );
+  },
+);
+
+it("typing in the setup token input clears the alert", async () => {
+  stubApi({ finishStatus: 403, finishDetail: "Setup token is invalid" });
+  renderApp("/login", fakePasskey());
+  const input = await screen.findByLabelText("Setup token");
+  fireEvent.change(input, { target: { value: "tok" } });
+  fireEvent.click(screen.getByRole("button", { name: "Set up passkey" }));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: "tok2" } });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
 it("an unsupported browser shows a notice and disables both buttons", async () => {

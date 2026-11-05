@@ -56,10 +56,21 @@ export function endSession(queryClient: QueryClient) {
 }
 
 // Server errors are { detail: string } (e.g. the 503 "not available yet").
-function failure(error: unknown, fallback: string) {
+// A 422 carries an array of validation errors instead, so it is mapped by
+// status: `malformed` for a call that sends the setup token, else the fallback.
+function failure(
+  error: unknown,
+  status: number,
+  fallback: string,
+  malformed?: string,
+) {
+  if (status === 422) return new Error(malformed ?? fallback);
   const detail = (error as { detail?: unknown } | undefined)?.detail;
   return new Error(typeof detail === "string" ? detail : fallback);
 }
+
+const MALFORMED_TOKEN =
+  "Setup token is malformed. Copy it again from make issue-setup-token.";
 
 export function useLogin() {
   const passkey = usePasskey();
@@ -67,12 +78,14 @@ export function useLogin() {
   return useMutation({
     mutationFn: async () => {
       const begin = await api.POST("/api/auth/login/begin");
-      if (!begin.data) throw failure(begin.error, "Sign-in failed");
+      if (!begin.data)
+        throw failure(begin.error, begin.response.status, "Sign-in failed");
       const credential = await passkey.authenticate(begin.data.options);
       const finish = await api.POST("/api/auth/login/finish", {
         body: { flowId: begin.data.flowId, credential },
       });
-      if (!finish.data) throw failure(finish.error, "Sign-in failed");
+      if (!finish.data)
+        throw failure(finish.error, finish.response.status, "Sign-in failed");
       return finish.data;
     },
     // ensureQueryData in the route guard ignores staleness, so set, not invalidate.
@@ -88,12 +101,24 @@ export function useRegister() {
       const begin = await api.POST("/api/auth/register/begin", {
         body: { setupToken },
       });
-      if (!begin.data) throw failure(begin.error, "Setup failed");
+      if (!begin.data)
+        throw failure(
+          begin.error,
+          begin.response.status,
+          "Setup failed",
+          MALFORMED_TOKEN,
+        );
       const credential = await passkey.register(begin.data.options);
       const finish = await api.POST("/api/auth/register/finish", {
         body: { flowId: begin.data.flowId, setupToken, credential },
       });
-      if (!finish.data) throw failure(finish.error, "Setup failed");
+      if (!finish.data)
+        throw failure(
+          finish.error,
+          finish.response.status,
+          "Setup failed",
+          MALFORMED_TOKEN,
+        );
       return finish.data;
     },
     // ensureQueryData in the route guard ignores staleness, so set, not invalidate.

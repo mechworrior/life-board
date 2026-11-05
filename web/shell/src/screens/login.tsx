@@ -80,7 +80,10 @@ export function Login({ redirect }: { redirect: string }) {
             <Input
               id="setup-token"
               value={token}
-              onChange={(e) => setToken(e.target.value)}
+              onChange={(e) => {
+                setToken(e.target.value);
+                register.reset();
+              }}
               autoComplete="off"
               placeholder="From make issue-setup-token"
             />
