@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
   Link,
@@ -7,7 +7,7 @@ import {
   useLocation,
   useRouter,
 } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { meQueryOptions } from "@/auth/session";
 import { AppLayout } from "@/components/layouts";
 import { Button } from "@/components/ui/button";
@@ -47,13 +47,28 @@ function Connecting() {
 }
 
 // Shown when the session check itself fails (e.g. the API is still starting).
-// Keeps retrying on its own while shown.
+// Every 5s (and on Retry) it tries the check once, quietly: the card stays up
+// until it succeeds, and only then does the guard re-run.
 function ServerError() {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const checking = useRef(false);
+  const recheck = useCallback(async () => {
+    if (checking.current) return;
+    checking.current = true;
+    try {
+      await queryClient.fetchQuery({ ...meQueryOptions, retry: 0 });
+    } catch {
+      return;
+    } finally {
+      checking.current = false;
+    }
+    void router.invalidate();
+  }, [queryClient, router]);
   useEffect(() => {
-    const id = setInterval(() => void router.invalidate(), RETRY_MS);
+    const id = setInterval(() => void recheck(), RETRY_MS);
     return () => clearInterval(id);
-  }, [router]);
+  }, [recheck]);
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center p-4">
       <Card>
@@ -61,7 +76,7 @@ function ServerError() {
           <CardTitle>Life-Board can't reach the server</CardTitle>
         </CardHeader>
         <CardContent>
-          <Button onClick={() => void router.invalidate()}>Retry</Button>
+          <Button onClick={() => void recheck()}>Retry</Button>
         </CardContent>
       </Card>
     </main>

@@ -311,6 +311,41 @@ it("a 502 from /api/auth/me shows a retry screen that recovers", async () => {
   expect(screen.queryByText("Life-Board can't reach the server")).toBeNull();
 });
 
+it("Retry makes one quiet check at a time and keeps the card up meanwhile", async () => {
+  stubApi({ meStatus: 502 });
+  const router = renderApp("/");
+  const invalidate = vi.spyOn(router, "invalidate");
+  await screen.findByText("Life-Board can't reach the server");
+  stubApi({ meStatus: 200 });
+  const ok = fetchMock.getMockImplementation() as (
+    r: Request,
+  ) => Promise<Response>;
+  let checks = 0;
+  let answer = () => {};
+  fetchMock.mockImplementation(async (r: Request) => {
+    if (new URL(r.url).pathname === "/api/auth/me") {
+      checks++;
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+    }
+    return ok(r);
+  });
+  const retry = screen.getByRole("button", { name: "Retry" });
+  fireEvent.click(retry);
+  fireEvent.click(retry);
+  await act(() => new Promise((r) => setTimeout(r, 500)));
+  expect(checks).toBe(1);
+  expect(screen.queryByText("Connecting…")).toBeNull();
+  expect(screen.getByText("Life-Board can't reach the server")).toBeVisible();
+  answer();
+  expect(
+    await screen.findByRole("navigation", { name: "Primary" }),
+  ).toBeInTheDocument();
+  // Only the click that made the check re-runs the guard.
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
 const serverDown = "Life-Board can't reach the server";
 const dataPaths = ["/api/plugins", "/api/summaries"];
 
@@ -371,28 +406,6 @@ it.each([
     expect(screen.queryByText(serverDown)).toBeNull();
   },
 );
-
-it("the server-error card retries on its own until the server is back", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  try {
-    const calls = stubApi({ meStatus: 502 });
-    renderApp("/");
-    expect(await screen.findByText(serverDown)).toBeInTheDocument();
-    // Still down: the card stays, and keeps checking.
-    const before = calls.length;
-    await act(() => vi.advanceTimersByTimeAsync(6000));
-    expect(calls.length).toBeGreaterThan(before);
-    expect(screen.getByText(serverDown)).toBeInTheDocument();
-    stubApi({ meStatus: 200 });
-    await act(() => vi.advanceTimersByTimeAsync(6000));
-    expect(
-      await screen.findByRole("navigation", { name: "Primary" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(serverDown)).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
-});
 
 it.each([
   ["/\t/evil.example", "/"],
@@ -513,29 +526,55 @@ it.each([
   },
 );
 
-it("the server-error card checks every 5s and stops once it is gone", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+it("with the API down, the card stays up and re-checks once per 5s until it is back", async () => {
+  // Fake timers with the real backoff: the guard retries after 1s, 2s and 4s.
+  vi.useFakeTimers();
   try {
-    stubApi({ meStatus: 502 });
-    const router = renderApp("/");
-    const invalidate = vi.spyOn(router, "invalidate");
-    expect(await screen.findByText(serverDown)).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(4500));
-    expect(invalidate).not.toHaveBeenCalled();
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(serverDown)).toBeInTheDocument();
-    const calls = stubApi({ meStatus: 200 });
-    await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(
-      await screen.findByRole("navigation", { name: "Primary" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(serverDown)).toBeNull();
-    const checks = invalidate.mock.calls.length;
-    const meCalls = count(calls, "/api/auth/me");
-    await act(() => vi.advanceTimersByTimeAsync(30000));
-    expect(invalidate).toHaveBeenCalledTimes(checks);
-    expect(count(calls, "/api/auth/me")).toBe(meCalls);
+    let calls = stubApi({ meStatus: 502 });
+    renderApp("/", undefined, false, new QueryClient());
+    const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const connecting = () => screen.queryByText("Connecting…");
+    const card = () => screen.queryByText(serverDown);
+    const meCalls = () => count(calls, "/api/auth/me");
+    await tick(400);
+    expect(connecting()).toBeInTheDocument();
+    await tick(6400);
+    expect(connecting()).toBeInTheDocument();
+    expect(card()).toBeNull();
+    // The card comes up after the retries (~7s); found within 100ms.
+    for (let t = 6800; !card() && t < 8000; t += 100) await tick(100);
+    expect(card()).toBeInTheDocument();
+    expect(meCalls()).toBe(4);
+    for (let n = 1; n <= 3; n++) {
+      // Up all the way through the interval, without Connecting….
+      for (let i = 0; i < 23; i++) {
+        await tick(200);
+        expect(card()).toBeInTheDocument();
+        expect(connecting()).toBeNull();
+      }
+      expect(meCalls()).toBe(3 + n);
+      // One quiet attempt per tick.
+      await tick(400);
+      expect(meCalls()).toBe(4 + n);
+      expect(card()).toBeInTheDocument();
+      expect(connecting()).toBeNull();
+    }
+    calls = stubApi({ meStatus: 200 });
+    // The next tick's check succeeds and the guard re-runs.
+    await tick(5000);
+    expect(meCalls()).toBe(1);
+    // Home's route chunk loads for real: wait for it while the clock runs.
+    await vi.waitFor(async () => {
+      await tick(50);
+      expect(
+        screen.getByRole("navigation", { name: "Primary" }),
+      ).toBeInTheDocument();
+    });
+    expect(card()).toBeNull();
+    // Once gone, it stops checking.
+    const checked = meCalls();
+    await tick(30000);
+    expect(meCalls()).toBe(checked);
   } finally {
     vi.useRealTimers();
   }
