@@ -680,6 +680,48 @@ def test_malformed_flow_id_rejected(client: TestClient, flow_id: str) -> None:
     assert response.status_code in (401, 422)
 
 
+BAD_FLOW_IDS = {
+    "space_inside": lambda f: f[:5] + " " + f[5:],
+    "leading_space": lambda f: " " + f,
+    "trailing_space": lambda f: f + " ",
+    "extra_dot": lambda f: f + ".AAAA",
+    "double_dot": lambda f: f.replace(".", ".."),
+    "plus": lambda f: f + "+",
+    "slash": lambda f: "/" + f,
+    "padding": lambda f: f + "=",
+    "non_ascii": lambda f: f + "é",
+}
+
+
+def _finish_body(client: TestClient, route: str) -> dict[str, Any]:
+    if route == "register":
+        token = setup_token()
+        begin = client.post("/api/auth/register/begin", json={"setupToken": token}).json()
+        credential = reg_credential(begin["options"]["challenge"])
+        return {"flowId": begin["flowId"], "setupToken": token, "credential": credential}
+    assert register(client, setup_token()).status_code == 200
+    client.cookies.clear()
+    begin = client.post("/api/auth/login/begin").json()
+    credential = auth_credential(begin["options"]["challenge"], 1)
+    return {"flowId": begin["flowId"], "credential": credential}
+
+
+@pytest.mark.parametrize("route", ["register", "login"])
+@pytest.mark.parametrize("mutate", BAD_FLOW_IDS.values(), ids=BAD_FLOW_IDS)
+def test_flow_id_outside_its_pattern_is_422(client: TestClient, route: str, mutate: Any) -> None:
+    body = _finish_body(client, route)
+    body["flowId"] = mutate(body["flowId"])
+    response = client.post(f"/api/auth/{route}/finish", json=body)
+    assert response.status_code == 422, response.text
+    assert [e["loc"] for e in response.json()["detail"]] == [["body", "flowId"]]
+
+
+@pytest.mark.parametrize("route", ["register", "login"])
+def test_flow_id_pattern_control(client: TestClient, route: str) -> None:
+    body = _finish_body(client, route)
+    assert client.post(f"/api/auth/{route}/finish", json=body).status_code == 200
+
+
 class CounterBlindWebAuthn(FakeWebAuthn):
     """Leaves the sign count to the route, so the route's own check is covered too."""
 
