@@ -22,6 +22,36 @@
       "preset": "recommended"
     }
   },
+  "overrides": [
+    {
+      "includes": ["plugins/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@lifeboard/shell",
+                      "@lifeboard/shell/**",
+                      "@/**"
+                    ],
+                    "message": "Plugins must not import the shell; shared code goes through @lifeboard/api-client."
+                  },
+                  {
+                    "group": ["@lifeboard/plugin-*", "@lifeboard/plugin-*/**"],
+                    "message": "Plugins must not import other plugins; import your own files relatively."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "assist": {
     "actions": {
       "source": {
