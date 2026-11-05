@@ -12,7 +12,7 @@
       "Bash(docker volume rm*)",
       "Bash(docker volume prune*)"
     ],
-    "ask": ["Bash(git push*)"]
+    "ask": ["Bash(git push*)", "Bash(docker compose*)", "Bash(docker-compose*)"]
   },
   "hooks": {
     "PreToolUse": [

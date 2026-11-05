@@ -34,6 +34,7 @@ const serverIds = dirs(path.join(api, "plugins")).filter((p) =>
 );
 
 describe("plugins never import the shell or each other", () => {
+  // Known gaps: require() and computed dynamic import(expr) are not seen.
   const spec = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
   it("has plugins to check", () => expect(pluginIds.length).toBeGreaterThan(0));
 
