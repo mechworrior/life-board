@@ -10,7 +10,19 @@ COMPOSE = docker compose $(if $(wildcard .env),--env-file .env )-f deploy/docker
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
-	api-client api-client-check migrate migration issue-setup-token build e2e warn-empty-secrets up down logs
+	api-client api-client-check migrate migration issue-setup-token build e2e check warn-empty-secrets up down logs
+
+# `up`, `down` and `logs` act on the compose project `lifeboard`, which holds live data. Refuse
+# them outside a main git checkout (a linked worktree, or a copy with no .git) unless
+# CONFIRM_LIVE=1. Checked at parse time, so nothing else runs first, also under `make -j`.
+ifneq ($(filter up down logs,$(MAKECMDGOALS)),)
+ifneq ($(CONFIRM_LIVE),1)
+GIT_DIR_ABS := $(shell git rev-parse --path-format=absolute --git-dir 2>/dev/null)
+ifneq ($(or $(GIT_DIR_ABS),none),$(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null))
+$(error refusing to run up/down/logs outside the main git checkout: compose project `lifeboard` holds live data. Run it from the main checkout, or set CONFIRM_LIVE=1 if you mean it)
+endif
+endif
+endif
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
@@ -78,6 +90,14 @@ migration: ## Autogenerate a revision: make migration m="<id> tables"
 # ARGS=--reset-passkeys: registering with the token also deletes every other passkey.
 issue-setup-token: migrate ## Print a one-time token to register a passkey (first one or recovery)
 	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run python -m lifeboard.cli issue-setup-token $(ARGS)
+
+# The full gate, serial. CI runs this; run it before pushing.
+check: ## Full gate: lint, test, api-client-check, build, e2e
+	$(MAKE) lint
+	$(MAKE) test
+	$(MAKE) api-client-check
+	$(MAKE) build
+	$(MAKE) e2e
 
 build: ## Build the SPA to web/shell/dist
 	cd web && $(PNPM) --filter @lifeboard/shell build
