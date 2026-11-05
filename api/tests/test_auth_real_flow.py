@@ -1,6 +1,7 @@
 """The auth routes end to end with the real verifier (no get_webauthn override) and a software
 passkey producing real attestations and signatures."""
 
+import json
 from typing import Any
 
 import cbor2
@@ -93,6 +94,45 @@ def test_login_failures_are_401(client: TestClient) -> None:
     ):
         assert response.status_code == 401
         assert response.json() == FAILED
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def _b64_json(data: dict[str, Any]) -> str:
+    return b64url(json.dumps(data).encode())
+
+
+HOSTILE_LOGIN = {
+    "user_handle_not_base64url": lambda r: r.update(userHandle="é"),
+    "client_data_fields_not_strings": lambda r: r.update(
+        clientDataJSON=_b64_json({"type": 1, "challenge": 1, "origin": 1})
+    ),
+    "client_data_challenge_not_ascii": lambda r: r.update(
+        clientDataJSON=_b64_json({"type": "webauthn.get", "challenge": "é", "origin": ORIGIN})
+    ),
+}
+
+
+@pytest.mark.parametrize("mutate", HOSTILE_LOGIN.values(), ids=HOSTILE_LOGIN)
+def test_anonymous_login_with_hostile_fields_is_401_not_500(
+    client: TestClient, mutate: Any
+) -> None:
+    passkey = SoftAuthenticator()
+    _, handle = register(client, passkey, setup_token())
+    client.post("/api/auth/logout")
+    begin = client.post("/api/auth/login/begin").json()
+    credential = passkey.authenticate(
+        challenge=begin["options"]["challenge"],
+        origin=ORIGIN,
+        rp_id=RP_ID,
+        user_handle=handle,
+        sign_count=1,
+    )
+    mutate(credential["response"])
+    response = client.post(
+        "/api/auth/login/finish", json={"flowId": begin["flowId"], "credential": credential}
+    )
+    assert response.status_code == 401
+    assert response.json() == FAILED
     assert client.get("/api/auth/me").status_code == 401
 
 

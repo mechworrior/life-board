@@ -1,6 +1,7 @@
 """PyWebAuthnVerifier cases that need real CBOR, beyond the shared contract."""
 
 import hashlib
+import json
 import logging
 import secrets
 import struct
@@ -14,6 +15,7 @@ from lifeboard.core import webauthn
 from lifeboard.core.auth import b64url
 from lifeboard.core.webauthn import (
     SUPPORTED_PUB_KEY_ALGS,
+    AuthenticationResponseJSON,
     PyWebAuthnVerifier,
     RegistrationResponseJSON,
     VerifiedRegistration,
@@ -192,3 +194,42 @@ def test_registration_accepts_a_1023_byte_credential_id() -> None:
 def test_registration_rejects_a_1024_byte_credential_id() -> None:
     with pytest.raises(WebAuthnError):
         _verify(SoftAuthenticator(id_length=1024))
+
+
+def _hostile_login(**fields: Any) -> dict[str, Any]:
+    challenge = b64url(secrets.token_bytes(32))
+    raw = AUTHENTICATOR.authenticate(
+        challenge=challenge, origin=ORIGIN, rp_id=RP_ID, user_handle=b"h" * 32, sign_count=1
+    )
+    raw["response"].update(fields)
+    return raw
+
+
+def _cd(data: dict[str, Any]) -> str:
+    return b64url(json.dumps(data).encode())
+
+
+HOSTILE_LOGIN = {
+    "user_handle_not_base64url": {"userHandle": "é"},
+    "client_data_fields_not_strings": {
+        "clientDataJSON": _cd({"type": 1, "challenge": 1, "origin": 1})
+    },
+    "client_data_challenge_not_ascii": {
+        "clientDataJSON": _cd({"type": "webauthn.get", "challenge": "é", "origin": ORIGIN})
+    },
+}
+
+
+@pytest.mark.parametrize("fields", HOSTILE_LOGIN.values(), ids=HOSTILE_LOGIN)
+def test_login_rejects_hostile_fields_as_webauthn_error(fields: dict[str, Any]) -> None:
+    with pytest.raises(WebAuthnError):
+        PyWebAuthnVerifier().verify_authentication(
+            AuthenticationResponseJSON.model_validate(_hostile_login(**fields)),
+            expected_challenge=secrets.token_bytes(32),
+            expected_origin=ORIGIN,
+            expected_rp_id=RP_ID,
+            require_user_verification=True,
+            expected_user_handle=b"h" * 32,
+            public_key=AUTHENTICATOR._cose_key(-7),
+            current_sign_count=0,
+        )
