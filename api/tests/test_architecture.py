@@ -1,0 +1,148 @@
+"""Machine-enforced architecture rules (see CLAUDE.md)."""
+
+import ast
+import hashlib
+import socket
+from pathlib import Path
+from typing import Any
+
+import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+
+from lifeboard.core.db import SCHEMA_HEAD
+from lifeboard.core.registry import PLUGINS
+from lifeboard.main import app
+
+API_DIR = Path(__file__).resolve().parent.parent
+PLUGINS_DIR = API_DIR / "lifeboard" / "plugins"
+CORE_DIR = API_DIR / "lifeboard" / "core"
+RELEASED = API_DIR / "migrations" / "released.txt"
+PLUGIN_PREFIX = "lifeboard.plugins"
+
+# Routes under /api that may lack a response_model, with the reason. None today.
+RESPONSE_MODEL_EXEMPT: dict[str, str] = {}
+
+
+def _package_of(path: Path) -> list[str]:
+    """The dotted package a module lives in, as parts (an __init__ is its own package)."""
+    return list(path.relative_to(API_DIR).parent.parts)
+
+
+def _imported_modules(path: Path) -> set[str]:
+    """Absolute dotted names a file imports, relative imports resolved.
+
+    `from a import b` yields `a` and `a.b`, since `b` may be a submodule.
+    """
+    package = _package_of(path)
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                keep = len(package) - (node.level - 1)
+                base = package[:keep] if keep > 0 else ["<outside>"]
+                module = ".".join(base + ([node.module] if node.module else []))
+            else:
+                module = node.module or ""
+            found.add(module)
+            found.update(f"{module}.{alias.name}" for alias in node.names)
+    return found
+
+
+def _touches_plugins(module: str) -> bool:
+    return module == PLUGIN_PREFIX or module.startswith(f"{PLUGIN_PREFIX}.")
+
+
+def test_plugins_do_not_import_each_other() -> None:
+    bad: list[str] = []
+    for path in sorted(PLUGINS_DIR.rglob("*.py")):
+        if path.parent == PLUGINS_DIR:
+            continue
+        own = path.relative_to(PLUGINS_DIR).parts[0]
+        for module in _imported_modules(path):
+            if not module.startswith(f"{PLUGIN_PREFIX}."):
+                continue
+            if module.split(".")[2] != own:
+                bad.append(f"{path.relative_to(API_DIR)} imports {module}")
+    assert not bad, bad
+
+
+def test_core_imports_plugins_only_in_the_registry() -> None:
+    bad = [
+        str(path.relative_to(API_DIR))
+        for path in sorted(CORE_DIR.rglob("*.py"))
+        if path.name != "registry.py" and any(map(_touches_plugins, _imported_modules(path)))
+    ]
+    assert not bad, bad
+
+
+def test_every_plugin_folder_is_registered_with_its_folder_name_as_id() -> None:
+    folders = {p.name for p in PLUGINS_DIR.iterdir() if (p / "__init__.py").exists()}
+    assert folders == {p.id for p in PLUGINS}
+    for plugin in PLUGINS:
+        module = type(plugin).__module__
+        assert module.split(".")[:3] == ["lifeboard", "plugins", plugin.id], (plugin.id, module)
+
+
+def _api_routes() -> list[Any]:
+    routes: list[Any] = []
+    for route in app.routes:
+        if hasattr(route, "effective_route_contexts"):  # included routers
+            routes += route.effective_route_contexts()
+        else:
+            routes.append(route)
+    return [r for r in routes if getattr(r, "path", "").startswith("/api")]
+
+
+def test_every_api_route_has_a_response_model() -> None:
+    routes = _api_routes()
+    assert len(routes) >= 8  # the walk really sees the included routers
+    missing = [
+        f"{sorted(r.methods)} {r.path}"
+        for r in routes
+        if r.response_model is None and r.status_code != 204 and r.path not in RESPONSE_MODEL_EXEMPT
+    ]
+    assert not missing, missing
+
+
+def _released() -> list[tuple[str, str, str]]:
+    rows = []
+    for line in RELEASED.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            revision, digest, name = line.split()
+            rows.append((revision, digest, name))
+    return rows
+
+
+def _script() -> ScriptDirectory:
+    return ScriptDirectory.from_config(Config(toml_file=str(API_DIR / "pyproject.toml")))
+
+
+def test_released_migrations_are_unchanged() -> None:
+    revisions = {r.revision for r in _script().walk_revisions()}
+    rows = _released()
+    assert rows
+    for revision, digest, name in rows:
+        path = API_DIR / "migrations" / "versions" / name
+        assert path.exists(), f"released migration {name} is missing"
+        assert revision in revisions, f"{revision} is not an alembic revision"
+        actual = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        assert actual == digest, f"released {name} changed: add a new revision instead"
+
+
+def test_schema_head_descends_from_every_released_revision() -> None:
+    # Descendant, not equality: an unreleased revision on a branch extends the chain.
+    ancestors = {r.revision for r in _script().iterate_revisions(SCHEMA_HEAD, "base")}
+    assert {revision for revision, _, _ in _released()} <= ancestors
+
+
+def test_network_guard_refuses_non_loopback_and_allows_loopback() -> None:
+    with pytest.raises(RuntimeError, match="must not use the network"):
+        socket.create_connection(("192.0.2.1", 80), timeout=1)
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        with socket.create_connection(server.getsockname(), timeout=2):
+            pass
