@@ -589,7 +589,7 @@ it("with the API down, the card stays up and re-checks once per 5s until it is b
   }
 });
 
-it("a slow session check shows Connecting… until it resolves", async () => {
+it("a slow session check shows Connecting… from 300ms until it resolves", async () => {
   stubApi({ meStatus: 200 });
   const ok = fetchMock.getMockImplementation() as (
     r: Request,
@@ -602,14 +602,25 @@ it("a slow session check shows Connecting… until it resolves", async () => {
     });
     return ok(r);
   });
-  renderApp("/");
-  // Well before the router's 1s default.
-  expect(
-    await screen.findByText("Connecting…", {}, { timeout: 700 }),
-  ).toBeInTheDocument();
-  answer();
-  expect(
-    await screen.findByRole("navigation", { name: "Primary" }),
-  ).toBeInTheDocument();
-  expect(screen.queryByText("Connecting…")).toBeNull();
+  vi.useFakeTimers();
+  try {
+    renderApp("/");
+    const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    // After the root's 300ms pendingMs, well before the router's 1s default.
+    await tick(250);
+    expect(screen.queryByText("Connecting…")).toBeNull();
+    await tick(150);
+    expect(screen.getByText("Connecting…")).toBeInTheDocument();
+    answer();
+    // Home's route chunk loads for real: wait for it while the clock runs.
+    await vi.waitFor(async () => {
+      await tick(50);
+      expect(
+        screen.getByRole("navigation", { name: "Primary" }),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Connecting…")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
