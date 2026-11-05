@@ -1,11 +1,14 @@
 """Machine-enforced architecture rules (see CLAUDE.md)."""
 
 import ast
+import asyncio
 import hashlib
 import socket
+import traceback
 from pathlib import Path
-from typing import Any
+from typing import Any, get_origin
 
+import httpx
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -56,6 +59,7 @@ def _touches_plugins(module: str) -> bool:
 
 
 def test_plugins_do_not_import_each_other() -> None:
+    """Static imports only. Known gaps: importlib.import_module / __import__ with strings."""
     bad: list[str] = []
     for path in sorted(PLUGINS_DIR.rglob("*.py")):
         if path.parent == PLUGINS_DIR:
@@ -96,6 +100,11 @@ def _api_routes() -> list[Any]:
     return [r for r in routes if getattr(r, "path", "").startswith("/api")]
 
 
+def _is_bare_dict(model: Any) -> bool:
+    """dict, dict[...] or Any: tells the client nothing about the payload."""
+    return model is Any or model is dict or get_origin(model) is dict
+
+
 def test_every_api_route_has_a_response_model() -> None:
     routes = _api_routes()
     assert len(routes) >= 8  # the walk really sees the included routers
@@ -105,6 +114,12 @@ def test_every_api_route_has_a_response_model() -> None:
         if r.response_model is None and r.status_code != 204 and r.path not in RESPONSE_MODEL_EXEMPT
     ]
     assert not missing, missing
+    bare = [
+        f"{sorted(r.methods)} {r.path}"
+        for r in routes
+        if _is_bare_dict(r.response_model) and r.path not in RESPONSE_MODEL_EXEMPT
+    ]
+    assert not bare, f"use a pydantic model, not dict/Any: {bare}"
 
 
 def _released() -> list[tuple[str, str, str]]:
@@ -132,6 +147,13 @@ def test_released_migrations_are_unchanged() -> None:
         assert actual == digest, f"released {name} changed: add a new revision instead"
 
 
+def test_every_migration_file_is_listed_in_released_txt() -> None:
+    # A PR that adds a migration appends its line (`make release-migrations`) in the same PR.
+    listed = {name for _, _, name in _released()}
+    files = {p.name for p in (API_DIR / "migrations" / "versions").glob("*.py")}
+    assert files <= listed, f"add to released.txt: {sorted(files - listed)}"
+
+
 def test_schema_head_descends_from_every_released_revision() -> None:
     # Descendant, not equality: an unreleased revision on a branch extends the chain.
     ancestors = {r.revision for r in _script().iterate_revisions(SCHEMA_HEAD, "base")}
@@ -146,3 +168,41 @@ def test_network_guard_refuses_non_loopback_and_allows_loopback() -> None:
         server.listen()
         with socket.create_connection(server.getsockname(), timeout=2):
             pass
+
+
+@pytest.mark.parametrize("host", ["192.0.2.1", "example.com"])
+def test_network_guard_refuses_asyncio_connections(host: str) -> None:
+    async def go() -> None:
+        await asyncio.wait_for(asyncio.open_connection(host, 80), timeout=3)
+
+    with pytest.raises((RuntimeError, OSError), match="must not use the network"):
+        asyncio.run(go())
+
+
+@pytest.mark.parametrize("url", ["http://192.0.2.1/", "http://example.com/"])
+def test_network_guard_refuses_async_httpx(url: str) -> None:
+    async def go() -> None:
+        async with httpx.AsyncClient(timeout=3) as client:
+            await client.get(url)
+
+    with pytest.raises(Exception) as caught:  # may arrive wrapped in an ExceptionGroup
+        asyncio.run(go())
+    assert "must not use the network" in "".join(traceback.format_exception(caught.value))
+
+
+def test_network_guard_allows_asyncio_loopback() -> None:
+    async def go() -> bytes:
+        async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            writer.write(b"hi")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            reader, writer = await asyncio.open_connection("localhost", port)
+            data = await reader.read(2)
+            writer.close()
+            return data
+
+    assert asyncio.run(go()) == b"hi"

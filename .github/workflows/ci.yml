@@ -56,6 +56,8 @@ jobs:
           git fetch origin main
           git merge --no-edit origin/main || { echo "::error::merging origin/main conflicts; rebase this branch"; exit 1; }
       - run: make install-api
+      - name: released.txt only gains lines
+        run: cd api && uv run python migrations/release.py check origin/main
       - name: One Alembic head
         run: |
           heads="$(cd api && uv run alembic heads)"

@@ -13,7 +13,7 @@ COMPOSE_ARGS = -p $(PROJECT) $(if $(wildcard .env),--env-file .env )-f deploy/do
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
-	api-client api-client-check migrate migration issue-setup-token build e2e check warn-empty-secrets up down logs
+	api-client api-client-check migrate migration release-migrations issue-setup-token build e2e check warn-empty-secrets up down logs
 
 # `up`, `down` and `logs` on project `lifeboard` act on live data. Refuse them unless this is the
 # directory the live stack runs from: the containers' working_dir label, else the pin file that a
@@ -101,6 +101,9 @@ migration: ## Autogenerate a revision: make migration m="<id> tables"
 	@test -n "$(m)" || { echo 'usage: make migration m="<id> tables"'; exit 1; }
 	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run alembic upgrade head
 	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run alembic revision --autogenerate -m "$(m)"
+
+release-migrations: ## Append released.txt lines for migrations not yet listed (same PR as the migration)
+	cd api && $(UV) run python migrations/release.py line --write
 
 # ARGS=--reset-passkeys: registering with the token also deletes every other passkey.
 issue-setup-token: migrate ## Print a one-time token to register a passkey (first one or recovery)

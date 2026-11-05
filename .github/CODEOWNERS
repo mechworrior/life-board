@@ -3,3 +3,5 @@
 /AGENTS.md @mechworrior
 /CLAUDE.md @mechworrior
 /.claude/ @mechworrior
+/api/migrations/released.txt @mechworrior
+/api/tests/test_architecture.py @mechworrior
