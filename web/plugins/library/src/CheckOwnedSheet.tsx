@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { type CheckOwnedParams, isInvalidInput, useCheckOwned } from "./api";
 import {
   BAD_CHECK_DIGIT,
@@ -7,17 +7,36 @@ import {
   normalizeIsbn,
   VERDICT_LABEL,
 } from "./lib";
-import { inputCls, itemTitle, primaryBtn, StatusChip, seriesText } from "./ui";
+import {
+  inputCls,
+  itemTitle,
+  primaryBtn,
+  StatusChip,
+  secondaryBtn,
+  seriesText,
+} from "./ui";
+
+const BarcodeScanner = lazy(() => import("./BarcodeScanner"));
 
 export default function CheckOwnedSheet() {
   const [text, setText] = useState("");
   const [params, setParams] = useState<CheckOwnedParams | null>(null);
   const [badIsbn, setBadIsbn] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const result = useCheckOwned(params);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const value = text.trim();
+    check(text);
+  }
+
+  function scanned(isbn: string) {
+    setText(isbn);
+    check(isbn);
+  }
+
+  function check(raw: string) {
+    const value = raw.trim();
     if (!value) return;
     const isbn = normalizeIsbn(value);
     setBadIsbn(!isbn && looksLikeIsbn(value));
@@ -26,6 +45,17 @@ export default function CheckOwnedSheet() {
       return;
     }
     setParams(isbn ? { isbn } : { title: value });
+  }
+
+  if (scanning) {
+    return (
+      <Suspense fallback={<p>Loading scanner...</p>}>
+        <BarcodeScanner
+          onDetected={scanned}
+          onClose={() => setScanning(false)}
+        />
+      </Suspense>
+    );
   }
 
   return (
@@ -39,9 +69,18 @@ export default function CheckOwnedSheet() {
             onChange={(e) => setText(e.target.value)}
           />
         </label>
-        <button type="submit" className={primaryBtn}>
-          Check
-        </button>
+        <div className="flex gap-2">
+          <button type="submit" className={primaryBtn}>
+            Check
+          </button>
+          <button
+            type="button"
+            className={secondaryBtn}
+            onClick={() => setScanning(true)}
+          >
+            Scan
+          </button>
+        </div>
       </form>
       {params && result.isFetching && <p>Checking...</p>}
       {badIsbn && <p role="alert">{BAD_CHECK_DIGIT}</p>}
