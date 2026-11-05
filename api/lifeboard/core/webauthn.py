@@ -27,9 +27,9 @@ import hmac
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, get_args
+from typing import Annotated, Any, Literal, Protocol, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 from webauthn import verify_authentication_response, verify_registration_response
 from webauthn.helpers import (
@@ -66,7 +66,38 @@ class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-class AuthenticatorAttestationResponseJSON(CamelModel):
+# Client ids and tokens: unpadded base64url. A lone surrogate fails the pattern too (422).
+Base64Url = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]*$")]
+
+
+def _encodable(value: Any) -> Any:
+    """Refuse a lone surrogate anywhere in value: JSON allows one, UTF-8 cannot encode it."""
+    if isinstance(value, str):
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            raise ValueError("must be valid Unicode text") from None
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _encodable(k)
+            _encodable(v)
+    elif isinstance(value, list):
+        for v in value:
+            _encodable(v)
+    return value
+
+
+class RequestModel(CamelModel):
+    """A client request body. No string in it, however nested, may hold a lone surrogate, so
+    none can fail a later encode, hash or database bind (422 instead of a 500)."""
+
+    @field_validator("*")
+    @classmethod
+    def _no_surrogates(cls, value: Any) -> Any:
+        return _encodable(value)
+
+
+class AuthenticatorAttestationResponseJSON(RequestModel):
     client_data_json: str = Field(alias="clientDataJSON")
     attestation_object: str
     authenticator_data: str | None = None
@@ -75,25 +106,25 @@ class AuthenticatorAttestationResponseJSON(CamelModel):
     public_key: str | None = None
 
 
-class AuthenticatorAssertionResponseJSON(CamelModel):
+class AuthenticatorAssertionResponseJSON(RequestModel):
     client_data_json: str = Field(alias="clientDataJSON")
     authenticator_data: str
     signature: str
-    user_handle: str | None = None
+    user_handle: Base64Url | None = None
 
 
-class RegistrationResponseJSON(CamelModel):
-    id: str
-    raw_id: str
+class RegistrationResponseJSON(RequestModel):
+    id: Base64Url
+    raw_id: Base64Url
     response: AuthenticatorAttestationResponseJSON
     authenticator_attachment: str | None = None
     client_extension_results: dict[str, Any] = {}
     type: Literal["public-key"]
 
 
-class AuthenticationResponseJSON(CamelModel):
-    id: str
-    raw_id: str
+class AuthenticationResponseJSON(RequestModel):
+    id: Base64Url
+    raw_id: Base64Url
     response: AuthenticatorAssertionResponseJSON
     authenticator_attachment: str | None = None
     client_extension_results: dict[str, Any] = {}

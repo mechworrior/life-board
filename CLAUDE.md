@@ -86,6 +86,8 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
 - A plain setup token recovers a LOST passkey: the other passkeys keep working. If a device or
   passkey may be STOLEN, use `make issue-setup-token ARGS=--reset-passkeys`: registering with
   that token also deletes every other passkey.
+- Auth request bodies are checked before any hashing or DB lookup: tokens, flow ids and credential
+  ids must be base64url, and no string may hold a lone surrogate. A body that fails gets 422.
 - MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`); it never accepts the cookie.
 
 ## Commands

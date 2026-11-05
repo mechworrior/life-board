@@ -234,6 +234,13 @@ class FakeAuthenticator:
         }
 
 
+def _decode(value: str) -> bytes:
+    try:
+        return b64url_decode(value)
+    except ValueError as e:
+        raise WebAuthnError("bad encoding") from e
+
+
 def _decode_json(value: str | None) -> dict[str, Any]:
     try:
         data = json.loads(b64url_decode(value or ""))
@@ -326,12 +333,11 @@ class FakeWebAuthn:
         auth = _decode_json(response.authenticator_data)
         flags = self._flags(auth, expected_rp_id, require_user_verification)
         if expected_user_handle is not None and (
-            response.user_handle is None
-            or b64url_decode(response.user_handle) != expected_user_handle
+            response.user_handle is None or _decode(response.user_handle) != expected_user_handle
         ):
             raise WebAuthnError("user handle mismatch")
         signed = _signature(public_key, response.authenticator_data, response.client_data_json)
-        if not hmac.compare_digest(b64url_decode(response.signature), signed):
+        if not hmac.compare_digest(_decode(response.signature), signed):
             raise WebAuthnError("bad signature")
         new_count = auth["signCount"]
         if (new_count or current_sign_count) and new_count <= current_sign_count:

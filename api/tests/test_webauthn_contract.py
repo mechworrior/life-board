@@ -202,7 +202,7 @@ MALFORMED_AUTHENTICATIONS = {
     "client_data_not_json": {"clientDataJSON": b64url(b"\xff\xfe")},
     "signature_garbage": {"signature": b64url(b"\x00")},
     "signature_not_base64": {"signature": "@@@"},
-    "user_handle_not_base64": {"userHandle": "@@@"},
+    "user_handle_not_base64": {"userHandle": "A"},  # base64url characters, impossible length
 }
 
 

@@ -202,6 +202,15 @@ def test_tampered_signature_rejected(tables: None) -> None:
     assert _get_with_cookie("") == 401
 
 
+@pytest.mark.parametrize("value", [b"\xe9.\xe9", b"\xff\xfe.x", b"\xed\xa0\x80.x"])
+def test_non_utf8_cookie_bytes_are_401_not_500(tables: None, value: bytes) -> None:
+    # Headers decode as latin-1, so no surrogate reaches .encode(); ED A0 80 is U+D800 in UTF-8.
+    client = TestClient(create_app(), base_url=BASE_URL, raise_server_exceptions=False)
+    cookie = {"Cookie": SESSION_COOKIE.encode() + b"=" + value, CSRF_HEADER: "1"}
+    assert client.get("/api/plugins", headers=cookie).status_code == 401
+    assert client.post("/api/auth/logout", headers=cookie).status_code == 204
+
+
 def test_unknown_session_rejected(tables: None) -> None:
     token = secrets.token_urlsafe(32)
     assert _get_with_cookie(f"{token}.{_sign(token)}") == 401

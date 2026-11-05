@@ -113,7 +113,7 @@ def _b64_json(data: dict[str, Any]) -> str:
 
 
 HOSTILE_LOGIN = {
-    "user_handle_not_base64url": lambda r: r.update(userHandle="é"),
+    "user_handle_not_base64url": lambda r: r.update(userHandle="A"),
     "client_data_fields_not_strings": lambda r: r.update(
         clientDataJSON=_b64_json({"type": 1, "challenge": 1, "origin": 1})
     ),
@@ -315,3 +315,107 @@ def test_login_refreshes_the_backup_state(client: TestClient) -> None:
         True,
         "multi_device",
     )
+
+
+SURROGATE = "\ud800"
+
+
+def _post_raw(client: TestClient, path: str, body: dict[str, Any]) -> Any:
+    """POST raw JSON (json.dumps writes a lone surrogate as the escape \\ud800), reporting a server
+    error as a 500 instead of raising it."""
+    raw = TestClient(client.app, base_url=str(client.base_url), raise_server_exceptions=False)
+    raw.cookies = client.cookies
+    headers = {"Content-Type": "application/json", CSRF_HEADER: "1"}
+    return raw.post(path, content=json.dumps(body), headers=headers)
+
+
+@pytest.mark.parametrize("token", [SURROGATE, "é", "a b", "a+b/c"])
+def test_register_begin_refuses_a_setup_token_outside_base64url(
+    client: TestClient, token: str
+) -> None:
+    response = _post_raw(client, "/api/auth/register/begin", {"setupToken": token})
+    assert response.status_code == 422, response.text
+    assert client.post("/api/auth/register/begin", json={"setupToken": ""}).status_code == 403
+
+
+def _register_body(client: TestClient, token: str) -> dict[str, Any]:
+    body = client.post("/api/auth/register/begin", json={"setupToken": token}).json()
+    credential = SoftAuthenticator().register(
+        challenge=body["options"]["challenge"], origin=ORIGIN, rp_id=RP_ID
+    )
+    return {"flowId": body["flowId"], "setupToken": token, "credential": credential}
+
+
+HOSTILE_REGISTER = {
+    "setup_token": lambda b: b.update(setupToken=SURROGATE),
+    "flow_id": lambda b: b.update(flowId=b["flowId"] + SURROGATE),
+    "id": lambda b: b["credential"].update(id=SURROGATE),
+    "raw_id": lambda b: b["credential"].update(rawId=SURROGATE),
+    "id_and_raw_id": lambda b: b["credential"].update(id=SURROGATE, rawId=SURROGATE),
+    "attachment": lambda b: b["credential"].update(authenticatorAttachment=SURROGATE),
+    "extensions": lambda b: b["credential"].update(clientExtensionResults={"x": [SURROGATE]}),
+    "client_data": lambda b: b["credential"]["response"].update(clientDataJSON=SURROGATE),
+    "attestation": lambda b: b["credential"]["response"].update(attestationObject=SURROGATE),
+    "public_key": lambda b: b["credential"]["response"].update(publicKey=SURROGATE),
+    "transports": lambda b: b["credential"]["response"].update(transports=["usb", SURROGATE]),
+}
+
+
+@pytest.mark.parametrize("mutate", HOSTILE_REGISTER.values(), ids=HOSTILE_REGISTER)
+def test_register_finish_refuses_a_lone_surrogate(client: TestClient, mutate: Any) -> None:
+    body = _register_body(client, setup_token())
+    mutate(body)
+    response = _post_raw(client, "/api/auth/register/finish", body)
+    assert response.status_code == 422, response.text
+    assert _credential_ids() == []
+
+
+def _login_body(client: TestClient) -> dict[str, Any]:
+    passkey = SoftAuthenticator()
+    _, handle = register(client, passkey, setup_token())
+    client.post("/api/auth/logout")
+    begin = client.post("/api/auth/login/begin").json()
+    credential = passkey.authenticate(
+        challenge=begin["options"]["challenge"],
+        origin=ORIGIN,
+        rp_id=RP_ID,
+        user_handle=handle,
+        sign_count=1,
+    )
+    return {"flowId": begin["flowId"], "credential": credential}
+
+
+HOSTILE_LOGIN_SURROGATE = {
+    "flow_id": lambda b: b.update(flowId=b["flowId"] + SURROGATE),
+    "id": lambda b: b["credential"].update(id=SURROGATE),
+    "raw_id": lambda b: b["credential"].update(rawId=SURROGATE),
+    "id_and_raw_id": lambda b: b["credential"].update(id=SURROGATE, rawId=SURROGATE),
+    "attachment": lambda b: b["credential"].update(authenticatorAttachment=SURROGATE),
+    "extensions": lambda b: b["credential"].update(clientExtensionResults={SURROGATE: 1}),
+    "user_handle": lambda b: b["credential"]["response"].update(userHandle=SURROGATE),
+    "client_data": lambda b: b["credential"]["response"].update(clientDataJSON=SURROGATE),
+    "authenticator_data": lambda b: b["credential"]["response"].update(authenticatorData=SURROGATE),
+    "signature": lambda b: b["credential"]["response"].update(signature=SURROGATE),
+}
+
+
+@pytest.mark.parametrize("mutate", HOSTILE_LOGIN_SURROGATE.values(), ids=HOSTILE_LOGIN_SURROGATE)
+def test_login_finish_refuses_a_lone_surrogate(client: TestClient, mutate: Any) -> None:
+    body = _login_body(client)
+    mutate(body)
+    response = _post_raw(client, "/api/auth/login/finish", body)
+    assert response.status_code == 422, response.text
+    assert client.get("/api/auth/me").status_code == 401
+
+
+@pytest.mark.parametrize("value", ["é", "a+b", "a/b", "a=", "a.b"])
+@pytest.mark.parametrize("field", ["id", "rawId", "userHandle"])
+def test_login_finish_refuses_ids_outside_base64url(
+    client: TestClient, field: str, value: str
+) -> None:
+    body = _login_body(client)
+    target = body["credential"]["response"] if field == "userHandle" else body["credential"]
+    target[field] = value
+    response = _post_raw(client, "/api/auth/login/finish", body)
+    assert response.status_code == 422, response.text
+    assert client.get("/api/auth/me").status_code == 401

@@ -229,7 +229,7 @@ def _cd(data: dict[str, Any]) -> str:
 
 
 HOSTILE_LOGIN = {
-    "user_handle_not_base64url": {"userHandle": "é"},
+    "user_handle_not_base64url": {"userHandle": "A"},  # the request model refuses "é" first
     "client_data_fields_not_strings": {
         "clientDataJSON": _cd({"type": 1, "challenge": 1, "origin": 1})
     },

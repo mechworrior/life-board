@@ -1,11 +1,15 @@
 """FastAPI application factory."""
 
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlmodel import SQLModel
 
@@ -25,6 +29,17 @@ class Health(BaseModel):
     status: Literal["ok"]
 
 
+class AsciiJSONResponse(JSONResponse):
+    def render(self, content: Any) -> bytes:
+        return json.dumps(content, allow_nan=False, separators=(",", ":")).encode()
+
+
+async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    # FastAPI's own handler echoes the input as UTF-8, which a lone surrogate (valid JSON, and
+    # refused by the auth models) cannot be: escape it instead of failing with a 500.
+    return AsciiJSONResponse({"detail": jsonable_encoder(exc.errors())}, status_code=422)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Checked here, not at import, so the OpenAPI export runs without secrets.
@@ -40,6 +55,7 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     registry.validate_metadata(SQLModel.metadata, [*plugins, *registry.PLUGINS])
     configure_logging(get_settings().log_level)
     app = FastAPI(title="Life-Board", version="0.1.0", lifespan=lifespan)
+    app.add_exception_handler(RequestValidationError, validation_error)
     # Starlette runs the middleware added LAST first. AuthMiddleware must wrap everything but
     # FramingMiddleware (which only adds headers) so an anonymous request gets 401 before
     # ApiHttpMiddleware or routing can answer 404/405 (no route-existence oracle).

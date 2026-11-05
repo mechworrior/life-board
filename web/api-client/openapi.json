@@ -83,10 +83,12 @@
             "type": "object"
           },
           "id": {
+            "pattern": "^[A-Za-z0-9_-]*$",
             "title": "Id",
             "type": "string"
           },
           "rawId": {
+            "pattern": "^[A-Za-z0-9_-]*$",
             "title": "Rawid",
             "type": "string"
           },
@@ -125,6 +127,7 @@
           "userHandle": {
             "anyOf": [
               {
+                "pattern": "^[A-Za-z0-9_-]*$",
                 "type": "string"
               },
               {
@@ -324,6 +327,7 @@
             "$ref": "#/components/schemas/AuthenticationResponseJSON"
           },
           "flowId": {
+            "pattern": "^[A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]*)?$",
             "title": "Flowid",
             "type": "string"
           }
@@ -571,6 +575,7 @@
           "setupToken": {
             "anyOf": [
               {
+                "pattern": "^[A-Za-z0-9_-]*$",
                 "type": "string"
               },
               {
@@ -606,12 +611,14 @@
             "$ref": "#/components/schemas/RegistrationResponseJSON"
           },
           "flowId": {
+            "pattern": "^[A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]*)?$",
             "title": "Flowid",
             "type": "string"
           },
           "setupToken": {
             "anyOf": [
               {
+                "pattern": "^[A-Za-z0-9_-]*$",
                 "type": "string"
               },
               {
@@ -648,10 +655,12 @@
             "type": "object"
           },
           "id": {
+            "pattern": "^[A-Za-z0-9_-]*$",
             "title": "Id",
             "type": "string"
           },
           "rawId": {
+            "pattern": "^[A-Za-z0-9_-]*$",
             "title": "Rawid",
             "type": "string"
           },

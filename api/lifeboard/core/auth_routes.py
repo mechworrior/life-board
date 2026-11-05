@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import Field
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
@@ -38,6 +39,7 @@ from lifeboard.core.webauthn import (
     SUPPORTED_PUB_KEY_ALGS,
     AuthenticationResponseJSON,
     AuthenticatorSelectionCriteria,
+    Base64Url,
     CamelModel,
     PublicKeyCredentialCreationOptionsJSON,
     PublicKeyCredentialDescriptorJSON,
@@ -46,6 +48,7 @@ from lifeboard.core.webauthn import (
     PublicKeyCredentialRpEntity,
     PublicKeyCredentialUserEntityJSON,
     RegistrationResponseJSON,
+    RequestModel,
     WebAuthnError,
     WebAuthnVerifier,
     get_webauthn,
@@ -61,6 +64,9 @@ MAX_CREDENTIAL_ID_CHARS = -(-MAX_CREDENTIAL_ID_BYTES * 4 // 3)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
+# payload.mac, both base64url. Only the charset is checked here; _open_flow checks the rest.
+FlowId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?$")]
+
 Db = Annotated[Session, Depends(get_session)]
 MaybeSession = Annotated[CoreSession | None, Depends(current_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -71,8 +77,8 @@ class Me(CamelModel):
     expires_at: datetime
 
 
-class RegisterBeginRequest(CamelModel):
-    setup_token: str | None = None
+class RegisterBeginRequest(RequestModel):
+    setup_token: Base64Url | None = None
 
 
 class RegisterBeginResponse(CamelModel):
@@ -80,9 +86,9 @@ class RegisterBeginResponse(CamelModel):
     options: PublicKeyCredentialCreationOptionsJSON
 
 
-class RegisterFinishRequest(CamelModel):
-    flow_id: str
-    setup_token: str | None = None
+class RegisterFinishRequest(RequestModel):
+    flow_id: FlowId
+    setup_token: Base64Url | None = None
     credential: RegistrationResponseJSON
 
 
@@ -91,8 +97,8 @@ class LoginBeginResponse(CamelModel):
     options: PublicKeyCredentialRequestOptionsJSON
 
 
-class LoginFinishRequest(CamelModel):
-    flow_id: str
+class LoginFinishRequest(RequestModel):
+    flow_id: FlowId
     credential: AuthenticationResponseJSON
 
 
