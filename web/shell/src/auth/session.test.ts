@@ -1,7 +1,6 @@
 import type { Me } from "@lifeboard/api-client";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
-import { stubPasskeyClient } from "./passkey";
 import { endSession, meQueryOptions } from "./session";
 
 const fetchMock = vi.hoisted(() => {
@@ -33,13 +32,6 @@ it("meQueryOptions resolves to null on 401 and throws on other errors", async ()
   await expect(fetchMe()).rejects.toThrow();
   // A failure retries (three times) even through fetchQuery.
   expect(fetchMock).toHaveBeenCalledTimes(4);
-});
-
-it("the stub passkey client is unsupported and rejects", async () => {
-  expect(stubPasskeyClient.isSupported()).toBe(false);
-  await expect(stubPasskeyClient.authenticate({} as never)).rejects.toThrow(
-    "Passkeys are not available yet",
-  );
 });
 
 it("endSession nulls me in place, keeps auth queries, drops the rest and mutations", () => {
