@@ -17,6 +17,7 @@ DOCS = [
     "api/lifeboard/plugins/README.md",
     "web/plugins/README.md",
     ".claude/agents/reviewer.md",
+    *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("docs/adr/*.md")),
     *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob(".claude/skills/*/SKILL.md")),
 ]
 ROOT_FILE_RE = re.compile(r"^(?:Makefile|\.env\.example|[A-Z]+\.md)$")
