@@ -2,7 +2,7 @@
 
 This file is for the agent that coordinates Life-Board work across Claude Code sessions. It describes what the finished system should do, what each milestone delivers, how milestones depend on each other, and the rules every session follows.
 
-The source of truth is Tony's plan doc. This file mirrors it as of 5 Nov 2026. If the two disagree, the plan wins: flag the difference to Tony, and don't resolve it silently.
+This file mirrors Tony's plan doc as of 5 Nov 2026. Agents can't read the plan, so if something here looks wrong or incomplete, ask Tony; don't resolve it silently. The rules every session follows are in `AGENTS.md`.
 
 ## 1. The end state
 
@@ -14,7 +14,7 @@ A normal day, once it's finished:
 - **In a bookshop, no signal.** "Check owned" answers from the offline catalog copy: owned, different edition, lent, wishlist or not found.
 - **Desktop.** Home shows a sidebar and an app launcher. Each app logo carries a notification badge, beside a "Needs your attention" list ("Review PR #14", "Log dinner"). Clicking an item opens that app's page.
 - **Claude on the phone.** "What needs me today?" or "Do I already own vol. 25?" The agent calls the MCP tools and gets the same `summary()` data the dashboard shows.
-- **Adding an app** is one folder plus one registry line on each side, and takes about an evening.
+- **Adding an app** takes about an evening: copy a plugin on each side, add one registry line each, then the generated steps (see the checklist in `AGENTS.md`).
 
 Not goals: a task manager, Notion as a backend, work email, multi-user.
 
@@ -59,7 +59,9 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 5 Nov 2026: M0 done; M1 in progress; M3's backend slice can start in parallel.
+Status as of 5 Nov 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library in progress on branch `m3-library-api`.
+
+The PR that completes a milestone updates its status line here.
 
 Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, what can run in **Parallel**, and **Done when**.
 
@@ -67,7 +69,8 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Delivered:** monorepo, FastAPI health route, Vite shell, Caddy HTTPS, Alembic, generated client, CI with multi-arch builds.
 - **Deviations:** Biome instead of ESLint; TS 6.0.3; settings as a plain dataclass.
 
-### M1 — Shell + plugin registry (branch `m1-shell-registry`, in progress)
+### M1 — Shell + plugin registry ✅ (done 5 Nov 2026, PR #1)
+- **Delivered:** server and web plugin registries, `/api/plugins` and `/api/summaries` (one failing plugin can't break the others), a dummy plugin on both sides, phone and desktop home screens.
 - **Goal:** settle navigation and the plugin mechanics, with fake data.
 - **In:**
   - Server registry: mount `/api/<id>`, enforce the table prefix, require unique ids, serve `/api/plugins`.
@@ -79,7 +82,8 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Out:** auth, real plugins, offline.
 - **Done when:** adding a folder plus one registry line makes a new app appear on both home screens.
 
-### M2 — Auth
+### M2 — Auth ✅ (done 5 Nov 2026, PR #2)
+- **Delivered:** passkey-only login with one-time setup tokens, signed sessions, default-deny `AuthMiddleware`, CSRF header, JSON body middleware, startup refusal without `SESSION_SECRET` and `MCP_TOKEN`, e2e tests with a virtual authenticator.
 - **Goal:** only Tony gets in.
 - **In:**
   - Passkey login, sessions, protected API routes.
@@ -101,6 +105,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Design:** the plan's "Library plugin design (M3)" section.
 - **Needs:** M1 for registration and all web work. The backend slice doesn't need it and can start now on `m3-library-api`.
 - **Done when:** an item added on the phone shows up on the desktop, and search finds it.
+- **Before merge:** its migration `1bf00b6d6409` branches off `25fe0203a888` and must be re-pointed onto `17d9e7cda4f4` (M2's head). CI's migrations job fails otherwise.
 
 ### M4 — Offline queue + sync
 - **Goal:** logging works with no signal.
@@ -142,6 +147,9 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Food:** meal log, kcal against a goal, "log dinner" attention item, offline writes.
 - **Fitness:** workouts against a weekly goal, "one workout left" attention item, offline writes.
 - **Email:** one inbox across personal accounts only (no work email), unread and needs-reply counts, `summary()` for "what needs a reply today?". Read-only first.
+
+### Known limits
+- Request bodies are capped at 1 MiB when signed in and 16 KiB when anonymous.
 
 ## 4. Dependency graph
 
@@ -202,7 +210,7 @@ The coordinating agent turns that report into plan updates for Tony to approve.
 - new dependencies;
 - anything touching secrets, auth or hosting;
 - scope that isn't in this file;
-- any conflict between this file and the plan.
+- anything in this file that looks wrong or stale (the plan is Tony's; agents can't read it).
 
 ## 6. Open questions (from the plan)
 - Is there an existing AWS account? Having one rules out the new-customer credits.
