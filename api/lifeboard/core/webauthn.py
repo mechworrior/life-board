@@ -21,12 +21,22 @@ Real wiring: start from the reviewer's validated reference adapter and runner, k
 repo (see the M2 notes).
 """
 
+import hmac
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
+from webauthn import verify_authentication_response, verify_registration_response
+from webauthn.helpers import (
+    base64url_to_bytes,
+    bytes_to_base64url,
+    decode_credential_public_key,
+    decoded_public_key_to_cryptography,
+)
+from webauthn.helpers.cose import COSEAlgorithmIdentifier
+from webauthn.helpers.exceptions import WebAuthnException
 
 # COSE algorithm ids we advertise and accept: ES256, RS256.
 ES256, RS256 = -7, -257
@@ -129,10 +139,6 @@ class WebAuthnError(Exception):
     """Verification failed."""
 
 
-class WebAuthnUnavailable(WebAuthnError):
-    """No verifier is configured."""
-
-
 @dataclass
 class VerifiedRegistration:
     credential_id: str  # base64url
@@ -186,7 +192,14 @@ class WebAuthnVerifier(Protocol):
     ) -> VerifiedAuthentication: ...
 
 
-class UnavailableWebAuthn:
+# py_webauthn lets some parse errors on hostile input escape unwrapped (a malformed COSE key or
+# x5c certificate raises TypeError, KeyError or ValueError); all of them are a failed check.
+_REJECTED = (WebAuthnException, ValueError, KeyError, TypeError)
+
+
+class PyWebAuthnVerifier:
+    """WebAuthnVerifier backed by py_webauthn."""
+
     def verify_registration(
         self,
         credential: RegistrationCredential,
@@ -197,7 +210,35 @@ class UnavailableWebAuthn:
         require_user_verification: bool,
         supported_pub_key_algs: Sequence[int],
     ) -> VerifiedRegistration:
-        raise WebAuthnUnavailable
+        algs = [COSEAlgorithmIdentifier(a) for a in supported_pub_key_algs]
+        try:
+            verified = verify_registration_response(
+                credential=credential.model_dump(by_alias=True, exclude_none=True),
+                expected_challenge=expected_challenge,
+                expected_origin=expected_origin,
+                expected_rp_id=expected_rp_id,
+                require_user_verification=require_user_verification,
+                supported_pub_key_algs=algs,
+            )
+            # "none" attestation signs nothing, so the library never loads the key: refuse one
+            # that could never verify a login.
+            decoded_public_key_to_cryptography(
+                decode_credential_public_key(verified.credential_public_key)
+            )
+        except _REJECTED as e:
+            raise WebAuthnError(str(e)) from e
+        known = get_args(Transport)
+        return VerifiedRegistration(
+            credential_id=bytes_to_base64url(verified.credential_id),
+            public_key=verified.credential_public_key,
+            sign_count=verified.sign_count,
+            # The library does not return transports; they come from the client.
+            transports=[t for t in credential.response.transports or [] if t in known],
+            aaguid=verified.aaguid,
+            credential_device_type=verified.credential_device_type.value,
+            credential_backed_up=verified.credential_backed_up,
+            user_verified=verified.user_verified,
+        )
 
     def verify_authentication(
         self,
@@ -211,9 +252,33 @@ class UnavailableWebAuthn:
         public_key: bytes,
         current_sign_count: int,
     ) -> VerifiedAuthentication:
-        raise WebAuthnUnavailable
+        try:
+            # The library has no expected_user_handle.
+            handle = credential.response.user_handle
+            if expected_user_handle is not None and (
+                handle is None
+                or not hmac.compare_digest(base64url_to_bytes(handle), expected_user_handle)
+            ):
+                raise WebAuthnError("user handle mismatch")
+            verified = verify_authentication_response(
+                credential=credential.model_dump(by_alias=True, exclude_none=True),
+                expected_challenge=expected_challenge,
+                expected_origin=expected_origin,
+                expected_rp_id=expected_rp_id,
+                credential_public_key=public_key,
+                credential_current_sign_count=current_sign_count,
+                require_user_verification=require_user_verification,
+            )
+        except _REJECTED as e:
+            raise WebAuthnError(str(e)) from e
+        return VerifiedAuthentication(
+            new_sign_count=verified.new_sign_count,
+            credential_backed_up=verified.credential_backed_up,
+            credential_device_type=verified.credential_device_type.value,
+            user_verified=verified.user_verified,
+        )
 
 
 def get_webauthn() -> WebAuthnVerifier:
     """FastAPI dependency; tests override it."""
-    return UnavailableWebAuthn()
+    return PyWebAuthnVerifier()

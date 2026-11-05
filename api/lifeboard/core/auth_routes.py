@@ -46,7 +46,6 @@ from lifeboard.core.webauthn import (
     PublicKeyCredentialUserEntityJSON,
     RegistrationResponseJSON,
     WebAuthnError,
-    WebAuthnUnavailable,
     WebAuthnVerifier,
     get_webauthn,
 )
@@ -236,8 +235,6 @@ def register_finish(
             require_user_verification=True,
             supported_pub_key_algs=SUPPORTED_PUB_KEY_ALGS,
         )
-    except WebAuthnUnavailable as e:
-        raise HTTPException(status_code=503, detail="Passkeys are not available yet") from e
     except WebAuthnError as e:
         raise _failed() from e
     _claim_flow(db, body.flow_id, flow_expires_at)
@@ -313,8 +310,6 @@ def login_finish(
             public_key=credential.public_key,
             current_sign_count=credential.sign_count,
         )
-    except WebAuthnUnavailable as e:
-        raise HTTPException(status_code=503, detail="Passkeys are not available yet") from e
     except WebAuthnError as e:
         raise _failed() from e
     # A counter that fails to increase suggests a cloned authenticator; 0/0 means "no counter".

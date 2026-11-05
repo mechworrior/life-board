@@ -317,9 +317,9 @@ def test_zero_sign_count_authenticators_allowed(client: TestClient) -> None:
         assert db.exec(select(CoreCredential)).one().sign_count == 0
 
 
-def test_default_verifier_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_verifier_rejects_a_fake_credential(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PUBLIC_URL", ORIGIN)
-    client = anon_client(create_app())
+    client = anon_client(create_app())  # the real verifier
     client.headers[CSRF_HEADER] = "1"
     token = setup_token()
     flow = client.post("/api/auth/register/begin", json={"setupToken": token}).json()
@@ -331,8 +331,9 @@ def test_default_verifier_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> Non
             "credential": reg_credential(flow["options"]["challenge"]),
         },
     )
-    assert response.status_code == 503
-    assert response.json() == {"detail": "Passkeys are not available yet"}
+    assert response.status_code == 401
+    assert response.json() == FAILED
+    assert _credential_ids() == []
 
 
 def test_openapi_uses_camel_case() -> None:
