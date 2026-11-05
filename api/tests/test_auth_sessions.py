@@ -305,6 +305,22 @@ def test_last_seen_bumped_only_after_resolution(tables: None) -> None:
         assert bumped.last_seen_at >= utcnow() - timedelta(seconds=5)
 
 
+def test_bumped_session_is_readable_after_the_middleware_closes_its_db(tables: None) -> None:
+    # AuthMiddleware resolves the session in its own DB session and closes it before the route
+    # reads the row. The bump commits; without the expunge before it, that commit would expire
+    # the row and /me would fail to load expires_at from a closed session (a 500).
+    value = _age_session(last_seen_at=auth.LAST_SEEN_RESOLUTION + timedelta(seconds=1))
+    with Session(get_engine()) as db:
+        expires_at = db.exec(select(CoreSession)).one().expires_at
+    client = TestClient(create_app(), base_url=BASE_URL, raise_server_exceptions=False)
+    client.cookies.set(SESSION_COOKIE, value)
+    response = client.get("/api/auth/me")
+    assert response.status_code == 200, response.text
+    assert datetime.fromisoformat(response.json()["expiresAt"]) == expires_at
+    with Session(get_engine()) as db:
+        assert db.exec(select(CoreSession)).one().last_seen_at >= utcnow() - timedelta(seconds=5)
+
+
 def test_session_revoked_while_bumping_last_seen_is_401_not_500(tables: None) -> None:
     # Another request (a logout, a registration) deletes the row between the lookup and the
     # last_seen_at bump.
