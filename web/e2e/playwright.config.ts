@@ -20,7 +20,6 @@ export default defineConfig({
     ["list"],
     ["html", { open: "never", outputFolder: `playwright-report/${PORT}` }],
   ],
-  globalSetup: "./global-setup.ts",
   globalTeardown: "./global-teardown.ts",
   use: {
     baseURL: BASE_URL,

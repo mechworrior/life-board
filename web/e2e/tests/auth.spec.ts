@@ -64,11 +64,9 @@ test("anonymous requests are refused and pages redirect to login", async ({
 test("register, log out and sign in again with the passkey", async ({
   browser,
 }) => {
-  const token = process.env.LIFEBOARD_E2E_SETUP_TOKEN;
-  expect(token, "globalSetup mints the setup token").toBeTruthy();
   const { context, page } = await passkeyContext(browser);
 
-  await register(page, token as string);
+  await register(page, issueSetupToken());
   await expectHome(page);
   expect(await context.credentials.get()).toHaveLength(1);
   expect(await meStatus(page)).toBe(200);

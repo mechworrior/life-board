@@ -1,4 +1,4 @@
-// Shared by playwright.config.ts, globalSetup and the tests, so they all agree on one server,
+// Shared by playwright.config.ts, globalTeardown and the tests, so they all agree on one server,
 // one throwaway database and one pair of secrets per run.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
