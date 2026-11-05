@@ -27,6 +27,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    // Explicit, so a slow or stuck test fails rather than stalls the run.
+    testTimeout: 10000,
     setupFiles: ["./src/test-setup.ts"],
     exclude: ["**/node_modules/**", "**/dist/**", "**/.git/**"],
   },

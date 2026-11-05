@@ -27,6 +27,11 @@ const beginResponse = { flowId: "flow-1", options: { challenge: "c" } };
 
 type Calls = { path: string; body: unknown }[];
 
+// A request loop (e.g. 401 → endSession → refetch → 401) never yields to the
+// test timeout, so past this many requests per test the stub stops answering.
+const MAX_REQUESTS = 300;
+let requests = 0;
+
 const okResults = {
   dummy: {
     status: "ok" as const,
@@ -52,6 +57,7 @@ function stubApi({
   const calls: Calls = [];
   let session = meStatus === 200;
   fetchMock.mockImplementation(async (input: Request) => {
+    if (++requests > MAX_REQUESTS) return new Promise<Response>(() => {});
     const { pathname } = new URL(input.url);
     const text = input.method === "GET" ? "" : await input.clone().text();
     calls.push({ path: pathname, body: text ? JSON.parse(text) : undefined });
@@ -127,6 +133,9 @@ function renderApp(
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
+  const made = requests;
+  requests = 0;
+  expect(made, "requests (a loop?)").toBeLessThanOrEqual(MAX_REQUESTS);
   fetchMock.mockReset();
   vi.restoreAllMocks();
 });
