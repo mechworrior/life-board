@@ -72,8 +72,9 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
   (root_path stripped) before routing, so every route type under `/api` (and `/docs`, `/redoc`,
   `/openapi.json`) needs a session cookie unless the path is exactly in `PUBLIC_API_PATHS`.
   New routes, mounts and websockets are protected automatically.
-- `AuthMiddleware` wraps `ApiHttpMiddleware` and routing (only the header-only
-  `FramingMiddleware` is outside it), so anonymous `/api` requests get 401, never 404/405. Both use
+- `AuthMiddleware` wraps `JsonBodyMiddleware`, `ApiHttpMiddleware` and routing (only the
+  header-only `FramingMiddleware` is outside it), so anonymous requests to protected `/api` paths
+  get 401 (never 404/405/422) before their body is read. Auth and `ApiHttpMiddleware` use
   `is_api` (`core/api_http.py`), which also counts `/API/...` and `//api/...` as API.
 - Unsafe methods (POST/PUT/PATCH/DELETE) under `/api` also need the header `X-Lifeboard-CSRF: 1`.
   Websockets under `/api` also need `Origin` equal to the site origin (from `PUBLIC_URL`).
@@ -88,6 +89,10 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
   that token also deletes every other passkey.
 - Auth request bodies are checked before any hashing or DB lookup: tokens, flow ids and credential
   ids must be base64url, and no string may hold a lone surrogate. A body that fails gets 422.
+- Every route gets `JsonBodyMiddleware` (`core/json_body.py`): a body typed as JSON, or untyped,
+  must be UTF-8 JSON with finite numbers, no lone surrogate and at most 64 levels of nesting
+  (else a fixed 422 `Invalid JSON body`), and at most 1 MiB (else 413). The 422 handler
+  (`main.validation_error`) never echoes the input. `tests/test_no_5xx.py` fuzzes every route.
 - MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`); it never accepts the cookie.
 
 ## Commands
