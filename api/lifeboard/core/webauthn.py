@@ -212,9 +212,10 @@ class WebAuthnVerifier(Protocol):
 def _rejected(e: Exception) -> WebAuthnError:
     """Wrap a failure. py_webauthn lets parse errors on hostile input escape unwrapped
     (TypeError, KeyError, ValueError, AttributeError, ...); all of them are a failed check.
-    Logs only the type of an unexpected one, never the credential."""
-    if not isinstance(e, WebAuthnException):
-        logger.warning("webauthn verification raised %s", type(e).__name__)
+    Logs only the exception type, never the credential: at DEBUG for the library's own
+    rejections (any anonymous caller can trigger them), at WARNING for anything else."""
+    level = logging.DEBUG if isinstance(e, WebAuthnException) else logging.WARNING
+    logger.log(level, "webauthn verification raised %s", type(e).__name__)
     return WebAuthnError(str(e))
 
 

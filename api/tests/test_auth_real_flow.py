@@ -232,21 +232,23 @@ def test_reset_with_an_unusable_key_keeps_the_passkeys(client: TestClient) -> No
     assert login(client, kept, handle, 1).status_code == 200
 
 
-def test_login_refuses_an_over_long_credential_id_before_any_lookup(client: TestClient) -> None:
-    passkey = SoftAuthenticator(id_length=1024)
+def _login_with_id(client: TestClient, credential_id: str) -> tuple[Any, bool]:
+    """Finish a login as an unknown credential id; returns the response and whether the
+    credential table was queried."""
     statements: list[str] = []
 
     def record(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
         statements.append(statement)
 
     begin = client.post("/api/auth/login/begin").json()
-    credential = passkey.authenticate(
+    credential = SoftAuthenticator().authenticate(
         challenge=begin["options"]["challenge"],
         origin=ORIGIN,
         rp_id=RP_ID,
         user_handle=b"h" * 32,
         sign_count=1,
     )
+    credential["id"] = credential["rawId"] = credential_id
     event.listen(get_engine(), "before_cursor_execute", record)
     try:
         response = client.post(
@@ -254,9 +256,23 @@ def test_login_refuses_an_over_long_credential_id_before_any_lookup(client: Test
         )
     finally:
         event.remove(get_engine(), "before_cursor_execute", record)
+    return response, any("core_credential" in s for s in statements)
+
+
+def test_login_refuses_an_over_long_credential_id_before_any_lookup(client: TestClient) -> None:
+    response, looked_up = _login_with_id(client, SoftAuthenticator(id_length=1024).id)
     assert response.status_code == 401
     assert response.json() == FAILED
-    assert not [s for s in statements if "core_credential" in s]
+    assert not looked_up
+
+
+def test_login_credential_id_length_limit_is_1364_chars(client: TestClient) -> None:
+    # 1023 bytes is 1364 base64url characters.
+    for length, expect_lookup in ((1365, False), (1364, True)):
+        response, looked_up = _login_with_id(client, "A" * length)
+        assert response.status_code == 401
+        assert response.json() == FAILED
+        assert looked_up is expect_lookup, length
 
 
 def test_a_1023_byte_credential_id_registers_and_logs_in(client: TestClient) -> None:

@@ -168,6 +168,25 @@ def test_an_unexpected_library_error_is_logged_by_type_only(
     ]
 
 
+def test_a_library_rejection_is_logged_at_debug_only(caplog: pytest.LogCaptureFixture) -> None:
+    raw = AUTHENTICATOR.register(challenge=b64url(b"x" * 32), origin=ORIGIN, rp_id=RP_ID)
+    with (
+        caplog.at_level(logging.DEBUG, logger="lifeboard.core.webauthn"),
+        pytest.raises(WebAuthnError),
+    ):
+        PyWebAuthnVerifier().verify_registration(
+            RegistrationResponseJSON.model_validate(raw),
+            expected_challenge=b"y" * 32,  # not the challenge that was signed
+            expected_origin=ORIGIN,
+            expected_rp_id=RP_ID,
+            require_user_verification=True,
+            supported_pub_key_algs=SUPPORTED_PUB_KEY_ALGS,
+        )
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (logging.DEBUG, "webauthn verification raised InvalidRegistrationResponse")
+    ]
+
+
 def _verify(passkey: SoftAuthenticator, **kwargs: Any) -> VerifiedRegistration:
     challenge = secrets.token_bytes(32)
     raw = passkey.register(challenge=b64url(challenge), origin=ORIGIN, rp_id=RP_ID, **kwargs)
