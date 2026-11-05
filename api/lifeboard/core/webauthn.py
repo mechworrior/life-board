@@ -12,13 +12,16 @@ adapts py_webauthn 3.0.1 (verify_registration_response / verify_authentication_r
   would accept a key that can never verify a login.
 - ``credential_id`` is returned as base64url and ``transports`` come from the client response
   (the library does not return them), filtered to ``Transport``.
-- Every failure, including the TypeError/KeyError/ValueError the library lets escape on hostile
-  input, is a ``WebAuthnError``, which the routes turn into a 401.
+- Only "none" and "packed" attestation are accepted (we ask for "none"); the other formats'
+  parsers are refused before the library runs them.
+- Every failure, including any exception the library lets escape on hostile input, is a
+  ``WebAuthnError``, which the routes turn into a 401.
 
 tests/test_webauthn_contract.py holds both this and the fake (tests/fakes.py) to one contract.
 """
 
 import hmac
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, get_args
@@ -31,6 +34,7 @@ from webauthn.helpers import (
     bytes_to_base64url,
     decode_credential_public_key,
     decoded_public_key_to_cryptography,
+    parse_cbor,
 )
 from webauthn.helpers.cose import COSEAlgorithmIdentifier
 from webauthn.helpers.exceptions import WebAuthnException
@@ -38,6 +42,11 @@ from webauthn.helpers.exceptions import WebAuthnException
 # COSE algorithm ids we advertise and accept: ES256, RS256.
 ES256, RS256 = -7, -257
 SUPPORTED_PUB_KEY_ALGS = (ES256, RS256)
+
+# We request attestation "none"; "packed" is what some authenticators send anyway.
+ATTESTATION_FORMATS = ("none", "packed")
+
+logger = logging.getLogger(__name__)
 
 Transport = Literal["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"]
 DeviceType = Literal["single_device", "multi_device"]
@@ -189,9 +198,20 @@ class WebAuthnVerifier(Protocol):
     ) -> VerifiedAuthentication: ...
 
 
-# py_webauthn lets some parse errors on hostile input escape unwrapped (a malformed COSE key or
-# x5c certificate raises TypeError, KeyError or ValueError); all of them are a failed check.
-_REJECTED = (WebAuthnException, ValueError, KeyError, TypeError)
+def _rejected(e: Exception) -> WebAuthnError:
+    """Wrap a failure. py_webauthn lets parse errors on hostile input escape unwrapped
+    (TypeError, KeyError, ValueError, AttributeError, ...); all of them are a failed check.
+    Logs only the type of an unexpected one, never the credential."""
+    if not isinstance(e, WebAuthnException):
+        logger.warning("webauthn verification raised %s", type(e).__name__)
+    return WebAuthnError(str(e))
+
+
+def _check_attestation_format(attestation_object: str) -> None:
+    attestation = parse_cbor(base64url_to_bytes(attestation_object))
+    fmt = attestation.get("fmt") if isinstance(attestation, dict) else None
+    if fmt not in ATTESTATION_FORMATS:
+        raise WebAuthnError("unsupported attestation format")
 
 
 class PyWebAuthnVerifier:
@@ -209,6 +229,7 @@ class PyWebAuthnVerifier:
     ) -> VerifiedRegistration:
         algs = [COSEAlgorithmIdentifier(a) for a in supported_pub_key_algs]
         try:
+            _check_attestation_format(credential.response.attestation_object)
             verified = verify_registration_response(
                 credential=credential.model_dump(by_alias=True, exclude_none=True),
                 expected_challenge=expected_challenge,
@@ -222,8 +243,10 @@ class PyWebAuthnVerifier:
             decoded_public_key_to_cryptography(
                 decode_credential_public_key(verified.credential_public_key)
             )
-        except _REJECTED as e:
-            raise WebAuthnError(str(e)) from e
+        except WebAuthnError:
+            raise
+        except Exception as e:
+            raise _rejected(e) from e
         known = get_args(Transport)
         return VerifiedRegistration(
             credential_id=bytes_to_base64url(verified.credential_id),
@@ -266,8 +289,10 @@ class PyWebAuthnVerifier:
                 credential_current_sign_count=current_sign_count,
                 require_user_verification=require_user_verification,
             )
-        except _REJECTED as e:
-            raise WebAuthnError(str(e)) from e
+        except WebAuthnError:
+            raise
+        except Exception as e:
+            raise _rejected(e) from e
         return VerifiedAuthentication(
             new_sign_count=verified.new_sign_count,
             credential_backed_up=verified.credential_backed_up,

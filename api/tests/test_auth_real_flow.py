@@ -132,3 +132,25 @@ def test_reset_token_recovers_from_a_stolen_passkey(client: TestClient) -> None:
     client.post("/api/auth/logout")
     assert login(client, new, handle, 1).status_code == 200
     assert client.get("/api/auth/me").status_code == 200
+
+
+def test_unverifiable_attestation_is_401_and_keeps_the_token(client: TestClient) -> None:
+    # py_webauthn raises AttributeError on this android-safetynet statement.
+    token = setup_token()
+    body = client.post("/api/auth/register/begin", json={"setupToken": token}).json()
+    credential = SoftAuthenticator().register(
+        challenge=body["options"]["challenge"],
+        origin=ORIGIN,
+        rp_id=RP_ID,
+        fmt="android-safetynet",
+        att_stmt={"ver": "1", "response": 5},
+    )
+    finish = client.post(
+        "/api/auth/register/finish",
+        json={"flowId": body["flowId"], "setupToken": token, "credential": credential},
+    )
+    assert finish.status_code == 401
+    assert finish.json() == FAILED
+    passkey = SoftAuthenticator()
+    assert register(client, passkey, token)[0].status_code == 200
+    assert _credential_ids() == [passkey.id]

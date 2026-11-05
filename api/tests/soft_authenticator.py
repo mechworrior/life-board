@@ -80,15 +80,16 @@ class SoftAuthenticator:
         client_data_type: str = "webauthn.create",
         alg: int | None = None,
         raw_id: str | None = None,
+        fmt: str = "none",
+        att_stmt: dict[str, Any] | None = None,
+        cose_key: bytes | None = None,
     ) -> dict[str, Any]:
-        attested = (
-            SOFT_AAGUID
-            + struct.pack(">H", len(self.raw_id))
-            + self.raw_id
-            + self._cose_key(self.alg if alg is None else alg)
-        )
+        """fmt, att_stmt and cose_key (real verifier only) override the attestation."""
+        if cose_key is None:
+            cose_key = self._cose_key(self.alg if alg is None else alg)
+        attested = SOFT_AAGUID + struct.pack(">H", len(self.raw_id)) + self.raw_id + cose_key
         auth_data = self._auth_data(rp_id, user_present, user_verified, 0, AT) + attested
-        attestation = cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth_data})
+        attestation = cbor2.dumps({"fmt": fmt, "attStmt": att_stmt or {}, "authData": auth_data})
         return {
             "id": self.id,
             "rawId": raw_id or self.id,

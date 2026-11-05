@@ -1,6 +1,7 @@
 """PyWebAuthnVerifier cases that need real CBOR, beyond the shared contract."""
 
 import hashlib
+import logging
 import secrets
 import struct
 from typing import Any
@@ -8,6 +9,7 @@ from typing import Any
 import cbor2
 import pytest
 
+from lifeboard.core import webauthn
 from lifeboard.core.auth import b64url
 from lifeboard.core.webauthn import (
     SUPPORTED_PUB_KEY_ALGS,
@@ -51,6 +53,13 @@ REJECTS = {
     "packed_x5c_garbage": _attestation(
         AUTHENTICATOR._cose_key(-7), "packed", {"alg": -7, "sig": b"x", "x5c": [b"garbage"]}
     ),
+    # py_webauthn raises AttributeError on these two.
+    "safetynet_response_int": _attestation(
+        AUTHENTICATOR._cose_key(-7), "android-safetynet", {"ver": "1", "response": 5}
+    ),
+    "safetynet_header_x5c_list": _attestation(
+        AUTHENTICATOR._cose_key(-7), "android-safetynet", {"ver": "1", "response": b"W10.e30.eA"}
+    ),
 }
 
 
@@ -87,3 +96,48 @@ def test_registration_returns_the_cose_key_and_aaguid() -> None:
     assert verified.transports == ["internal", "hybrid"]
     assert verified.credential_device_type == "multi_device"
     assert verified.credential_backed_up is True
+
+
+GARBAGE_STATEMENT = {"ver": "2.0", "alg": -7, "sig": b"x", "x5c": [b"x"], "certInfo": b"x"}
+
+
+@pytest.mark.parametrize("fmt", ["tpm", "fido-u2f", "apple", "android-key", "android-safetynet"])
+def test_registration_rejects_an_attestation_format_we_do_not_verify(fmt: str) -> None:
+    challenge = secrets.token_bytes(32)
+    raw = AUTHENTICATOR.register(
+        challenge=b64url(challenge), origin=ORIGIN, rp_id=RP_ID, fmt=fmt, att_stmt=GARBAGE_STATEMENT
+    )
+    with pytest.raises(WebAuthnError, match="unsupported attestation format"):
+        PyWebAuthnVerifier().verify_registration(
+            RegistrationResponseJSON.model_validate(raw),
+            expected_challenge=challenge,
+            expected_origin=ORIGIN,
+            expected_rp_id=RP_ID,
+            require_user_verification=True,
+            supported_pub_key_algs=SUPPORTED_PUB_KEY_ALGS,
+        )
+
+
+def test_an_unexpected_library_error_is_logged_by_type_only(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Let the format through, so the library's AttributeError is what gets wrapped.
+    monkeypatch.setattr(webauthn, "ATTESTATION_FORMATS", ("android-safetynet",))
+    challenge = secrets.token_bytes(32)
+    raw = AUTHENTICATOR.register(challenge=b64url(challenge), origin=ORIGIN, rp_id=RP_ID)
+    raw["response"]["attestationObject"] = REJECTS["safetynet_response_int"]
+    with (
+        caplog.at_level(logging.WARNING, logger="lifeboard.core.webauthn"),
+        pytest.raises(WebAuthnError),
+    ):
+        PyWebAuthnVerifier().verify_registration(
+            RegistrationResponseJSON.model_validate(raw),
+            expected_challenge=challenge,
+            expected_origin=ORIGIN,
+            expected_rp_id=RP_ID,
+            require_user_verification=True,
+            supported_pub_key_algs=SUPPORTED_PUB_KEY_ALGS,
+        )
+    assert [r.getMessage() for r in caplog.records] == [
+        "webauthn verification raised AttributeError"
+    ]
