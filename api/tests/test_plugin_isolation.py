@@ -160,5 +160,5 @@ def test_numeric_range_is_422(loc: str, value: str) -> None:
     assert response.status_code == 422, response.text
     detail = response.json()["detail"][0]
     assert detail["loc"] == ["query", loc]
-    assert detail["input"] == value
+    assert "input" not in detail  # never echoed, see main.validation_error
     assert "ISO-8601" in detail["msg"]

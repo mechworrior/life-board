@@ -6,9 +6,8 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from sqlmodel import SQLModel
 
@@ -32,15 +31,33 @@ class Health(BaseModel):
     status: Literal["ok"]
 
 
-class AsciiJSONResponse(JSONResponse):
-    def render(self, content: Any) -> bytes:
-        return json.dumps(content, allow_nan=False, separators=(",", ":")).encode()
+def _loc_part(part: Any) -> int | str:
+    return part if type(part) is int else str(part)
+
+
+def _error(error: Any) -> dict[str, Any]:
+    """One validation error as plain strings (ints kept in loc). Never the input: it is the
+    client's own data, which may not encode at all (bytes, NaN, a lone surrogate, deep nesting)."""
+    out: dict[str, Any] = {
+        "type": str(error["type"]),
+        "loc": [_loc_part(p) for p in error["loc"]],
+        "msg": str(error["msg"]),
+    }
+    if error.get("ctx"):
+        out["ctx"] = {str(k): str(v) for k, v in error["ctx"].items()}
+    return out
 
 
 async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
-    # FastAPI's own handler echoes the input as UTF-8, which a lone surrogate (valid JSON, and
-    # refused by the auth models) cannot be: escape it instead of failing with a 500.
-    return AsciiJSONResponse({"detail": jsonable_encoder(exc.errors())}, status_code=422)
+    # FastAPI's own handler echoes each input, which can fail to encode and turn a 422 into a
+    # 500. This one cannot fail: plain strings, ASCII-escaped, and a fixed body if even that does.
+    try:
+        body = json.dumps(
+            {"detail": [_error(e) for e in exc.errors()]}, allow_nan=False, separators=(",", ":")
+        )
+    except Exception:
+        return JSONResponse({"detail": "Invalid request"}, status_code=422)
+    return Response(body, status_code=422, media_type="application/json")
 
 
 @asynccontextmanager
