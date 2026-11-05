@@ -70,11 +70,19 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests never leave the machine: only loopback and Unix sockets may connect.
 
     Guards socket connect/connect_ex, asyncio connects (Windows' Proactor loop bypasses
-    socket.connect via ConnectEx) and non-loopback name resolution. Not covered: UDP
-    sendto, subprocesses, and C extensions that open their own sockets.
+    socket.connect via ConnectEx) and non-loopback name resolution (getaddrinfo,
+    gethostbyname, gethostbyname_ex). Not covered: UDP sendto, subprocesses, and C
+    extensions that open their own sockets.
+
+    Opt out: a test module overrides this with its own module-level fixture:
+
+        @pytest.fixture(autouse=True)
+        def no_network() -> None:
+            pass
     """
     real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
     real_getaddrinfo = socket.getaddrinfo
+    real_gethostbyname, real_gethostbyname_ex = socket.gethostbyname, socket.gethostbyname_ex
     base, selector, proactor = (
         asyncio.base_events.BaseEventLoop,
         asyncio.selector_events.BaseSelectorEventLoop,
@@ -98,6 +106,16 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
             _refuse(host)
         return real_getaddrinfo(host, *args, **kwargs)
 
+    def gethostbyname(host: str) -> str:
+        if not _is_local_host(host):
+            _refuse(host)
+        return real_gethostbyname(host)
+
+    def gethostbyname_ex(host: str) -> Any:
+        if not _is_local_host(host):
+            _refuse(host)
+        return real_gethostbyname_ex(host)
+
     async def create_connection(
         self: Any, protocol_factory: Any, host: Any = None, *a: Any, **kw: Any
     ) -> Any:
@@ -116,6 +134,8 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "gethostbyname", gethostbyname)
+    monkeypatch.setattr(socket, "gethostbyname_ex", gethostbyname_ex)
     monkeypatch.setattr(base, "create_connection", create_connection)
     monkeypatch.setattr(selector, "sock_connect", sock_connect_guard(real_selector_connect))
     monkeypatch.setattr(proactor, "sock_connect", sock_connect_guard(real_proactor_connect))

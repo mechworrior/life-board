@@ -3,15 +3,17 @@
 import ast
 import asyncio
 import hashlib
+import importlib.util
 import socket
 import traceback
 from pathlib import Path
-from typing import Any, get_origin
+from typing import Any, Optional, get_args, get_origin
 
 import httpx
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from pydantic import BaseModel
 
 from lifeboard.core.db import SCHEMA_HEAD
 from lifeboard.core.registry import PLUGINS
@@ -101,8 +103,35 @@ def _api_routes() -> list[Any]:
 
 
 def _is_bare_dict(model: Any) -> bool:
-    """dict, dict[...] or Any: tells the client nothing about the payload."""
-    return model is Any or model is dict or get_origin(model) is dict
+    """dict or Any anywhere in the annotation (list[dict], dict | None, ...)."""
+    if model is Any or model is dict or get_origin(model) is dict:
+        return True
+    return any(_is_bare_dict(arg) for arg in get_args(model))
+
+
+class _Item(BaseModel):
+    id: int
+
+
+@pytest.mark.parametrize(
+    ("annotation", "bare"),
+    [
+        (dict, True),
+        (dict[str, int], True),
+        (Any, True),
+        (list[dict], True),
+        (list[dict[str, Any]], True),
+        (dict | None, True),
+        (Optional[dict], True),  # noqa: UP045
+        (list[Any], True),
+        (_Item, False),
+        (list[_Item], False),
+        (_Item | None, False),
+        (int, False),
+    ],
+)
+def test_is_bare_dict(annotation: Any, bare: bool) -> None:
+    assert _is_bare_dict(annotation) is bare
 
 
 def test_every_api_route_has_a_response_model() -> None:
@@ -206,3 +235,19 @@ def test_network_guard_allows_asyncio_loopback() -> None:
             return data
 
     assert asyncio.run(go()) == b"hi"
+
+
+def test_release_write_uses_lf_newlines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = importlib.util.spec_from_file_location("release", API_DIR / "migrations" / "release.py")
+    assert spec and spec.loader
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    (versions / "20260101_abc123_x.py").write_text('revision = "abc123"\n', "utf-8")
+    released = tmp_path / "released.txt"
+    released.write_bytes(b"# header\n")
+    monkeypatch.setattr(release, "RELEASED", released)
+    monkeypatch.setattr(release, "VERSIONS", versions)
+    assert release.cmd_line(["--write"]) == 0
+    assert b"\r" not in released.read_bytes()

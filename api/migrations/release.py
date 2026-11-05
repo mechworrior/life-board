@@ -48,9 +48,9 @@ def cmd_line(args: list[str]) -> int:
         print(line)
     if write and lines:
         text = RELEASED.read_text("utf-8")
-        RELEASED.write_text(
-            text + ("" if text.endswith("\n") else "\n") + "\n".join(lines) + "\n", "utf-8"
-        )
+        body = text + ("" if text.endswith("\n") else "\n") + "\n".join(lines) + "\n"
+        with RELEASED.open("w", encoding="utf-8", newline="\n") as f:  # LF on Windows too
+            f.write(body)
     return 0
 
 
