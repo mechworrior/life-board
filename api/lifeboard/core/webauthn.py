@@ -70,25 +70,31 @@ Base64Url = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]*$")]
 
 
 def _encodable(value: Any) -> Any:
-    """Refuse a lone surrogate anywhere in value: JSON allows one, UTF-8 cannot encode it."""
-    if isinstance(value, str):
-        try:
-            value.encode()
-        except UnicodeEncodeError:
-            raise ValueError("must be valid Unicode text") from None
-    elif isinstance(value, dict):
-        for k, v in value.items():
-            _encodable(k)
-            _encodable(v)
-    elif isinstance(value, list):
-        for v in value:
-            _encodable(v)
+    """Refuse a lone surrogate anywhere in value: JSON allows one, UTF-8 cannot encode it.
+    Iterative, so no nesting depth can make it raise RecursionError."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            try:
+                item.encode()
+            except UnicodeEncodeError:
+                raise ValueError("must be valid Unicode text") from None
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
     return value
 
 
 class RequestModel(CamelModel):
     """A client request body. No string in it, however nested, may hold a lone surrogate, so
-    none can fail a later encode, hash or database bind (422 instead of a 500)."""
+    none can fail a later encode, hash or database bind (422 instead of a 500).
+
+    JsonBodyMiddleware already refuses such bodies on the wire; this holds the guarantee for a
+    model validated any other way (a non-JSON body FastAPI hands over as bytes is refused by
+    the model before reaching this; a model built in code is checked here)."""
 
     @field_validator("*")
     @classmethod

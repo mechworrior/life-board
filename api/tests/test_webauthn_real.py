@@ -85,6 +85,8 @@ REJECTS = {
     "safetynet_header_x5c_list": _attestation(
         AUTHENTICATOR._cose_key(-7), "android-safetynet", {"ver": "1", "response": b"W10.e30.eA"}
     ),
+    # Nesting far past the recursion limit: cbor2 refuses it without crashing.
+    "attestation_deep_cbor": b64url(b"\x81" * 100_000 + b"\x01"),
 }
 
 
@@ -253,3 +255,62 @@ def test_login_rejects_hostile_fields_as_webauthn_error(fields: dict[str, Any]) 
             public_key=AUTHENTICATOR._cose_key(-7),
             current_sign_count=0,
         )
+
+
+DEEP_CBOR = b"\x81" * 100_000 + b"\x01"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"clientDataJSON": b64url(b"[" * 100_000)},  # json.loads hits RecursionError
+        # Flags UP | UV | ED: the extensions are CBOR, here nested past the recursion limit.
+        {
+            "authenticatorData": b64url(
+                hashlib.sha256(RP_ID.encode()).digest()
+                + bytes([UP | UV | 0x80])
+                + struct.pack(">I", 2)
+                + DEEP_CBOR
+            )
+        },
+    ],
+    ids=["client_data", "authenticator_data_extensions"],
+)
+def test_login_rejects_deep_nesting_as_webauthn_error(fields: dict[str, Any]) -> None:
+    challenge = secrets.token_bytes(32)
+    raw = AUTHENTICATOR.authenticate(
+        challenge=b64url(challenge), origin=ORIGIN, rp_id=RP_ID, user_handle=b"h" * 32, sign_count=1
+    )
+    raw["response"].update(fields)
+    with pytest.raises(WebAuthnError):
+        PyWebAuthnVerifier().verify_authentication(
+            AuthenticationResponseJSON.model_validate(raw),
+            expected_challenge=challenge,
+            expected_origin=ORIGIN,
+            expected_rp_id=RP_ID,
+            require_user_verification=True,
+            expected_user_handle=b"h" * 32,
+            public_key=AUTHENTICATOR._cose_key(-7),
+            current_sign_count=0,
+        )
+
+
+def _nested(depth: int, leaf: Any) -> Any:
+    value = leaf
+    for _ in range(depth):
+        value = [value]
+    return {"x": value}
+
+
+@pytest.mark.parametrize("leaf", ["ok", "\ud800"])
+def test_request_model_surrogate_check_survives_any_depth(leaf: str) -> None:
+    # Models validated outside the HTTP path skip JsonBodyMiddleware's depth cap.
+    raw = AUTHENTICATOR.authenticate(
+        challenge="AA", origin=ORIGIN, rp_id=RP_ID, user_handle=b"h" * 32, sign_count=1
+    )
+    raw["clientExtensionResults"] = _nested(100_000, leaf)
+    if leaf == "ok":
+        AuthenticationResponseJSON.model_validate(raw)
+    else:
+        with pytest.raises(ValueError, match="valid Unicode"):
+            AuthenticationResponseJSON.model_validate(raw)
