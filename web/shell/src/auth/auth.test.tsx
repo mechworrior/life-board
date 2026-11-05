@@ -513,3 +513,31 @@ it.each([
     ).toBeInTheDocument();
   },
 );
+
+it("the server-error card checks every 5s and stops once it is gone", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    stubApi({ meStatus: 502 });
+    const router = renderApp("/");
+    const invalidate = vi.spyOn(router, "invalidate");
+    expect(await screen.findByText(serverDown)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(4500));
+    expect(invalidate).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(serverDown)).toBeInTheDocument();
+    const calls = stubApi({ meStatus: 200 });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(
+      await screen.findByRole("navigation", { name: "Primary" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(serverDown)).toBeNull();
+    const checks = invalidate.mock.calls.length;
+    const meCalls = count(calls, "/api/auth/me");
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(invalidate).toHaveBeenCalledTimes(checks);
+    expect(count(calls, "/api/auth/me")).toBe(meCalls);
+  } finally {
+    vi.useRealTimers();
+  }
+});
