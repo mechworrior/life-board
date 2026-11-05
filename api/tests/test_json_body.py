@@ -1,9 +1,14 @@
 import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from lifeboard.core import json_body
 from lifeboard.core.json_body import (
+    ANON_MAX_BODY,
     INVALID_JSON,
     MAX_JSON_BODY_BYTES,
     MAX_JSON_DEPTH,
@@ -13,7 +18,7 @@ from lifeboard.core.json_body import (
 )
 from lifeboard.main import create_app
 from tests.clients import anon_client, auth_client
-from tests.fakes import raw_routes_plugin
+from tests.fakes import raw_routes_plugin, serve_spa
 
 
 @pytest.mark.parametrize(
@@ -176,3 +181,140 @@ def test_public_route_gets_the_check() -> None:
     )
     assert response.status_code == 422
     assert response.json() == INVALID_JSON
+
+
+def _chunks(body: bytes) -> Iterator[bytes]:
+    """Streamed: no Content-Length to refuse it up front."""
+    for i in range(0, len(body), 65536):
+        yield body[i : i + 65536]
+
+
+@pytest.fixture
+def check_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Sizes of the bodies check_json was called on."""
+    calls: list[int] = []
+    real = json_body.check_json
+
+    def spy(body: bytes) -> None:
+        calls.append(len(body))
+        real(body)
+
+    monkeypatch.setattr(json_body, "check_json", spy)
+    return calls
+
+
+JSON_TYPE = {"Content-Type": "application/json"}
+HOSTILE_900K = (b"[" * 900 * 1024) + b"NaN"
+
+
+@pytest.mark.parametrize("path", ["/", "/settings", "/docs"])
+@pytest.mark.parametrize("signed_in", [False, True], ids=["anonymous", "signed-in"])
+def test_non_api_bodies_are_never_parsed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    check_calls: list[int],
+    path: str,
+    signed_in: bool,
+) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
+    serve_spa(monkeypatch, static)
+    app = create_app()
+    client = auth_client(app) if signed_in else anon_client(app)
+    headers = {"Content-Type": "application/json", "X-Lifeboard-CSRF": "1"}
+    statuses = {
+        client.post(path, content=body, headers=headers).status_code
+        for body in (HOSTILE_900K, b'{"text": "ok"}', b"")
+    }
+    statuses.add(client.post(path, content=_chunks(HOSTILE_900K), headers=headers).status_code)
+    assert check_calls == []
+    # Routing's own answer, whatever the body; /docs is 401 before routing when anonymous.
+    if path == "/docs" and not signed_in:
+        assert statuses == {401}
+    else:
+        assert statuses == {404 if path == "/settings" else 405}
+
+
+ANON_PATHS = ["/api/auth/login/begin", "/api/auth/register/begin", "/api/auth/login/finish"]
+
+
+@pytest.mark.parametrize("path", ANON_PATHS)
+@pytest.mark.parametrize("streamed", [False, True], ids=["content-length", "streamed"])
+@pytest.mark.parametrize("content_type", ["application/json", "text/plain"])
+def test_anonymous_body_over_the_cap_is_413(
+    check_calls: list[int], path: str, streamed: bool, content_type: str
+) -> None:
+    client = anon_client(create_app())
+    body = json.dumps({"setupToken": "a" * ANON_MAX_BODY}).encode()
+    response = client.post(
+        path,
+        content=_chunks(body) if streamed else body,
+        headers={"Content-Type": content_type, "X-Lifeboard-CSRF": "1"},
+    )
+    assert response.status_code == 413
+    assert response.json() == {"detail": "Request body too large"}
+    assert check_calls == []
+
+
+def test_anonymous_body_at_the_cap_is_checked(check_calls: list[int]) -> None:
+    client = anon_client(create_app())
+    body = json.dumps({"setupToken": ""}).encode()
+    body = json.dumps({"setupToken": "a" * (ANON_MAX_BODY - len(body))}).encode()
+    assert len(body) == ANON_MAX_BODY
+    response = client.post(
+        "/api/auth/register/begin",
+        content=body,
+        headers={"Content-Type": "application/json", "X-Lifeboard-CSRF": "1"},
+    )
+    assert response.status_code != 413
+    assert check_calls == [ANON_MAX_BODY]
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["content-length", "streamed"])
+def test_signed_in_body_past_the_anonymous_cap_is_accepted(
+    client: TestClient, streamed: bool
+) -> None:
+    body = json.dumps({"text": "a" * 100 * 1024}).encode()
+    response = client.post(
+        "/api/raw/echo",
+        content=_chunks(body) if streamed else body,
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"text": "a" * 100 * 1024}
+
+
+@pytest.fixture
+def offloaded(monkeypatch: pytest.MonkeyPatch) -> list[Callable[..., Any]]:
+    """Functions JsonBodyMiddleware ran in the threadpool."""
+    calls: list[Callable[..., Any]] = []
+    real = json_body.run_in_threadpool
+
+    async def spy(func: Callable[..., Any], *args: Any) -> Any:
+        calls.append(func)
+        return await real(func, *args)
+
+    monkeypatch.setattr(json_body, "run_in_threadpool", spy)
+    return calls
+
+
+def test_big_bodies_are_checked_off_the_event_loop(
+    client: TestClient, offloaded: list[Callable[..., Any]], check_calls: list[int]
+) -> None:
+    big = json.dumps({"text": "a" * ANON_MAX_BODY}).encode()
+    assert client.post("/api/raw/echo", content=big, headers=JSON_TYPE).status_code == 200
+    assert offloaded == [json_body.check_json] and check_calls == [len(big)]
+    hostile = b"[" * (ANON_MAX_BODY + 1)
+    response = client.post("/api/raw/echo", content=hostile, headers=JSON_TYPE)
+    assert response.status_code == 422 and response.json() == INVALID_JSON
+    assert len(offloaded) == 2
+
+
+def test_small_bodies_are_checked_inline(
+    client: TestClient, offloaded: list[Callable[..., Any]], check_calls: list[int]
+) -> None:
+    small = json.dumps({"text": "a" * (ANON_MAX_BODY - 20)}).encode()
+    assert len(small) <= ANON_MAX_BODY
+    assert client.post("/api/raw/echo", content=small, headers=JSON_TYPE).status_code == 200
+    assert offloaded == [] and check_calls == [len(small)]

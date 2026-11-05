@@ -84,7 +84,7 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     # ApiHttpMiddleware or routing can answer 404/405 (no route-existence oracle), and before
     # JsonBodyMiddleware reads the body.
     app.add_middleware(ApiHttpMiddleware)
-    app.add_middleware(JsonBodyMiddleware)  # every route: no hostile JSON reaches a handler
+    app.add_middleware(JsonBodyMiddleware)  # every /api route: no hostile JSON reaches a handler
     app.add_middleware(AuthMiddleware)  # default-deny /api and the docs, see core/auth.py
     app.add_middleware(FramingMiddleware)  # outermost, so the 401s are covered too
 

@@ -21,6 +21,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from lifeboard.core.api_http import is_api
 from lifeboard.core.auth_models import CoreCredential, CoreSession, utcnow
 from lifeboard.core.db import get_engine
+from lifeboard.core.json_body import ANON_MAX_BODY, read_body, replay
 from lifeboard.core.settings import ConfigError, get_settings, require_config, require_secrets
 
 logger = logging.getLogger(__name__)
@@ -194,7 +195,8 @@ class AuthMiddleware:
 
     Covers every route type (plain Starlette routes, mounts, websockets), so a plugin cannot
     opt out by accident. Only exact PUBLIC_API_PATHS skip the session check; unsafe methods
-    under /api always need the CSRF header, and websockets need the site's own Origin.
+    under /api always need the CSRF header, and websockets need the site's own Origin. An
+    anonymous request that gets through (a public path) has its body capped at ANON_MAX_BODY.
 
     It also re-checks the startup config on the first request, so an app run without lifespan
     (uvicorn --lifespan off) fails closed instead of signing with an empty key. Not in
@@ -254,4 +256,11 @@ class AuthMiddleware:
             response = JSONResponse({"detail": "Missing CSRF header"}, status_code=403)
             await response(scope, receive, send)
             return
+        elif session is None:
+            # Anonymous (so a public path): cap the body whatever its type, before anything
+            # parses or even buffers much of it.
+            body = await read_body(scope, receive, send, ANON_MAX_BODY)
+            if body is None:
+                return
+            receive = replay(body, receive)
         await self.app(scope, receive, send)

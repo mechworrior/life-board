@@ -89,10 +89,14 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
   that token also deletes every other passkey.
 - Auth request bodies are checked before any hashing or DB lookup: tokens, flow ids and credential
   ids must be base64url, and no string may hold a lone surrogate. A body that fails gets 422.
-- Every route gets `JsonBodyMiddleware` (`core/json_body.py`): a body typed as JSON, or untyped,
-  must be UTF-8 JSON with finite numbers, no lone surrogate and at most 64 levels of nesting
-  (else a fixed 422 `Invalid JSON body`), and at most 1 MiB (else 413). The 422 handler
-  (`main.validation_error`) never echoes the input. `tests/test_no_5xx.py` fuzzes every route.
+- Every `/api` route (same `is_api` routing-path check) gets `JsonBodyMiddleware`
+  (`core/json_body.py`): a body typed as JSON, or untyped, must be UTF-8 JSON with finite
+  numbers, no lone surrogate and at most 64 levels of nesting (else a fixed 422
+  `Invalid JSON body`), and at most 1 MiB (else 413); bodies over 64 KiB are checked in the
+  threadpool. Non-API paths (SPA, docs) take no body and pass through unread. A request without
+  a valid session (so only a public auth path) has any body capped at 64 KiB (`ANON_MAX_BODY`,
+  413) by `AuthMiddleware`. The 422 handler (`main.validation_error`) never echoes the input.
+  `tests/test_no_5xx.py` fuzzes every route.
 - MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`); it never accepts the cookie.
 
 ## Commands

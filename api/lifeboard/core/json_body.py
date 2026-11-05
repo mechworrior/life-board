@@ -1,19 +1,22 @@
 """ASGI middleware that refuses hostile JSON request bodies before any route parses them.
 
-Every route (core, auth, plugin, raw Starlette) gets the same guarantee: a JSON body that reaches
-it is valid UTF-8, valid JSON, at most MAX_JSON_DEPTH deep, holds only finite numbers, and no
-string (key or value) holds a lone surrogate. So no later step can fail on it: not the
+Every /api route (core, auth, plugin, raw Starlette) gets the same guarantee: a JSON body that
+reaches it is valid UTF-8, valid JSON, at most MAX_JSON_DEPTH deep, holds only finite numbers,
+and no string (key or value) holds a lone surrogate. So no later step can fail on it: not the
 validation-error encoder, a recursive walk, a database bind, nor a hash.
 
-Which bodies: every non-empty HTTP request body whose Content-Type is JSON by FastAPI's own rule
-(application/json or application/*+json, case-insensitive, parameters ignored), or that has no
-Content-Type at all (a route with strict_content_type=False, or a raw route calling
-request.json(), parses that as JSON too). Bodies declared as another type (form, multipart, plain
-text) pass through untouched, so a later upload route keeps working; FastAPI never parses those
-as JSON. Any path: outside /api only the SPA and docs are served, and they take no body.
+Which bodies: every non-empty HTTP request body under /api (the routing path, by the same is_api
+check AuthMiddleware uses) whose Content-Type is JSON by FastAPI's own rule (application/json or
+application/*+json, case-insensitive, parameters ignored), or that has no Content-Type at all (a
+route with strict_content_type=False, or a raw route calling request.json(), parses that as JSON
+too). Bodies declared as another type (form, multipart, plain text) pass through untouched, so a
+later upload route keeps working; FastAPI never parses those as JSON. Outside /api only the SPA
+and docs are served, which take no body: those requests pass through unread, and routing
+answers 404 or 405.
 
 Runs inside AuthMiddleware (an anonymous caller still gets 401 on a protected path first, without
-the body being read) and outside routing, so no route can opt out.
+the body being read, and AuthMiddleware caps an anonymous body at ANON_MAX_BODY) and outside
+routing, so no route can opt out.
 """
 
 import email.message
@@ -22,12 +25,17 @@ import math
 import re
 from typing import Any
 
+from starlette._utils import get_route_path
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from lifeboard.core.api_http import is_api
+
 MAX_JSON_DEPTH = 64
 MAX_JSON_BODY_BYTES = 1024 * 1024  # 1 MiB; nothing the app accepts comes close
+ANON_MAX_BODY = 64 * 1024  # without a session; a real passkey ceremony body is a few KB
 
 INVALID_JSON = {"detail": "Invalid JSON body"}
 TOO_LARGE = {"detail": "Request body too large"}
@@ -117,52 +125,70 @@ def check_json(body: bytes) -> None:
         raise InvalidJson("lone surrogate")
 
 
+async def read_body(scope: Scope, receive: Receive, send: Send, limit: int) -> bytes | None:
+    """The whole request body, or None once the request is over: a 413 was sent because the
+    body is past limit (by Content-Length, or as it streams), or the client went away."""
+    length = Headers(scope=scope).get("content-length", "")
+    if length.isdigit() and int(length) > limit:
+        await JSONResponse(TOO_LARGE, status_code=413)(scope, receive, send)
+        return None
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":  # the client went away
+            return None
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        if size > limit:
+            await JSONResponse(TOO_LARGE, status_code=413)(scope, receive, send)
+            return None
+        chunks.append(chunk)
+        if not message.get("more_body", False):
+            return b"".join(chunks)
+
+
+def replay(body: bytes, receive: Receive) -> Receive:
+    """A receive that hands the app the already-read body, then defers to the real one."""
+    replayed = False
+
+    async def receive_body() -> Message:
+        nonlocal replayed
+        if not replayed:
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return receive_body
+
+
 class JsonBodyMiddleware:
-    """Buffers a JSON request body (see the module docstring), refuses it with a fixed 422 if
-    check_json does or a 413 past MAX_JSON_BODY_BYTES, else replays it to the app unchanged."""
+    """Buffers a JSON request body under /api (see the module docstring), refuses it with a
+    fixed 422 if check_json does or a 413 past MAX_JSON_BODY_BYTES, else replays it to the app
+    unchanged. Bodies past ANON_MAX_BODY (only a signed-in caller can send one, see
+    AuthMiddleware) are checked in the threadpool, so they cannot stall the event loop."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not is_json_content_type(
-            Headers(scope=scope).get("content-type")
+        if (
+            scope["type"] != "http"
+            or not is_api(get_route_path(scope))
+            or not is_json_content_type(Headers(scope=scope).get("content-type"))
         ):
             await self.app(scope, receive, send)
             return
-        length = Headers(scope=scope).get("content-length", "")
-        if length.isdigit() and int(length) > MAX_JSON_BODY_BYTES:
-            await JSONResponse(TOO_LARGE, status_code=413)(scope, receive, send)
+        body = await read_body(scope, receive, send, MAX_JSON_BODY_BYTES)
+        if body is None:
             return
-        chunks: list[bytes] = []
-        size = 0
-        while True:
-            message = await receive()
-            if message["type"] != "http.request":  # the client went away
-                return
-            chunk = message.get("body", b"")
-            size += len(chunk)
-            if size > MAX_JSON_BODY_BYTES:
-                await JSONResponse(TOO_LARGE, status_code=413)(scope, receive, send)
-                return
-            chunks.append(chunk)
-            if not message.get("more_body", False):
-                break
-        body = b"".join(chunks)
         if body:
             try:
-                check_json(body)
+                if len(body) > ANON_MAX_BODY:
+                    await run_in_threadpool(check_json, body)
+                else:
+                    check_json(body)
             except InvalidJson:
                 await JSONResponse(INVALID_JSON, status_code=422)(scope, receive, send)
                 return
-
-        replayed = False
-
-        async def replay() -> Message:
-            nonlocal replayed
-            if not replayed:
-                replayed = True
-                return {"type": "http.request", "body": body, "more_body": False}
-            return await receive()
-
-        await self.app(scope, replay, send)
+        await self.app(scope, replay(body, receive), send)
