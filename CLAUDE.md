@@ -77,7 +77,7 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
   `is_api` (`core/api_http.py`), which also counts `/API/...` and `//api/...` as API.
 - Unsafe methods (POST/PUT/PATCH/DELETE) under `/api` also need the header `X-Lifeboard-CSRF: 1`.
   Websockets under `/api` also need `Origin` equal to the site origin (from `PUBLIC_URL`).
-- Every response forbids framing (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`,
+- Every app response (not Starlette's bare 500 error page) forbids framing (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`,
   `core/framing.py`); WebAuthn ceremonies with `crossOrigin: true` are rejected.
 - Passkeys (WebAuthn) only. Every passkey registration needs a one-time setup token from
   `make issue-setup-token`, even when signed in (first passkey, another device, or recovery).
