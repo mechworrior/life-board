@@ -3,18 +3,11 @@
 // the same in Git Bash on Windows and on Linux CI.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { uvCommand } from "../uv.mjs";
+import { acquireLock } from "./lock.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const web = path.join(root, "web");
@@ -36,30 +29,6 @@ function run(command, cwd) {
   }
 }
 
-// Concurrent runs (another E2E_PORT) share web/shell/dist and api/lifeboard/static: take a lock
-// around build + copy, and leave the static folder alone when it already matches the build, so
-// a server that is already running never sees it emptied.
-const lockDir = path.join(tmpdir(), "lifeboard-build.lock");
-function acquireLock() {
-  for (;;) {
-    try {
-      mkdirSync(lockDir);
-      return;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      // A crashed run's lock: older than any build.
-      try {
-        if (Date.now() - statSync(lockDir).mtimeMs > 10 * 60_000)
-          rmSync(lockDir, { recursive: true, force: true });
-      } catch {}
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-    }
-  }
-}
-function releaseLock() {
-  rmSync(lockDir, { recursive: true, force: true });
-}
-
 function treeHash(dir) {
   const hash = createHash("sha256");
   const walk = (current) => {
@@ -75,8 +44,10 @@ function treeHash(dir) {
   return hash.digest("hex");
 }
 
-acquireLock();
-process.on("exit", releaseLock);
+// Concurrent runs (another E2E_PORT) share web/shell/dist and api/lifeboard/static: take a lock
+// around build + copy, and leave the static folder alone when it already matches the build, so
+// a server that is already running never sees it emptied.
+const releaseLock = acquireLock(path.join(tmpdir(), "lifeboard-build.lock"));
 run({ cmd: pnpm, args: ["--filter", "@lifeboard/shell", "build"] }, web);
 // main.py serves lifeboard/static when it exists (gitignored; the Docker build fills it too).
 const staticDir = path.join(api, "lifeboard", "static");
