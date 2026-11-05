@@ -2,14 +2,20 @@
 
 import asyncio
 
+from starlette._utils import get_route_path
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
 _DISCONNECT: Message = {"type": "http.disconnect"}
 
 
-def _is_api(path: str) -> bool:
-    path = "/" + path.lstrip("/").lower()
+def is_api(route_path: str) -> bool:
+    """Whether a routing path (root_path stripped, see get_route_path) is under /api.
+
+    Lenient on purpose: /API/... and //api/... count too. AuthMiddleware uses this same check,
+    so whatever is treated as API here is also behind the session check.
+    """
+    path = "/" + route_path.lstrip("/").lower()
     return path == "/api" or path.startswith("/api/")
 
 
@@ -41,7 +47,7 @@ class ApiHttpMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not _is_api(scope["path"]):
+        if scope["type"] != "http" or not is_api(get_route_path(scope)):
             await self.app(scope, receive, send)
             return
         scope = dict(scope)

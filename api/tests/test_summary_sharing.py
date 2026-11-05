@@ -9,12 +9,12 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 from lifeboard.core import plugin_routes
 from lifeboard.core.plugin import DateRange, Summary
 from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
+from tests.clients import auth_client, auth_headers
 from tests.fakes import FakePlugin
 
 
@@ -47,7 +47,9 @@ def _slow(seconds: float, calls: list[int], fail: bool = False):
 
 async def _gather(app, n: int) -> list[httpx.Response]:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://t", headers=auth_headers()
+    ) as client:
         return await asyncio.gather(*(client.get("/api/summaries") for _ in range(n)))
 
 
@@ -68,7 +70,7 @@ def test_concurrent_requests_across_loops_share_the_call() -> None:
     out: list[dict] = []
 
     def hit() -> None:
-        out.append(TestClient(app).get("/api/summaries").json()["results"]["aa"])
+        out.append(auth_client(app).get("/api/summaries").json()["results"]["aa"])
 
     threads = [threading.Thread(target=hit) for _ in range(8)]
     for t in threads:
@@ -81,7 +83,7 @@ def test_concurrent_requests_across_loops_share_the_call() -> None:
 
 def test_sequential_requests_each_call_the_plugin() -> None:
     calls: list[int] = []
-    client = TestClient(create_app([FakePlugin("aa", handler=_slow(0.05, calls))]))
+    client = auth_client(create_app([FakePlugin("aa", handler=_slow(0.05, calls))]))
     for _ in range(3):
         assert client.get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
     assert len(calls) == 3
@@ -95,7 +97,9 @@ def test_request_for_another_range_runs_its_own_call() -> None:
 
     async def run() -> list[httpx.Response]:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t", headers=auth_headers()
+        ) as client:
             return await asyncio.gather(
                 client.get("/api/summaries"),
                 client.get("/api/summaries", params=week),
@@ -127,7 +131,9 @@ def test_failure_of_another_ranges_call_does_not_fail_ours() -> None:
 
     async def run() -> list[httpx.Response]:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t", headers=auth_headers()
+        ) as client:
             return await asyncio.gather(
                 client.get("/api/summaries"), client.get("/api/summaries", params=week)
             )
@@ -172,7 +178,9 @@ def test_joiner_of_a_hung_call_times_out_at_its_deadline(
 
     async def staggered() -> tuple[list[str], float]:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t", headers=auth_headers()
+        ) as client:
             first = asyncio.create_task(client.get("/api/summaries"))
             await asyncio.sleep(0.2)
             started = time.monotonic()
@@ -214,7 +222,9 @@ def _ranges(n: int) -> list[dict[str, str]]:
 
 async def _get_ranges(app, params: list[dict[str, str]]) -> list[str]:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://t", headers=auth_headers()
+    ) as client:
         responses = await asyncio.gather(*(client.get("/api/summaries", params=p) for p in params))
     results = [r.json()["results"]["aa"] for r in responses]
     return [r["status"] if r["status"] == "ok" else r["kind"] for r in results]
@@ -250,7 +260,7 @@ def test_many_ranges_of_a_quick_plugin_are_all_ok() -> None:
 
 def _two_hung_ranges(app, gate: threading.Event) -> list[threading.Thread]:
     def hit(params: dict[str, str]) -> None:
-        TestClient(app).get("/api/summaries", params=params)
+        auth_client(app).get("/api/summaries", params=params)
 
     threads = [threading.Thread(target=hit, args=(p,), daemon=True) for p in _ranges(2)]
     for t in threads:
@@ -274,7 +284,7 @@ def test_default_range_is_not_held_up_by_other_ranges(
     app = create_app([FakePlugin("aa", handler=hang_unless_default)])
     _two_hung_ranges(app, gate)
     started = time.monotonic()
-    assert TestClient(app).get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
+    assert auth_client(app).get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
     assert time.monotonic() - started < 0.3
 
 
@@ -290,7 +300,7 @@ def test_held_default_call_does_not_use_up_a_slot_of_the_others(
 
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 1.0)
     app = create_app([FakePlugin("aa", handler=hang_default)])
-    held = threading.Thread(target=lambda: TestClient(app).get("/api/summaries"), daemon=True)
+    held = threading.Thread(target=lambda: auth_client(app).get("/api/summaries"), daemon=True)
     held.start()
     try:
         assert _until(lambda: plugin_routes.DEFAULT_RANGE in plugin_routes._inflight.get("aa", {}))
@@ -314,7 +324,7 @@ def test_range_over_the_cap_is_busy_at_its_deadline(
     _two_hung_ranges(app, gate)
     third = {"start": "2026-03-01T00:00:00Z", "end": "2026-04-01T00:00:00Z"}
     started = time.monotonic()
-    result = TestClient(app).get("/api/summaries", params=third).json()["results"]["aa"]
+    result = auth_client(app).get("/api/summaries", params=third).json()["results"]["aa"]
     elapsed = time.monotonic() - started
     assert result["kind"] == "busy"
     assert 0.45 < elapsed < 0.9
@@ -326,7 +336,9 @@ def test_cancelled_waiter_does_not_cancel_the_shared_call() -> None:
 
     async def run() -> dict:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t", headers=auth_headers()
+        ) as client:
             first = asyncio.create_task(client.get("/api/summaries"))
             second = asyncio.create_task(client.get("/api/summaries"))
             await asyncio.sleep(0.1)

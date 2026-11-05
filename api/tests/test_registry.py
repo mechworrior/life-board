@@ -1,5 +1,4 @@
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import Column, Integer, MetaData, Table
 from sqlmodel import SQLModel
 
@@ -12,6 +11,7 @@ from lifeboard.core.registry import (
     validate_plugins,
 )
 from lifeboard.main import create_app
+from tests.clients import auth_client
 from tests.fakes import FakePlugin
 
 
@@ -20,7 +20,7 @@ def stub_table(name: str) -> type:
 
 
 def test_plugin_router_mounted_under_prefix() -> None:
-    client = TestClient(create_app([FakePlugin("fake")]))
+    client = auth_client(create_app([FakePlugin("fake")]))
     response = client.get("/api/fake/ping")
     assert response.status_code == 200
     assert response.json() == {"pong": "fake"}
@@ -72,7 +72,17 @@ def test_real_registry_is_valid() -> None:
 
 
 def test_reserved_ids_cover_core_and_internal_names() -> None:
-    assert {"plugins", "summaries", "health", "sync", "auth", "alembic", "sqlite"} <= RESERVED_IDS
+    assert {
+        "plugins",
+        "summaries",
+        "health",
+        "sync",
+        "auth",
+        "core",
+        "mcp",
+        "alembic",
+        "sqlite",
+    } <= RESERVED_IDS
 
 
 def test_every_core_api_route_is_reserved() -> None:
@@ -142,3 +152,34 @@ def test_create_app_rejects_unlisted_table_with_plugin_prefix() -> None:
             create_app([FakePlugin("fake")])
     finally:
         SQLModel.metadata.remove(table)
+
+
+CORE_AUTH_TABLES = {
+    "core_credential",
+    "core_owner",
+    "core_session",
+    "core_setup_token",
+    "core_used_flow",
+}
+
+
+def test_auth_tables_are_core_owned() -> None:
+    assert CORE_AUTH_TABLES <= registry_module.CORE_TABLES
+    assert set(SQLModel.metadata.tables) >= CORE_AUTH_TABLES
+
+
+def test_every_core_prefixed_metadata_table_is_core_owned() -> None:
+    core = {name for name in SQLModel.metadata.tables if name.startswith("core_")}
+    assert core == registry_module.CORE_TABLES
+
+
+def test_global_metadata_with_auth_models_is_valid() -> None:
+    validate_metadata(SQLModel.metadata, PLUGINS)
+    create_app()
+
+
+def test_plugin_cannot_claim_a_core_table() -> None:
+    with pytest.raises(PluginRegistryError, match="reserved"):
+        validate_plugins([FakePlugin("core", tables=[stub_table("core_session")])])
+    with pytest.raises(PluginRegistryError, match="core_session"):
+        validate_plugins([FakePlugin("fake", tables=[stub_table("core_session")])])

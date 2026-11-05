@@ -3,9 +3,14 @@ from pathlib import Path
 
 import pytest
 
+import lifeboard.core.auth_models  # noqa: F401
 from lifeboard.core import plugin_routes
 from lifeboard.core.db import get_engine, get_summary_engine
 from lifeboard.core.settings import get_settings
+from tests.clients import create_tables
+
+TEST_SESSION_SECRET = "session-secret-abcdefghijklmnopqrstuvwxyz"
+TEST_MCP_TOKEN = "mcp-token-0123456789ZYXWVUTSRQPONMLKJ"
 
 
 def _clear_caches() -> None:
@@ -17,8 +22,15 @@ def _clear_caches() -> None:
 @pytest.fixture(autouse=True)
 def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SESSION_SECRET", TEST_SESSION_SECRET)
+    monkeypatch.setenv("MCP_TOKEN", TEST_MCP_TOKEN)
     _clear_caches()
     plugin_routes.reset_inflight()
     yield tmp_path
     plugin_routes.reset_inflight()
     _clear_caches()
+
+
+@pytest.fixture
+def tables() -> None:
+    create_tables()

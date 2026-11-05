@@ -28,6 +28,7 @@ from lifeboard.core.db import get_engine, get_summary_engine
 from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
 from lifeboard.core.settings import get_settings
 from lifeboard.main import create_app
+from tests.clients import auth_client, auth_headers, without_auth
 from tests.fakes import FakePlugin
 
 API_DIR = Path(__file__).resolve().parent.parent
@@ -50,7 +51,7 @@ def _until(check, timeout: float = 3.0) -> bool:
 
 
 def _result(plugin: FakePlugin) -> dict:
-    return TestClient(create_app([plugin])).get("/api/summaries").json()["results"][plugin.id]
+    return auth_client(create_app([plugin])).get("/api/summaries").json()["results"][plugin.id]
 
 
 # U2: output is validated and serialised on the worker thread, under the deadline.
@@ -66,7 +67,7 @@ def test_computed_field_base_exception_is_invalid() -> None:
     async def bomb(_: DateRange) -> Summary:
         return Summary(metrics={"x": Bomb()})
 
-    client = TestClient(create_app([FakePlugin("good"), FakePlugin("bad", handler=bomb)]))
+    client = auth_client(create_app([FakePlugin("good"), FakePlugin("bad", handler=bomb)]))
     for _ in range(2):
         response = client.get("/api/summaries")
         assert response.status_code == 200
@@ -180,6 +181,7 @@ def test_huge_decimal_is_invalid_without_building_the_int(
     assert result["kind"] == "invalid"
     assert time.monotonic() - started < 0.5
     # The size guard raised, not decimal.Overflow from abs().
+    assert _until(lambda: len(caplog.records) == 1)
     [record] = caplog.records
     assert ": ValueError" in record.getMessage()
     assert "Overflow" not in record.getMessage()
@@ -233,7 +235,7 @@ def test_sync_summary_is_failed() -> None:
 
 
 def test_thread_start_failure_is_failed_and_not_busy(monkeypatch: pytest.MonkeyPatch) -> None:
-    client = TestClient(create_app([FakePlugin("aa")]))
+    client = auth_client(create_app([FakePlugin("aa")]))
     start = threading.Thread.start
 
     def refuse(self: threading.Thread) -> None:
@@ -435,7 +437,11 @@ def test_database_replaced_at_runtime_is_switched_back_to_wal(data_dir: Path) ->
     async def mode(ctx: Ctx) -> Summary:
         return Summary(metrics={"mode": ctx.session.execute(text("PRAGMA journal_mode")).scalar()})
 
-    assert _result(FakePlugin("aa", ctx_handler=mode))["summary"]["metrics"] == {"mode": "wal"}
+    # No AuthMiddleware: its session lookup would open a main-engine connection (switching the
+    # file to WAL) before the summary engine is tested, and the restored file has no auth tables.
+    app = without_auth(create_app([FakePlugin("aa", ctx_handler=mode)]))
+    result = TestClient(app).get("/api/summaries").json()["results"]["aa"]
+    assert result["summary"]["metrics"] == {"mode": "wal"}
 
     _restore_delete_mode_copy(data_dir)
     with get_engine().connect() as conn:
@@ -581,7 +587,9 @@ def test_late_failure_leaves_no_unretrieved_future(monkeypatch: pytest.MonkeyPat
             lambda _loop, context: reported.append(context["message"])
         )
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t", headers=auth_headers()
+        ) as client:
             kind = (await client.get("/api/summaries")).json()["results"]["aa"]["kind"]
         while "aa" in plugin_routes._inflight:
             await asyncio.sleep(0.01)

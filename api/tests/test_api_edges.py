@@ -4,20 +4,26 @@ import pytest
 from fastapi.testclient import TestClient
 
 import lifeboard.main as main
+from tests.clients import anon_client, auth_client, auth_headers
+from tests.fakes import serve_spa
 
 BROWSER = {"Accept": "text/html,application/xhtml+xml"}
 
 
-@pytest.fixture(params=["spa", "no-spa"])
-def client(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def _app(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     if request.param == "spa":
         static = tmp_path / "static"
         static.mkdir()
         (static / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
-        monkeypatch.setattr(main, "STATIC_DIR", static)
+        serve_spa(monkeypatch, static)
     else:
-        monkeypatch.setattr(main, "STATIC_DIR", tmp_path / "missing")
-    return TestClient(main.create_app())
+        serve_spa(monkeypatch, None)
+    return main.create_app()
+
+
+@pytest.fixture(params=["spa", "no-spa"])
+def client(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    return auth_client(_app(request, tmp_path, monkeypatch))
 
 
 @pytest.mark.parametrize(
@@ -27,8 +33,8 @@ def client(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.M
 )
 @pytest.mark.parametrize("headers", [BROWSER, {}, {"Accept": "*/*"}])
 def test_unknown_api_path_is_json_404(client: TestClient, path: str, headers: dict) -> None:
-    # Absolute URL, or httpx reads "//api/nope" as host "api".
-    response = client.get(f"http://testserver{path}", headers=headers)
+    # Absolute URL, or httpx reads "//api/nope" as host "api". https: the cookie is Secure.
+    response = client.get(f"https://testserver{path}", headers=headers)
     assert response.status_code == 404
     assert response.json() == {"detail": "Not Found"}
 
@@ -90,10 +96,67 @@ def test_trailing_slash_redirect_keeps_https_behind_proxy(client: TestClient) ->
     proxied = TestClient(
         ProxyHeadersMiddleware(client.app, trusted_hosts="*"), follow_redirects=False
     )
-    headers = {"Host": "board.example", "X-Forwarded-Proto": "https"}
+    headers = {"Host": "board.example", "X-Forwarded-Proto": "https", **auth_headers()}
     response = proxied.get("/api/plugins/", headers=headers)
     assert response.status_code == 307
     assert response.headers["location"] == "https://board.example/api/plugins"
+
+
+@pytest.fixture(params=["spa", "no-spa"])
+def anon(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    return anon_client(_app(request, tmp_path, monkeypatch))
+
+
+# AuthMiddleware wraps ApiHttpMiddleware: anonymous callers learn nothing about which /api
+# routes or methods exist.
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api", "/api/", "/api/nope", "/api/dummy/nope", "/api/plugins/x"]
+    + ["/API/plugins", "/API/nope", "/Api", "//api/plugins", "//api/nope", "///api"],
+)
+@pytest.mark.parametrize("headers", [BROWSER, {}])
+def test_anonymous_unknown_api_path_is_401(anon: TestClient, path: str, headers: dict) -> None:
+    response = anon.get(f"https://testserver{path}", headers=headers)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Not authenticated"}
+
+
+@pytest.mark.parametrize("path", ["/api/summaries", "/api/dummy/hello", "/api/plugins"])
+def test_anonymous_wrong_method_is_401(anon: TestClient, path: str) -> None:
+    for method in ("POST", "PUT", "DELETE"):
+        response = anon.request(method, path, headers={"X-Lifeboard-CSRF": "1"})
+        assert response.status_code == 401, (method, path)
+        assert "allow" not in response.headers
+
+
+def test_anonymous_head_is_401(anon: TestClient) -> None:
+    assert anon.head("/api/plugins").status_code == 401
+    assert anon.head("/api/nope").status_code == 401
+
+
+def test_authenticated_unknown_path_is_json_404(client: TestClient) -> None:
+    response = client.get("/api/nope")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}
+
+
+def test_authenticated_wrong_method_is_405(client: TestClient) -> None:
+    response = client.put("/api/plugins")
+    assert response.status_code == 405
+    assert {"GET", "HEAD"} <= {m.strip() for m in response.headers["allow"].split(",")}
+
+
+def test_auth_middleware_is_outermost() -> None:
+    from lifeboard.core.api_http import ApiHttpMiddleware
+    from lifeboard.core.auth import AuthMiddleware
+    from lifeboard.core.framing import FramingMiddleware
+    from lifeboard.core.json_body import JsonBodyMiddleware
+
+    # Starlette runs user_middleware in list order: the first entry is the outermost.
+    classes = [m.cls for m in main.create_app().user_middleware]
+    assert classes == [FramingMiddleware, AuthMiddleware, JsonBodyMiddleware, ApiHttpMiddleware]
 
 
 def test_head_on_streamed_get_ends_response_once() -> None:

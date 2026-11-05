@@ -14,11 +14,28 @@ PLUGINS: list[ServerPlugin] = [
 _SLUG = re.compile(r"^[a-z][a-z0-9]*$")
 
 
-# Ids the core owns under /api, plus names of internal tables (alembic_version, sqlite_sequence).
-RESERVED_IDS = {"plugins", "summaries", "health", "sync", "auth", "alembic", "sqlite"}
+# Ids the core owns under /api (auth, core, mcp included), plus names of internal tables
+# (alembic_version, sqlite_sequence).
+RESERVED_IDS = {
+    "plugins",
+    "summaries",
+    "health",
+    "sync",
+    "auth",
+    "core",
+    "mcp",
+    "alembic",
+    "sqlite",
+}
 
-# Core-owned tables allowed outside any plugin prefix.
-CORE_TABLES: set[str] = set()
+# Core-owned tables allowed outside any plugin prefix (core/auth_models.py).
+CORE_TABLES: set[str] = {
+    "core_credential",
+    "core_owner",
+    "core_session",
+    "core_setup_token",
+    "core_used_flow",
+}
 
 
 class PluginRegistryError(ValueError):
