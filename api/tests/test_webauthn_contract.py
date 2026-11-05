@@ -233,3 +233,31 @@ def test_authentication_rejects_malformed_input(impl: Impl, response: dict[str, 
             public_key=registered.public_key,
             current_sign_count=registered.sign_count,
         )
+
+
+def test_registration_keeps_known_transports_and_the_sign_count(impl: Impl) -> None:
+    transports = ("usb", "bogus", "internal")
+    verified, _ = _register(impl, impl.authenticator(), transports=transports, sign_count=5)
+    assert verified.transports == ["usb", "internal"]
+    assert verified.sign_count == 5
+
+
+@pytest.mark.parametrize("backed_up", [True, False])
+def test_authentication_reports_the_current_backup_state(impl: Impl, backed_up: bool) -> None:
+    registered, _ = _register(impl, impl.authenticator(backed_up=not backed_up))
+    handle, challenge = b"h" * 32, secrets.token_bytes(32)
+    raw = impl.authenticator(backed_up=backed_up).authenticate(
+        challenge=b64url(challenge), origin=ORIGIN, rp_id=RP_ID, user_handle=handle, sign_count=1
+    )
+    verified = impl.verifier().verify_authentication(
+        AuthenticationResponseJSON.model_validate(raw),
+        expected_challenge=challenge,
+        expected_origin=ORIGIN,
+        expected_rp_id=RP_ID,
+        require_user_verification=True,
+        expected_user_handle=handle,
+        public_key=registered.public_key,
+        current_sign_count=registered.sign_count,
+    )
+    assert verified.credential_backed_up is backed_up
+    assert verified.credential_device_type == ("multi_device" if backed_up else "single_device")

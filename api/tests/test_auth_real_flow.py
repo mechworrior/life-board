@@ -7,8 +7,10 @@ import cbor2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
+from sqlmodel import Session, select
 
 from lifeboard.core.auth import CSRF_HEADER, b64url
+from lifeboard.core.auth_models import CoreCredential
 from lifeboard.core.db import get_engine
 from lifeboard.core.webauthn import get_webauthn
 from lifeboard.main import create_app
@@ -212,3 +214,37 @@ def test_a_1023_byte_credential_id_registers_and_logs_in(client: TestClient) -> 
     assert finish.status_code == 200, finish.text
     client.post("/api/auth/logout")
     assert login(client, passkey, handle, 1).status_code == 200
+
+
+def _stored() -> CoreCredential:
+    with Session(get_engine()) as db:
+        return db.exec(select(CoreCredential)).one()
+
+
+def test_registration_stores_known_transports_and_the_sign_count(client: TestClient) -> None:
+    passkey = SoftAuthenticator()
+    finish, handle = register(
+        client, passkey, setup_token(), transports=("usb", "bogus"), sign_count=5
+    )
+    assert finish.status_code == 200, finish.text
+    assert _stored().sign_count == 5
+    begin = client.post("/api/auth/register/begin", json={"setupToken": setup_token()})
+    assert begin.json()["options"]["excludeCredentials"] == [
+        {"id": passkey.id, "type": "public-key", "transports": ["usb"]}
+    ]
+    client.post("/api/auth/logout")
+    assert login(client, passkey, handle, 5).status_code == 401
+    assert login(client, passkey, handle, 6).status_code == 200
+
+
+def test_login_refreshes_the_backup_state(client: TestClient) -> None:
+    _, handle = register(client, SoftAuthenticator(backed_up=False), setup_token())
+    assert (_stored().credential_backed_up, _stored().credential_device_type) == (
+        False,
+        "single_device",
+    )
+    assert login(client, SoftAuthenticator(backed_up=True), handle, 1).status_code == 200
+    assert (_stored().credential_backed_up, _stored().credential_device_type) == (
+        True,
+        "multi_device",
+    )

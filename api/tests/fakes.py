@@ -167,6 +167,7 @@ class FakeAuthenticator:
         alg: int | None = None,
         raw_id: str | None = None,
         cross_origin: bool = False,
+        sign_count: int = 0,
     ) -> dict[str, Any]:
         client_data = {
             "type": client_data_type,
@@ -174,7 +175,7 @@ class FakeAuthenticator:
             "origin": origin,
             "marker": TEST_MARKER,
         } | ({"crossOrigin": True} if cross_origin else {})
-        auth_data = self._auth_data(rp_id, user_verified, 0, user_present) | {
+        auth_data = self._auth_data(rp_id, user_verified, sign_count, user_present) | {
             "aaguid": FAKE_AAGUID,
             "alg": self.alg if alg is None else alg,
             "publicKey": b64url(self.key),

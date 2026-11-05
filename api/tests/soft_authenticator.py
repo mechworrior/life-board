@@ -86,12 +86,13 @@ class SoftAuthenticator:
         att_stmt: dict[str, Any] | None = None,
         cose_key: bytes | None = None,
         cross_origin: bool = False,
+        sign_count: int = 0,
     ) -> dict[str, Any]:
         """fmt, att_stmt and cose_key (real verifier only) override the attestation."""
         if cose_key is None:
             cose_key = self._cose_key(self.alg if alg is None else alg)
         attested = SOFT_AAGUID + struct.pack(">H", len(self.raw_id)) + self.raw_id + cose_key
-        auth_data = self._auth_data(rp_id, user_present, user_verified, 0, AT) + attested
+        auth_data = self._auth_data(rp_id, user_present, user_verified, sign_count, AT) + attested
         attestation = cbor2.dumps({"fmt": fmt, "attStmt": att_stmt or {}, "authData": auth_data})
         return {
             "id": self.id,
