@@ -1,0 +1,134 @@
+"""The auth routes end to end with the real verifier (no get_webauthn override) and a software
+passkey producing real attestations and signatures."""
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from lifeboard.core.auth import CSRF_HEADER, b64url
+from lifeboard.core.webauthn import get_webauthn
+from lifeboard.main import create_app
+from tests.clients import anon_client
+from tests.fakes import b64url_decode
+from tests.soft_authenticator import EDDSA, SoftAuthenticator
+from tests.test_auth_routes import FAILED, ORIGIN, RP_ID, _credential_ids, setup_token
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("PUBLIC_URL", ORIGIN)
+    app = create_app()
+    assert get_webauthn not in app.dependency_overrides
+    client = anon_client(app)
+    client.headers[CSRF_HEADER] = "1"
+    return client
+
+
+def register(client: TestClient, passkey: SoftAuthenticator, token: str) -> tuple[Any, bytes]:
+    """Finish a registration; returns the response and the user handle the passkey stores."""
+    begin = client.post("/api/auth/register/begin", json={"setupToken": token})
+    assert begin.status_code == 200, begin.text
+    body = begin.json()
+    options = body["options"]
+    credential = passkey.register(
+        challenge=options["challenge"], origin=ORIGIN, rp_id=options["rp"]["id"]
+    )
+    finish = client.post(
+        "/api/auth/register/finish",
+        json={"flowId": body["flowId"], "setupToken": token, "credential": credential},
+    )
+    return finish, b64url_decode(options["user"]["id"])
+
+
+def login(client: TestClient, passkey: SoftAuthenticator, handle: bytes, sign_count: int) -> Any:
+    begin = client.post("/api/auth/login/begin")
+    assert begin.status_code == 200, begin.text
+    body = begin.json()
+    credential = passkey.authenticate(
+        challenge=body["options"]["challenge"],
+        origin=ORIGIN,
+        rp_id=body["options"]["rpId"],
+        user_handle=handle,
+        sign_count=sign_count,
+    )
+    return client.post(
+        "/api/auth/login/finish", json={"flowId": body["flowId"], "credential": credential}
+    )
+
+
+def test_register_logout_login(client: TestClient) -> None:
+    passkey = SoftAuthenticator()
+    finish, handle = register(client, passkey, setup_token())
+    assert finish.status_code == 200, finish.text
+    assert set(finish.json()) == {"expiresAt"}
+    assert _credential_ids() == [passkey.id]
+    assert client.get("/api/auth/me").status_code == 200
+
+    assert client.post("/api/auth/logout").status_code == 204
+    assert client.get("/api/auth/me").status_code == 401
+
+    response = login(client, passkey, handle, 1)
+    assert response.status_code == 200, response.text
+    assert set(response.json()) == {"expiresAt"}
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_login_failures_are_401(client: TestClient) -> None:
+    passkey = SoftAuthenticator()
+    _, handle = register(client, passkey, setup_token())
+    assert login(client, passkey, handle, 3).status_code == 200
+    client.post("/api/auth/logout")
+    for response in (
+        login(client, passkey, handle, 3),  # counter did not increase
+        login(client, passkey, b"o" * 32, 4),  # another user's handle
+        login(client, SoftAuthenticator(alg=EDDSA), handle, 4),  # same id, another key
+    ):
+        assert response.status_code == 401
+        assert response.json() == FAILED
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_register_refuses_an_algorithm_not_offered(client: TestClient) -> None:
+    finish, _ = register(client, SoftAuthenticator(alg=EDDSA), setup_token())
+    assert finish.status_code == 401
+    assert finish.json() == FAILED
+    assert _credential_ids() == []
+
+
+def test_garbage_credential_is_401_not_500(client: TestClient) -> None:
+    token = setup_token()
+    body = client.post("/api/auth/register/begin", json={"setupToken": token}).json()
+    credential = SoftAuthenticator().register(
+        challenge=body["options"]["challenge"], origin=ORIGIN, rp_id=RP_ID
+    )
+    credential["response"]["attestationObject"] = b64url(b"\xff\xff\xff")
+    finish = client.post(
+        "/api/auth/register/finish",
+        json={"flowId": body["flowId"], "setupToken": token, "credential": credential},
+    )
+    assert finish.status_code == 401
+    assert finish.json() == FAILED
+
+
+def test_reset_token_recovers_from_a_stolen_passkey(client: TestClient) -> None:
+    lost, stolen, new = (SoftAuthenticator(f"cred-{n}") for n in "abc")
+    _, handle = register(client, lost, setup_token())
+    assert register(client, stolen, setup_token())[0].status_code == 200
+    assert sorted(_credential_ids()) == sorted([lost.id, stolen.id])
+
+    thief = anon_client(client.app)  # type: ignore[arg-type]
+    thief.headers[CSRF_HEADER] = "1"
+    assert login(thief, stolen, handle, 1).status_code == 200
+
+    finish, new_handle = register(client, new, setup_token(reset_passkeys=True))
+    assert finish.status_code == 200, finish.text
+    assert new_handle == handle
+    assert _credential_ids() == [new.id]
+    assert thief.get("/api/auth/me").status_code == 401
+    assert login(thief, stolen, handle, 2).status_code == 401
+    assert login(client, lost, handle, 1).status_code == 401
+
+    client.post("/api/auth/logout")
+    assert login(client, new, handle, 1).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200
