@@ -27,8 +27,6 @@ class ConfigError(RuntimeError):
 
 
 _DEFAULT_PORTS = {"https": 443, "http": 80}
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-_LOOPBACK_IPS = frozenset({"127.0.0.1", "::1"})
 
 
 def redact_url(url: str) -> str:
@@ -106,15 +104,18 @@ def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
         host = hostname.encode("idna").decode("ascii").lower()
     except UnicodeError as e:
         raise ConfigError(f"PUBLIC_URL {shown!r} has an invalid host or port.") from e
-    if _is_ip(host) and host not in _LOOPBACK_IPS:
+    if _is_ip(host):
         raise ConfigError(
-            f"PUBLIC_URL {shown!r} must use a domain name; passkeys never work on an IP address "
-            "(only 127.0.0.1 and [::1] are allowed, for local development)."
+            f"PUBLIC_URL {shown!r} must use a domain name; WebAuthn forbids an IP address as the "
+            "relying party, loopback included. For local development use localhost, e.g. "
+            "http://localhost:8000."
         )
-    if not ((scheme == "https" and host) or (scheme == "http" and host in _LOOPBACK_HOSTS)):
+    if host.endswith("."):
+        # Browsers keep the dot in the origin, and the rp id would then never match it.
+        raise ConfigError(f"PUBLIC_URL {shown!r} must not end its host with a trailing dot.")
+    if not ((scheme == "https" and host) or (scheme == "http" and host == "localhost")):
         raise ConfigError(
-            f"PUBLIC_URL {shown!r} must be https://<host>, or http:// only for localhost, "
-            "127.0.0.1 or [::1]."
+            f"PUBLIC_URL {shown!r} must be https://<host>, or http:// only for localhost."
         )
     return scheme, host, None if port == _DEFAULT_PORTS[scheme] else port
 

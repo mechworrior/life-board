@@ -183,15 +183,11 @@ def test_printable_ascii_bounds_are_accepted() -> None:
         ("https://localhost:443", "https://localhost", "localhost"),
         ("HTTPS://LifeBoard.Example.COM", "https://lifeboard.example.com", "lifeboard.example.com"),
         ("https://xn--bcher-kva.example", "https://xn--bcher-kva.example", "xn--bcher-kva.example"),
-        ("https://127.0.0.1:8443", "https://127.0.0.1:8443", "127.0.0.1"),
-        ("https://[::1]", "https://[::1]", "::1"),
         ("http://localhost", "http://localhost", "localhost"),
         ("https://life.example.com", "https://life.example.com", "life.example.com"),
         ("https://host:8443/some/path?q", "https://host:8443", "host"),
         ("https://host/#frag", "https://host", "host"),
         ("http://localhost:8300", "http://localhost:8300", "localhost"),
-        ("http://127.0.0.1:80", "http://127.0.0.1", "127.0.0.1"),
-        ("http://[::1]:8300", "http://[::1]:8300", "::1"),
         ("  https://localhost  ", "https://localhost", "localhost"),
     ],
 )
@@ -245,6 +241,33 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
 )
 def test_bad_public_url_is_refused(public_url: str) -> None:
     with pytest.raises(ConfigError, match="PUBLIC_URL"):
+        require_config(Settings(public_url=public_url))
+
+
+@pytest.mark.parametrize(
+    "public_url",
+    [
+        "https://127.0.0.1",
+        "https://127.0.0.1:8443",
+        "http://127.0.0.1:80",
+        "https://[::1]",
+        "https://[::1]:8443",
+        "http://[::1]:8300",
+        "https://10.0.0.5",
+    ],
+)
+def test_ip_public_url_is_refused_in_favour_of_localhost(public_url: str) -> None:
+    # WebAuthn forbids an IP address as the rp id, loopback included.
+    with pytest.raises(ConfigError, match=r"PUBLIC_URL.*IP address.*localhost"):
+        require_config(Settings(public_url=public_url))
+
+
+@pytest.mark.parametrize(
+    "public_url",
+    ["https://example.com.", "https://example.com.:8443", "http://localhost.", "https://a.b./x"],
+)
+def test_trailing_dot_host_is_refused(public_url: str) -> None:
+    with pytest.raises(ConfigError, match=r"PUBLIC_URL.*trailing dot"):
         require_config(Settings(public_url=public_url))
 
 
