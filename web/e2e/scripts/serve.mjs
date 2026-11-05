@@ -2,7 +2,17 @@
 // migrate the run's temp database, then run uvicorn in the foreground. Plain Node, so it runs
 // the same in Git Bash on Windows and on Linux CI.
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { uvCommand } from "../uv.mjs";
 
@@ -26,11 +36,56 @@ function run(command, cwd) {
   }
 }
 
+// Concurrent runs (another E2E_PORT) share web/shell/dist and api/lifeboard/static: take a lock
+// around build + copy, and leave the static folder alone when it already matches the build, so
+// a server that is already running never sees it emptied.
+const lockDir = path.join(tmpdir(), "lifeboard-build.lock");
+function acquireLock() {
+  for (;;) {
+    try {
+      mkdirSync(lockDir);
+      return;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      // A crashed run's lock: older than any build.
+      try {
+        if (Date.now() - statSync(lockDir).mtimeMs > 10 * 60_000)
+          rmSync(lockDir, { recursive: true, force: true });
+      } catch {}
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  }
+}
+function releaseLock() {
+  rmSync(lockDir, { recursive: true, force: true });
+}
+
+function treeHash(dir) {
+  const hash = createHash("sha256");
+  const walk = (current) => {
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort(
+      (a, b) => a.name.localeCompare(b.name),
+    )) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else hash.update(path.relative(dir, full)).update(readFileSync(full));
+    }
+  };
+  walk(dir);
+  return hash.digest("hex");
+}
+
+acquireLock();
+process.on("exit", releaseLock);
 run({ cmd: pnpm, args: ["--filter", "@lifeboard/shell", "build"] }, web);
 // main.py serves lifeboard/static when it exists (gitignored; the Docker build fills it too).
 const staticDir = path.join(api, "lifeboard", "static");
-rmSync(staticDir, { recursive: true, force: true });
-cpSync(path.join(web, "shell", "dist"), staticDir, { recursive: true });
+const distDir = path.join(web, "shell", "dist");
+if (!existsSync(staticDir) || treeHash(staticDir) !== treeHash(distDir)) {
+  rmSync(staticDir, { recursive: true, force: true });
+  cpSync(distDir, staticDir, { recursive: true });
+}
+releaseLock();
 run(uvCommand(["run", "alembic", "upgrade", "head"]), api);
 
 const serve = uvCommand([

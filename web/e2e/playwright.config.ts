@@ -1,5 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
-import { BASE_URL, DATA_DIR, MCP_TOKEN, PORT, SESSION_SECRET } from "./env";
+import {
+  BASE_URL,
+  DATA_DIR,
+  HEALTH_URL,
+  MCP_TOKEN,
+  PORT,
+  SESSION_SECRET,
+} from "./env";
 
 export default defineConfig({
   testDir: "./tests",
@@ -7,8 +14,14 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
-  reporter: [["list"], ["html", { open: "never" }]],
+  // Per-port output folders, so two runs on different E2E_PORTs never clear each other's files.
+  outputDir: `test-results/${PORT}`,
+  reporter: [
+    ["list"],
+    ["html", { open: "never", outputFolder: `playwright-report/${PORT}` }],
+  ],
   globalSetup: "./global-setup.ts",
+  globalTeardown: "./global-teardown.ts",
   use: {
     baseURL: BASE_URL,
     trace: "retain-on-failure",
@@ -17,7 +30,7 @@ export default defineConfig({
   webServer: {
     // Builds the SPA, migrates the temp database, then runs uvicorn serving API and SPA.
     command: "node scripts/serve.mjs",
-    url: `http://127.0.0.1:${PORT}/api/health`,
+    url: HEALTH_URL,
     // Always a fresh server on the run's temp DATA_DIR, never one left running.
     reuseExistingServer: false,
     timeout: 240_000,

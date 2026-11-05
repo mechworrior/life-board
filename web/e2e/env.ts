@@ -2,12 +2,14 @@
 // one throwaway database and one pair of secrets per run.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { uvCommand } from "./uv.mjs";
 
-export const PORT = 8300;
+// E2E_PORT lets two runs share a machine; every URL below derives from it.
+export const PORT = Number(process.env.E2E_PORT ?? 8300);
+export const HEALTH_URL = `http://127.0.0.1:${PORT}/api/health`;
 // PUBLIC_URL: passkeys are bound to this origin, so the browser must use exactly it.
 export const BASE_URL = `http://localhost:${PORT}`;
 export const API_DIR = path.resolve(import.meta.dirname, "../../api");
@@ -33,13 +35,31 @@ function once(name: string, make: () => string): string {
   return process.env[name];
 }
 
+// Folders of runs killed before teardown pile up; drop only ones old enough that no run can still
+// be using them (a concurrent run's folder is minutes old).
+const STALE_MS = 6 * 60 * 60 * 1000;
+
 function freshDataDir(): string {
-  // Remove earlier runs' databases (the server may still hold them open when teardown runs).
   for (const name of readdirSync(tmpdir())) {
-    if (name.startsWith(PREFIX))
-      rmSync(path.join(tmpdir(), name), { recursive: true, force: true });
+    if (!name.startsWith(PREFIX)) continue;
+    const dir = path.join(tmpdir(), name);
+    try {
+      if (Date.now() - statSync(dir).mtimeMs > STALE_MS)
+        rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Gone or busy: someone else's, leave it.
+    }
   }
   return mkdtempSync(path.join(tmpdir(), PREFIX));
+}
+
+/** Best-effort removal of this run's folder; the server may still hold the database (EBUSY). */
+export function removeDataDir() {
+  try {
+    rmSync(DATA_DIR, { recursive: true, force: true });
+  } catch {
+    // The next run's prune collects it once it is old enough.
+  }
 }
 
 export const DATA_DIR = once("LIFEBOARD_E2E_DATA_DIR", freshDataDir);
