@@ -24,7 +24,7 @@ lucide-react, Vitest, Biome, pnpm 12 workspace. Root rules: `../AGENTS.md`.
 
 ## API client
 
-`api-client/` is generated (`openapi.json`, `src/schema.d.ts`); never edit by hand, run `make api-client`.
+`api-client/` is generated (`api-client/openapi.json`, `api-client/src/schema.d.ts`); never edit by hand, run `make api-client`.
 A hook blocks hand edits and CI fails when stale. Import types and the client from `@lifeboard/api-client`.
 
 ## Tests

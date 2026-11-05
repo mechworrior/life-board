@@ -105,7 +105,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Design:** the plan's "Library plugin design (M3)" section.
 - **Needs:** M1 for registration and all web work. The backend slice doesn't need it and can start now on `m3-library-api`.
 - **Done when:** an item added on the phone shows up on the desktop, and search finds it.
-- **Before merge:** its migration `1bf00b6d6409` branches off `25fe0203a888` and must be re-pointed onto `17d9e7cda4f4` (M2's head). CI's migrations job fails otherwise.
+- **Before merge:** M3 must add its migration's line to `api/migrations/released.txt` (`make release-migrations`) and bump `SCHEMA_HEAD`.
 
 ### M4 — Offline queue + sync
 - **Goal:** logging works with no signal.
@@ -138,7 +138,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 
 ### M8 — Launch on AWS
 - **In:**
-  - `deploy/aws/` with infrastructure as code: one t4g.micro in Tokyo, port 443 only, Session Manager instead of SSH, an IAM role for the backup bucket.
+  - A new `aws` folder under `deploy/` with infrastructure as code: one t4g.micro in Tokyo, port 443 only, Session Manager instead of SSH, an IAM role for the backup bucket.
   - A budget alert and CloudWatch alarms.
 - **Needs:** M2 and M6 at minimum; ideally M0 to M7.
 - **Done when:** it's live over HTTPS and added as a custom connector in mobile Claude.
@@ -149,7 +149,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Email:** one inbox across personal accounts only (no work email), unread and needs-reply counts, `summary()` for "what needs a reply today?". Read-only first.
 
 ### Known limits
-- Request bodies are capped at 1 MiB when signed in and 16 KiB when anonymous.
+- Only JSON (or untyped) request bodies under `/api` are capped, at 1 MiB, when signed in (`JsonBodyMiddleware`); other signed-in bodies are not capped by the app. Any body without a valid session is capped at 16 KiB (`ANON_MAX_BODY`).
 
 ## 4. Dependency graph
 

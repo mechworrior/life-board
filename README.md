@@ -19,8 +19,8 @@ secrets when `SESSION_SECRET` and `MCP_TOKEN` are unset, so restarting signs you
 
 ## Running in Docker
 
-From the main checkout only (not a worktree or scratch copy): `make up`, then open https://localhost.
-It serves the API and the built SPA behind Caddy and holds your live data. Configure through `.env`
+From the directory the live stack runs from (the first `make up` pins it; a worktree or scratch copy is refused
+unless `CONFIRM_LIVE=1`): `make up`, then open https://localhost. It serves the API and the built SPA behind Caddy and holds your live data. Configure through `.env`
 (see `.env.example`). Backups, WAL and Windows notes: `docs/OPERATIONS.md`.
 
 ## Checking your work

@@ -25,21 +25,23 @@ Python 3.12+, FastAPI, SQLModel on SQLite, Alembic, pytest, ruff. Root rules: `.
 - `JsonBodyMiddleware` (`core/json_body.py`) covers every `/api` route: JSON or untyped bodies must be
   UTF-8 JSON, finite numbers, no lone surrogates, at most 64 nesting levels (else 422 `Invalid JSON body`)
   and at most 1 MiB (413). Over 16 KiB is checked in the threadpool.
-- Without a valid session (public auth paths only) any body is capped at 16 KiB (`ANON_MAX_BODY`, 413).
+- Other signed-in bodies (non-JSON content types) are not capped by the app. Any body without a valid
+  session (public auth paths only) is capped at 16 KiB (`ANON_MAX_BODY`, 413).
 - A binary upload route needs clients to send a non-JSON `Content-Type` (`application/octet-stream`).
 - The 422 handler (`main.validation_error`) never echoes the input. `tests/test_no_5xx.py` fuzzes every route (ADR 0011).
 
 ## Config
 
 Env vars only, documented in `../.env.example`; no cloud SDKs. `SESSION_SECRET` and `MCP_TOKEN` are required;
-the validation is a typo guard, not a guarantee (ADR 0007). Don't extend it.
+the validation is a typo guard, not a guarantee (ADR 0007). Stop rule: ADR 0012.
 
 ## Migrations
 
 - `make migration m="<id> tables"` upgrades, then autogenerates into `migrations/versions`. Review the file.
 - Autogenerate ignores tables that exist only in the database (virtual tables, removed plugins): write
   `op.execute("CREATE VIRTUAL TABLE ...")` and `op.drop_table` by hand.
-- When a migration ships on main, append its line to `migrations/released.txt`; never edit a released file (ADR 0008).
+- `migrations/released.txt` lists every migration. Run `make release-migrations` in the same PR as the migration; once on main, lines are only added, never edited (ADR 0008).
+- A new migration also needs `SCHEMA_HEAD` in `lifeboard/core/db.py` set to its revision; startup refuses a database not at that revision.
 
 ## Tests
 
