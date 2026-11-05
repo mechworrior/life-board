@@ -40,3 +40,14 @@ its read transaction open and pins the WAL until it returns or the app restarts.
 `/api/summaries` answers for every plugin at once, so one slow plugin delays every tile by up
 to the summary deadline (5s); the logs name the plugin. A later version may move to a summary
 endpoint per plugin, or stream each result as it arrives.
+
+## Local development on Windows
+
+Run `make` from Git Bash. cmd.exe and PowerShell break the recipes, which use POSIX shell
+syntax. If the `uv` on your PATH is older than the lockfile needs, run it through Python
+instead: `make test UV="python -m uv"`. A `UV` value of several words is supported.
+
+`make up`, `make down` and `make logs` act on the compose project `lifeboard`, which holds
+the live data. They refuse to run from a linked git worktree (where agents and feature
+branches usually work) unless you set `CONFIRM_LIVE=1`, so a stray command there cannot stop
+or rebuild the stack that serves your real data. Run them from the main checkout.
