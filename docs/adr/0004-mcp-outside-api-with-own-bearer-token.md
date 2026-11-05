@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-11-05
 - Enforced by: `api/tests/test_mcp_auth.py`
-- Source: PR #2 body, design question 6; m2 report; commits `182beb1`, `7d4f9d7`, `57d2472`; `CLAUDE.md` (Auth).
+- Source: PR #2 body, design question 6; m2 report; commits `182beb1`, `7d4f9d7`, `57d2472`; `CLAUDE.md` at f622ae8 (Auth).
 
 ## Context
 - `AuthMiddleware` (`api/lifeboard/core/auth.py`) is default-deny for every path under `/api` and needs a session cookie unless the path is in `PUBLIC_API_PATHS`.

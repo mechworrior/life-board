@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-11-05
 - Enforced by: `api/tests/test_no_5xx.py`, `api/tests/test_json_body.py`, `api/tests/test_validation_handler.py`
-- Source: approved review-loop note ("Fix the class, not the input"); m2 report rounds 14-16; commits `c1f0b31`, `f2c56a9`, `39f6d39`, `1764d2e`, `7be5274`, `96511f0`; `CLAUDE.md` (Auth).
+- Source: approved review-loop note ("Fix the class, not the input"); m2 report rounds 14-16; commits `c1f0b31`, `f2c56a9`, `39f6d39`, `1764d2e`, `7be5274`, `96511f0`; `CLAUDE.md` at f622ae8 (Auth).
 
 ## Context
 - Review rounds kept finding anonymous 5xx responses from hostile bodies (NaN, huge numbers, deep nesting, lone surrogates), one route at a time.

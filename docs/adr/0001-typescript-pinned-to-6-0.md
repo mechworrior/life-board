@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-11-03
 - Enforced by: `web/shell/src/architecture.test.ts`
-- Source: `CLAUDE.md` (Stack); `docs/ROADMAP.md`; commits `8f75ea5`, `8934d43`; the test itself.
+- Source: `CLAUDE.md` at f622ae8 (Stack); `docs/ROADMAP.md`; commits `8f75ea5`, `8934d43`; the test itself.
 
 ## Context
 - `openapi-typescript` 7.13 generates `web/api-client/src/schema.d.ts` by calling the TypeScript API.
