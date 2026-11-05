@@ -1,24 +1,21 @@
 """WebAuthn verification behind an interface, plus the W3C JSON wire models.
 
-Binary fields are base64url strings. The real verifier (py_webauthn) is not approved yet, so the
-default reports passkeys as unavailable.
-
-Adapter mapping for py_webauthn 3.0.1 (verify_registration_response /
-verify_authentication_response); it must also pass tests/test_webauthn_contract.py:
-- credential: pass ``credential.model_dump(by_alias=True, exclude_none=True)``.
-- Pass ``require_user_verification`` and ``supported_pub_key_algs`` through; on login pass
-  ``public_key`` as ``credential_public_key`` and ``current_sign_count`` as
+Binary fields are base64url strings. ``get_webauthn`` returns ``PyWebAuthnVerifier``, which
+adapts py_webauthn 3.0.1 (verify_registration_response / verify_authentication_response):
+- The credential goes in as ``credential.model_dump(by_alias=True, exclude_none=True)``; the
+  expected values, ``require_user_verification`` and ``supported_pub_key_algs`` pass through.
+  On login ``public_key`` and ``current_sign_count`` become ``credential_public_key`` and
   ``credential_current_sign_count`` (the library rejects a counter that does not increase).
-- The library has no ``expected_user_handle``: compare ``response.user_handle`` (base64url) with
-  it yourself, rejecting a missing one.
-- VerifiedRegistration: ``credential_id`` bytes -> base64url str; ``credential_public_key`` ->
-  ``public_key``; ``credential_device_type.value``; ``transports`` from the client response
+- The library has no ``expected_user_handle``, so the adapter compares ``userHandle`` itself
+  and rejects a missing one.
+- Registration also loads the public key: "none" attestation signs nothing, so the library
+  would accept a key that can never verify a login.
+- ``credential_id`` is returned as base64url and ``transports`` come from the client response
   (the library does not return them), filtered to ``Transport``.
-- VerifiedAuthentication: ``credential_device_type.value``.
-- Map every ``webauthn.helpers.exceptions.WebAuthnException`` subclass to ``WebAuthnError``.
+- Every failure, including the TypeError/KeyError/ValueError the library lets escape on hostile
+  input, is a ``WebAuthnError``, which the routes turn into a 401.
 
-Real wiring: start from the reviewer's validated reference adapter and runner, kept outside the
-repo (see the M2 notes).
+tests/test_webauthn_contract.py holds both this and the fake (tests/fakes.py) to one contract.
 """
 
 import hmac
