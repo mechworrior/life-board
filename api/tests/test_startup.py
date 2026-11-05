@@ -185,8 +185,6 @@ def test_printable_ascii_bounds_are_accepted() -> None:
         ("https://xn--bcher-kva.example", "https://xn--bcher-kva.example", "xn--bcher-kva.example"),
         ("http://localhost", "http://localhost", "localhost"),
         ("https://life.example.com", "https://life.example.com", "life.example.com"),
-        ("https://host:8443/some/path?q", "https://host:8443", "host"),
-        ("https://host/#frag", "https://host", "host"),
         ("http://localhost:8300", "http://localhost:8300", "localhost"),
         ("  https://localhost  ", "https://localhost", "localhost"),
     ],
@@ -241,6 +239,28 @@ def test_public_url_is_normalised(public_url: str, origin: str, rp_id: str) -> N
 )
 def test_bad_public_url_is_refused(public_url: str) -> None:
     with pytest.raises(ConfigError, match="PUBLIC_URL"):
+        require_config(Settings(public_url=public_url))
+
+
+@pytest.mark.parametrize(
+    "public_url",
+    [
+        "https://x.example/",
+        "https://x.example/app",
+        "https://x.example?q",
+        "https://x.example#f",
+        "https://x.example?",
+        "https://x.example#",
+        "https://x.example/?",
+        "https://x.example:8443/some/path?q",
+        "https://x.example/#frag",
+        "HTTPS://LifeBoard.Example.COM:443/app",
+        "http://localhost:8300/",
+    ],
+)
+def test_public_url_with_a_path_query_or_fragment_is_refused(public_url: str) -> None:
+    # Caddy uses PUBLIC_URL as its site address, where a path becomes a path matcher.
+    with pytest.raises(ConfigError, match=r"PUBLIC_URL .*no path, query or fragment"):
         require_config(Settings(public_url=public_url))
 
 

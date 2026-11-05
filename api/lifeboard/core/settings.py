@@ -68,8 +68,8 @@ def _is_ip(host: str) -> bool:
 
 
 def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
-    """(scheme, host, non-default port) of PUBLIC_URL; path, query and fragment are ignored,
-    and userinfo is refused. Browsers send the origin in exactly this form, and WebAuthn
+    """(scheme, host, non-default port) of PUBLIC_URL; a path, query, fragment or userinfo is
+    refused. Browsers send the origin in exactly this form, and WebAuthn
     compares it exactly. Anything that browsers (WHATWG URL, UTS-46) could parse differently
     from urlsplit and the stdlib IDNA2003 codec is refused.
     """
@@ -116,6 +116,12 @@ def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
     if not ((scheme == "https" and host) or (scheme == "http" and host == "localhost")):
         raise ConfigError(
             f"PUBLIC_URL {shown!r} must be https://<host>, or http:// only for localhost."
+        )
+    # Caddy uses PUBLIC_URL as its site address, where a path (even "/") becomes a path matcher.
+    if url.path or "?" in raw or "#" in raw:
+        raise ConfigError(
+            f"PUBLIC_URL {shown!r} must be just scheme://host[:port], with no path, query or "
+            "fragment (Caddy uses it as the site address)."
         )
     return scheme, host, None if port == _DEFAULT_PORTS[scheme] else port
 
