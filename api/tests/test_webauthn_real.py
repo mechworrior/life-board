@@ -8,6 +8,7 @@ from typing import Any
 
 import cbor2
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from lifeboard.core import webauthn
 from lifeboard.core.auth import b64url
@@ -15,6 +16,7 @@ from lifeboard.core.webauthn import (
     SUPPORTED_PUB_KEY_ALGS,
     PyWebAuthnVerifier,
     RegistrationResponseJSON,
+    VerifiedRegistration,
     WebAuthnError,
 )
 from tests.soft_authenticator import AT, SOFT_AAGUID, UP, UV, SoftAuthenticator
@@ -42,6 +44,21 @@ def _ec2(x: Any, y: Any) -> bytes:
     return cbor2.dumps({1: 2, 3: -7, -1: 1, -2: x, -3: y})
 
 
+def _ec2_key(curve: ec.EllipticCurve, alg: int, crv: int) -> bytes:
+    numbers = ec.generate_private_key(curve).public_key().public_numbers()
+    size = (curve.key_size + 7) // 8
+    x, y = numbers.x.to_bytes(size), numbers.y.to_bytes(size)
+    return cbor2.dumps({1: 2, 3: alg, -1: crv, -2: x, -3: y})
+
+
+def _rsa_key(n: int, alg: int = -257, e: int = 65537) -> bytes:
+    return cbor2.dumps({1: 3, 3: alg, -1: n.to_bytes((n.bit_length() + 7) // 8), -2: e.to_bytes(3)})
+
+
+def _rsa_modulus(bits: int) -> int:
+    return rsa.generate_private_key(65537, bits).public_key().public_numbers().n
+
+
 # py_webauthn raises TypeError/KeyError/ValueError on some of these, and accepts the
 # unusable keys under "none" attestation (nothing is signed at registration).
 REJECTS = {
@@ -53,6 +70,12 @@ REJECTS = {
     "packed_x5c_garbage": _attestation(
         AUTHENTICATOR._cose_key(-7), "packed", {"alg": -7, "sig": b"x", "x5c": [b"garbage"]}
     ),
+    # Keys py_webauthn loads but that can never verify a login.
+    "ec2_labelled_rs256": _attestation(_ec2_key(ec.SECP256R1(), -257, 1)),
+    "rsa_labelled_es256": _attestation(_rsa_key(_rsa_modulus(2048), alg=-7)),
+    "ec2_p384_labelled_es256": _attestation(_ec2_key(ec.SECP384R1(), -7, 2)),
+    "rsa_1024": _attestation(_rsa_key(_rsa_modulus(1024))),
+    "rsa_128": _attestation(_rsa_key(2**127 + 1)),
     # py_webauthn raises AttributeError on these two.
     "safetynet_response_int": _attestation(
         AUTHENTICATOR._cose_key(-7), "android-safetynet", {"ver": "1", "response": 5}
@@ -141,3 +164,31 @@ def test_an_unexpected_library_error_is_logged_by_type_only(
     assert [r.getMessage() for r in caplog.records] == [
         "webauthn verification raised AttributeError"
     ]
+
+
+def _verify(passkey: SoftAuthenticator, **kwargs: Any) -> VerifiedRegistration:
+    challenge = secrets.token_bytes(32)
+    raw = passkey.register(challenge=b64url(challenge), origin=ORIGIN, rp_id=RP_ID, **kwargs)
+    return PyWebAuthnVerifier().verify_registration(
+        RegistrationResponseJSON.model_validate(raw),
+        expected_challenge=challenge,
+        expected_origin=ORIGIN,
+        expected_rp_id=RP_ID,
+        require_user_verification=True,
+        supported_pub_key_algs=SUPPORTED_PUB_KEY_ALGS,
+    )
+
+
+def test_registration_accepts_a_2048_bit_rsa_key() -> None:
+    key = _rsa_key(_rsa_modulus(2048))
+    assert _verify(AUTHENTICATOR, cose_key=key).public_key == key
+
+
+def test_registration_accepts_a_1023_byte_credential_id() -> None:
+    passkey = SoftAuthenticator(id_length=1023)
+    assert _verify(passkey).credential_id == passkey.id
+
+
+def test_registration_rejects_a_1024_byte_credential_id() -> None:
+    with pytest.raises(WebAuthnError):
+        _verify(SoftAuthenticator(id_length=1024))

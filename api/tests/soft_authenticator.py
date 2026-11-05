@@ -29,10 +29,12 @@ class SoftAuthenticator:
     cred_id: str = "cred-1"
     alg: int = ES256
     backed_up: bool = True
+    id_length: int = 16
 
     @property
     def raw_id(self) -> bytes:
-        return hashlib.sha256(f"soft-id:{self.cred_id}".encode()).digest()[:16]
+        digest = hashlib.sha256(f"soft-id:{self.cred_id}".encode()).digest()
+        return (digest * (self.id_length // len(digest) + 1))[: self.id_length]
 
     @property
     def id(self) -> str:

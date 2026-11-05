@@ -8,7 +8,8 @@ adapts py_webauthn 3.0.1 (verify_registration_response / verify_authentication_r
   ``credential_current_sign_count`` (the library rejects a counter that does not increase).
 - The library has no ``expected_user_handle``, so the adapter compares ``userHandle`` itself
   and rejects a missing one.
-- Registration also loads the public key: "none" attestation signs nothing, so the library
+- Registration also checks and loads the public key (kty, curve and RSA size must suit alg)
+  and caps the credential id at 1023 bytes: "none" attestation signs nothing, so the library
   would accept a key that can never verify a login.
 - ``credential_id`` is returned as base64url and ``transports`` come from the client response
   (the library does not return them), filtered to ``Transport``.
@@ -36,12 +37,18 @@ from webauthn.helpers import (
     decoded_public_key_to_cryptography,
     parse_cbor,
 )
-from webauthn.helpers.cose import COSEAlgorithmIdentifier
+from webauthn.helpers.cose import COSECRV, COSEAlgorithmIdentifier
+from webauthn.helpers.decode_credential_public_key import (
+    DecodedEC2PublicKey,
+    DecodedRSAPublicKey,
+)
 from webauthn.helpers.exceptions import WebAuthnException
 
 # COSE algorithm ids we advertise and accept: ES256, RS256.
 ES256, RS256 = -7, -257
 SUPPORTED_PUB_KEY_ALGS = (ES256, RS256)
+MIN_RSA_BITS = 2048
+MAX_CREDENTIAL_ID_BYTES = 1023  # WebAuthn: ids are at most 1023 bytes
 
 # We request attestation "none"; "packed" is what some authenticators send anyway.
 ATTESTATION_FORMATS = ("none", "packed")
@@ -207,6 +214,23 @@ def _rejected(e: Exception) -> WebAuthnError:
     return WebAuthnError(str(e))
 
 
+def _check_usable(credential_id: bytes, public_key: bytes) -> None:
+    """Refuse a credential no login could use. Registering one with a reset token would delete
+    every working passkey and leave only this one, locking the owner out."""
+    if len(credential_id) > MAX_CREDENTIAL_ID_BYTES:
+        raise WebAuthnError("credential id too long")
+    key = decode_credential_public_key(public_key)
+    if isinstance(key, DecodedEC2PublicKey):
+        usable = key.alg == ES256 and key.crv == COSECRV.P256
+    elif isinstance(key, DecodedRSAPublicKey):
+        usable = key.alg == RS256 and int.from_bytes(key.n).bit_length() >= MIN_RSA_BITS
+    else:
+        usable = False
+    if not usable:
+        raise WebAuthnError("unusable public key")
+    decoded_public_key_to_cryptography(key)
+
+
 def _check_attestation_format(attestation_object: str) -> None:
     attestation = parse_cbor(base64url_to_bytes(attestation_object))
     fmt = attestation.get("fmt") if isinstance(attestation, dict) else None
@@ -238,11 +262,8 @@ class PyWebAuthnVerifier:
                 require_user_verification=require_user_verification,
                 supported_pub_key_algs=algs,
             )
-            # "none" attestation signs nothing, so the library never loads the key: refuse one
-            # that could never verify a login.
-            decoded_public_key_to_cryptography(
-                decode_credential_public_key(verified.credential_public_key)
-            )
+            # "none" attestation signs nothing, so the library never loads the key.
+            _check_usable(verified.credential_id, verified.credential_public_key)
         except WebAuthnError:
             raise
         except Exception as e:

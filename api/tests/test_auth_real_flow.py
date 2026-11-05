@@ -3,10 +3,13 @@ passkey producing real attestations and signatures."""
 
 from typing import Any
 
+import cbor2
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from lifeboard.core.auth import CSRF_HEADER, b64url
+from lifeboard.core.db import get_engine
 from lifeboard.core.webauthn import get_webauthn
 from lifeboard.main import create_app
 from tests.clients import anon_client
@@ -25,14 +28,16 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return client
 
 
-def register(client: TestClient, passkey: SoftAuthenticator, token: str) -> tuple[Any, bytes]:
+def register(
+    client: TestClient, passkey: SoftAuthenticator, token: str, **overrides: Any
+) -> tuple[Any, bytes]:
     """Finish a registration; returns the response and the user handle the passkey stores."""
     begin = client.post("/api/auth/register/begin", json={"setupToken": token})
     assert begin.status_code == 200, begin.text
     body = begin.json()
     options = body["options"]
     credential = passkey.register(
-        challenge=options["challenge"], origin=ORIGIN, rp_id=options["rp"]["id"]
+        challenge=options["challenge"], origin=ORIGIN, rp_id=options["rp"]["id"], **overrides
     )
     finish = client.post(
         "/api/auth/register/finish",
@@ -154,3 +159,56 @@ def test_unverifiable_attestation_is_401_and_keeps_the_token(client: TestClient)
     passkey = SoftAuthenticator()
     assert register(client, passkey, token)[0].status_code == 200
     assert _credential_ids() == [passkey.id]
+
+
+def test_reset_with_an_unusable_key_keeps_the_passkeys(client: TestClient) -> None:
+    # An EC2 key labelled RS256 would fail every login; it must not replace the working ones.
+    kept = SoftAuthenticator()
+    _, handle = register(client, kept, setup_token())
+    unusable = cbor2.loads(SoftAuthenticator("cred-x")._cose_key(-7)) | {3: -257}
+    finish, _ = register(
+        client,
+        SoftAuthenticator("cred-x"),
+        setup_token(reset_passkeys=True),
+        cose_key=cbor2.dumps(unusable),
+    )
+    assert finish.status_code == 401
+    assert finish.json() == FAILED
+    assert _credential_ids() == [kept.id]
+    client.post("/api/auth/logout")
+    assert login(client, kept, handle, 1).status_code == 200
+
+
+def test_login_refuses_an_over_long_credential_id_before_any_lookup(client: TestClient) -> None:
+    passkey = SoftAuthenticator(id_length=1024)
+    statements: list[str] = []
+
+    def record(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        statements.append(statement)
+
+    begin = client.post("/api/auth/login/begin").json()
+    credential = passkey.authenticate(
+        challenge=begin["options"]["challenge"],
+        origin=ORIGIN,
+        rp_id=RP_ID,
+        user_handle=b"h" * 32,
+        sign_count=1,
+    )
+    event.listen(get_engine(), "before_cursor_execute", record)
+    try:
+        response = client.post(
+            "/api/auth/login/finish", json={"flowId": begin["flowId"], "credential": credential}
+        )
+    finally:
+        event.remove(get_engine(), "before_cursor_execute", record)
+    assert response.status_code == 401
+    assert response.json() == FAILED
+    assert not [s for s in statements if "core_credential" in s]
+
+
+def test_a_1023_byte_credential_id_registers_and_logs_in(client: TestClient) -> None:
+    passkey = SoftAuthenticator(id_length=1023)
+    finish, handle = register(client, passkey, setup_token())
+    assert finish.status_code == 200, finish.text
+    client.post("/api/auth/logout")
+    assert login(client, passkey, handle, 1).status_code == 200

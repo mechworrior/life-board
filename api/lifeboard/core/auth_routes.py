@@ -34,6 +34,7 @@ from lifeboard.core.auth_models import (
 from lifeboard.core.db import get_session
 from lifeboard.core.settings import Settings, get_settings
 from lifeboard.core.webauthn import (
+    MAX_CREDENTIAL_ID_BYTES,
     SUPPORTED_PUB_KEY_ALGS,
     AuthenticationResponseJSON,
     AuthenticatorSelectionCriteria,
@@ -55,6 +56,8 @@ FLOW_KEY_LABEL = b"lifeboard-flow-v1"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 RP_NAME = "Life-Board"
 USER_NAME = "owner"
+# Unpadded base64url length of the longest credential id.
+MAX_CREDENTIAL_ID_CHARS = -(-MAX_CREDENTIAL_ID_BYTES * 4 // 3)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -294,6 +297,8 @@ def login_finish(
     verifier: Verifier,
 ) -> Me:
     challenge, flow_expires_at = _open_flow(settings, body.flow_id, "login")
+    if len(body.credential.id) > MAX_CREDENTIAL_ID_CHARS:  # never registered; skip the lookup
+        raise _failed()
     credential = db.exec(
         select(CoreCredential).where(CoreCredential.credential_id == body.credential.id)
     ).first()
