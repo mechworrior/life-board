@@ -12,8 +12,10 @@ FRAMING = {"x-frame-options": "DENY", "content-security-policy": "frame-ancestor
 
 @pytest.fixture(autouse=True)
 def spa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
-    serve_spa(monkeypatch, tmp_path)
+    static = tmp_path / "static"  # tmp_path is DATA_DIR, which must not be served
+    static.mkdir()
+    (static / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
+    serve_spa(monkeypatch, static)
 
 
 def _framing(response: httpx.Response) -> dict[str, str | None]:

@@ -191,14 +191,33 @@ def require_config(settings: Settings) -> None:
     _parse_public_url(settings.public_url)
 
 
+def _real(path: Path) -> str:
+    """The resolved real path, case-folded where the file system ignores case (Windows)."""
+    return os.path.normcase(os.path.realpath(path))
+
+
 def require_static_dir(settings: Settings) -> None:
     """Refuse a STATIC_DIR without an index.html. Only an explicit STATIC_DIR is checked: a
-    missing packaged folder just means no SPA (development, where Vite serves it)."""
+    missing packaged folder just means no SPA (development, where Vite serves it).
+
+    Also refuse a served folder that is DATA_DIR or one of its ancestors: the SPA is served
+    anonymously, lifeboard.db with it. A folder inside DATA_DIR is fine (the E2E harness uses
+    <DATA_DIR>/static): only files under it are served, never the database beside it."""
     override = settings.static_dir_override
     if override is not None and not (override / "index.html").is_file():
         raise ConfigError(
             f"STATIC_DIR={str(override)!r} has no index.html: build the SPA into it, or unset "
             "STATIC_DIR to serve the packaged lifeboard/static."
+        )
+    static, data = _real(settings.static_dir), _real(settings.data_dir)
+    try:
+        exposes_data = os.path.commonpath([static, data]) == static
+    except ValueError:  # different drives
+        exposes_data = False
+    if settings.static_dir.is_dir() and exposes_data:
+        raise ConfigError(
+            f"The SPA folder {str(settings.static_dir)!r} is DATA_DIR or contains it, so "
+            "lifeboard.db would be served to anyone: point STATIC_DIR (or DATA_DIR) elsewhere."
         )
 
 

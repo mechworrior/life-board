@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 import lifeboard
 import lifeboard.main as main
 from lifeboard.core.settings import PACKAGED_STATIC_DIR, ConfigError, get_settings
-from tests.clients import auth_client
+from tests.clients import anon_client, auth_client
 from tests.fakes import serve_spa
 
 BROWSER = {"Accept": "text/html,application/xhtml+xml"}
@@ -15,8 +15,10 @@ BROWSER = {"Accept": "text/html,application/xhtml+xml"}
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    (tmp_path / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
-    serve_spa(monkeypatch, tmp_path)
+    static = tmp_path / "static"  # tmp_path is DATA_DIR, which must not be served
+    static.mkdir()
+    (static / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
+    serve_spa(monkeypatch, static)
     return auth_client(main.create_app())
 
 
@@ -87,3 +89,78 @@ def test_missing_packaged_dir_serves_no_spa(monkeypatch: pytest.MonkeyPatch) -> 
     client = auth_client(main.create_app())
     assert client.get("/", headers=BROWSER).status_code == 404
     assert client.get("/api/health").json() == {"status": "ok"}
+
+
+def _spa_in(folder: Path) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("relation", ["equal", "parent", "grandparent"])
+def test_static_dir_exposing_data_dir_is_refused(
+    relation: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "a" / "b"
+    data.mkdir(parents=True)
+    static = {"equal": data, "parent": data.parent, "grandparent": tmp_path}[relation]
+    monkeypatch.setenv("DATA_DIR", str(data))
+    serve_spa(monkeypatch, _spa_in(static))
+    with pytest.raises(ConfigError, match="lifeboard.db would be served"):
+        main.create_app()
+
+
+def test_static_dir_exposing_data_dir_is_refused_whatever_the_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    data = tmp_path / "data"
+    _spa_in(data)
+    spelled = str(data / ".." / "data")
+    if os.name == "nt":  # case-insensitive file system
+        spelled = spelled.swapcase()
+    monkeypatch.setenv("DATA_DIR", str(data))
+    serve_spa(monkeypatch, Path(spelled))
+    with pytest.raises(ConfigError, match="lifeboard.db would be served"):
+        main.create_app()
+
+
+def test_packaged_static_dir_exposing_data_dir_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lifeboard.core import settings as settings_module
+
+    monkeypatch.delenv("STATIC_DIR", raising=False)
+    monkeypatch.setattr(settings_module, "PACKAGED_STATIC_DIR", _spa_in(tmp_path / "pkg"))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "pkg" / "data"))
+    get_settings.cache_clear()
+    with pytest.raises(ConfigError, match="lifeboard.db would be served"):
+        main.create_app()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/lifeboard.db",
+        "/../lifeboard.db",
+        "/%2e%2e/lifeboard.db",
+        "/..%2flifeboard.db",
+        "/static/../lifeboard.db",
+        "/%2e%2e%5clifeboard.db",
+        "/..\\lifeboard.db",
+    ],
+)
+def test_static_dir_inside_data_dir_never_serves_the_db(
+    path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The E2E layout: the SPA in <DATA_DIR>/static, the database beside it.
+    serve_spa(monkeypatch, _spa_in(tmp_path / "static"))
+    client = anon_client(main.create_app())
+    auth_client(client.app)  # creates lifeboard.db
+    assert (tmp_path / "lifeboard.db").is_file()
+    response = client.get(f"https://testserver{path}", headers=BROWSER)
+    assert b"SQLite format" not in response.content
+    assert response.status_code in (200, 404)
+    if response.status_code == 200:  # the SPA fallback
+        assert "<title>Life-Board</title>" in response.text
