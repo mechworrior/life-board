@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./deploy/docker/.env.dev-secrets)",
+      "Read(./data/**)",
+      "Read(//var/lib/docker/volumes/**)",
+      "Bash(docker compose*down*-v*)",
+      "Bash(docker compose*down*--volumes*)",
+      "Bash(docker-compose*down*-v*)",
+      "Bash(docker-compose*down*--volumes*)",
+      "Bash(docker volume rm*)",
+      "Bash(docker volume prune*)"
+    ],
+    "ask": ["Bash(git push*)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect-generated.mjs\""
+          }
+        ]
+      }
+    ]
+  }
+}
