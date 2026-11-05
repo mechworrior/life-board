@@ -16,11 +16,11 @@
    `@lifeboard/plugin-notes` fails with TS2307.
 2. In the new `package.json`, set `"name": "@lifeboard/plugin-<id>"` and keep
    only the dependencies the plugin needs.
-   Also set `id: "<id>"` in `src/index.ts` (the copy still says `dummy`, and
+   Also set `id: "<id>"` in `web/plugins/<id>/src/index.ts` (the copy still says `dummy`, and
    a duplicate id is skipped with a warning); it must equal the folder name
    and the server plugin id. Rename the dummy-specific route in `useHello.ts`
    (`/api/dummy/...`) too, and the hard-coded "Dummy" heading in
-   `src/Page.tsx`.
+   `web/plugins/<id>/src/Page.tsx`.
 3. Run `pnpm install` in `web/` to link the plugin's dependencies, and commit
    the updated `web/pnpm-lock.yaml`. Without it CI's `--frozen-lockfile`
    fails with `ERR_PNPM_PACKAGE_MANAGER_NO_IMPORTER`.

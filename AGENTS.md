@@ -32,7 +32,7 @@ Windows: use Git Bash and `UV="python -m uv"` (e.g. `make test UV="python -m uv"
 api/lifeboard/main.py      FastAPI app
 api/lifeboard/core/        settings, db, auth, webauthn, json_body, plugin (contract), registry, ...
 api/lifeboard/plugins/     one package per plugin (router, tables, summary(), tools)
-api/migrations/            Alembic; released.txt lists released revisions
+api/migrations/            Alembic; released.txt lists every migration
 api/tests/                 pytest, incl. test_architecture.py
 web/shell/                 Vite + React app, plugin.ts contract, registry.ts
 web/plugins/<id>/          one folder per plugin
@@ -43,7 +43,8 @@ docs/                      ROADMAP, OPERATIONS, WORKFLOW, adr/
 .claude/                   settings.json (deny rules, hooks), agents/, skills/
 ```
 
-Area rules load from `api/AGENTS.md` and `web/AGENTS.md`.
+Area rules: `api/AGENTS.md` and `web/AGENTS.md`. Claude Code loads them through `api/CLAUDE.md` and
+`web/CLAUDE.md` (each imports its AGENTS.md) when working in that directory; other agents read them directly.
 
 ## Plugin contract
 
@@ -69,33 +70,33 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 5. `pnpm install` in `web/` and commit `web/pnpm-lock.yaml`.
 <!-- failure: CI's --frozen-lockfile fails with ERR_PNPM_PACKAGE_MANAGER_NO_IMPORTER without it -->
 6. `make api-client` and commit the result.
-7. Tables: `make migration m="<id> tables"`; write virtual (FTS5) tables and drops by hand.
+7. Tables: list each model in the plugin class `tables`, then `make migration m="<id> tables"`; write virtual (FTS5) tables and drops by hand.
 <!-- failure: autogenerate dropped FTS tables and their shadow tables (commits cf6389c, 5745d5f) -->
-8. Run `make check`.
-
-"One folder plus one registry line" was the old claim and is wrong.
-<!-- failure: the one-line claim hid steps 3, 5, 6, 7 (repo audit, "Stale or wrong lines") -->
+8. With a new migration, after reviewing it: set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision, then `make release-migrations`.
+<!-- failure: without the bump the app refuses to start and two migration tests fail; released.txt must list every migration -->
+9. Run `make check`. It passes only once the regenerated `web/api-client` and `web/pnpm-lock.yaml` are committed
+   (`api-client-check` diffs git).
 
 ## Safety
 
-- Never run `make up`, `make down`, `make logs` or `docker compose` against project `lifeboard`: it holds live data. The Makefile guard and `.claude/settings.json` enforce part of this (ADR 0009). Reviewers never run compose.
+- Never run `make up`, `make down`, `make logs` or `docker compose` against project `lifeboard`: it holds live data. The Makefile guard refuses them unless run from the directory the live stack runs from; `CONFIRM_LIVE=1` overrides it, `COMPOSE_PROJECT_NAME=<other>` runs an isolated stack. `.claude/settings.json` asks before `docker compose` (ADR 0009). Reviewers never run compose.
 <!-- failure: 2026-11-05 a reviewer's `make up` from a scratch copy replaced the live stack -->
 - Plugins are trusted first-party code. Calibrate severity to that (ADR 0005); don't harden against hostile plugins.
 <!-- failure: PR #1 review rounds 3-5 chased hostile-plugin "blockers" -->
-- Released migrations are immutable. Fix with a new revision; released revisions are in `api/migrations/released.txt` (ADR 0008).
+- Released migrations are immutable. Fix with a new revision; `api/migrations/released.txt` lists every migration and CI allows only added lines (ADR 0008).
 <!-- failure: in-place edits to released migration 70171a5ce8cc broke dev databases (commit 4ad436e) -->
 - Never leave two Alembic heads on main. CI's `migrations` job merges main and fails on two; re-point the later branch's migration onto main's head.
 <!-- failure: M2/M3 both branched off 25fe0203a888 (repo audit, live hazard) -->
 - Ask Tony before adding a dependency beyond the stack, changing the plugin contract, or touching secrets, auth or hosting.
 <!-- source: Tony's standing rule (docs/ROADMAP.md escalation) -->
-- Never hand-edit `web/api-client/openapi.json` or `src/schema.d.ts`; run `make api-client`. A hook blocks edits and CI fails when stale.
-- Fix the class, not the input: when reviews keep finding new bad inputs of one kind, fix it structurally and add the case to a regression corpus (`api/tests/test_no_5xx.py`, ADR 0011). A wider hardening stop rule is proposed, not binding (ADR 0012).
+- Never hand-edit `web/api-client/openapi.json` or `web/api-client/src/schema.d.ts`; run `make api-client`. A hook blocks edits and CI fails when stale.
+- Fix the class, not the input: when reviews keep finding new bad inputs of one kind, fix it structurally and add the case to a regression corpus (`api/tests/test_no_5xx.py`, ADR 0011). Hardening stop rule: ADR 0012 (accepted).
 <!-- failure: secret validation took ~8 fix commits and PUBLIC_URL ~7, with no stopping rule -->
 
 ## Docs map
 
 - `README.md`: what it is and how to run it (human entry point).
-- `api/AGENTS.md`, `web/AGENTS.md`: area rules, loaded when that area is touched.
+- `api/AGENTS.md`, `web/AGENTS.md`: area rules; Claude Code loads them via `api/CLAUDE.md` / `web/CLAUDE.md` when working in that directory.
 - `docs/ROADMAP.md`: milestones and status. Mirrors Tony's plan; agents can't read the plan, so a doubt goes to Tony.
 - `docs/OPERATIONS.md`: database files, backups, Windows notes, live-stack guard.
 - `docs/WORKFLOW.md`: definition of done, review loop, session report.
