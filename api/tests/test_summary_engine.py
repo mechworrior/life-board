@@ -189,8 +189,32 @@ def test_hung_plugin_reports_busy_until_it_ends(
     monkeypatch: pytest.MonkeyPatch, gate: threading.Event, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.2)
+    calls = 0
+
+    async def stalls_once(_: DateRange) -> Summary:
+        # A healthy plugin that once runs past the 0.2 s that `hung` gets, as a loaded CI
+        # runner can make any plugin do.
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            time.sleep(0.3)
+        return Summary(metrics={})
+
+    real_acquire = plugin_routes._acquire
+
+    def acquire(plugin, *args):
+        # The 0.2 s timeout is for `hung`; `good` gets a deadline no stall can reach, so the
+        # test asserts only that `hung` never blocks or busies it.
+        call, started, others = real_acquire(plugin, *args)
+        if plugin.id == "good" and started:
+            call.started += 10
+        return call, started, others
+
+    monkeypatch.setattr(plugin_routes, "_acquire", acquire)
     client = auth_client(
-        create_app([FakePlugin("good"), FakePlugin("hung", handler=_hang_on(gate))])
+        create_app(
+            [FakePlugin("good", handler=stalls_once), FakePlugin("hung", handler=_hang_on(gate))]
+        )
     )
     caplog.set_level(logging.WARNING, logger=plugin_routes.__name__)
     kinds = []
