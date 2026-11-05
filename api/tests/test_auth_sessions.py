@@ -11,12 +11,14 @@ import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI, Response
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlmodel import Session, select
 from starlette.routing import BaseRoute, Mount, Route, WebSocketRoute
 from starlette.types import Message, Receive, Scope, Send
@@ -291,6 +293,29 @@ def test_last_seen_bumped_only_after_resolution(tables: None) -> None:
         bumped = resolve_session(db, value)
         assert bumped is not None
         assert bumped.last_seen_at >= utcnow() - timedelta(seconds=5)
+
+
+def test_session_revoked_while_bumping_last_seen_is_401_not_500(tables: None) -> None:
+    # Another request (a logout, a registration) deletes the row between the lookup and the
+    # last_seen_at bump.
+    value = _age_session(last_seen_at=auth.LAST_SEEN_RESOLUTION + timedelta(seconds=1))
+    deleted: list[str] = []
+
+    def revoke(_conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        if statement.startswith("UPDATE core_session") and not deleted:
+            deleted.append(statement)
+            cursor.execute("DELETE FROM core_session")
+
+    client = TestClient(create_app(), base_url=BASE_URL, raise_server_exceptions=False)
+    client.cookies.set(SESSION_COOKIE, value)
+    event.listen(get_engine(), "before_cursor_execute", revoke)
+    try:
+        status = client.get("/api/plugins").status_code
+    finally:
+        event.remove(get_engine(), "before_cursor_execute", revoke)
+    assert deleted
+    assert status == 401
+    assert _session_rows() == 0
 
 
 def test_delete_session(tables: None) -> None:

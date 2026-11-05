@@ -8,7 +8,8 @@ import secrets
 from datetime import datetime, timedelta
 
 from fastapi import Request, Response
-from sqlalchemy import delete, or_
+from sqlalchemy import delete, or_, update
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, col, select
 from starlette._utils import get_route_path
 from starlette.concurrency import run_in_threadpool
@@ -140,10 +141,16 @@ def resolve_session(db: Session, cookie: str | None) -> CoreSession | None:
         db.commit()
         return None
     if now - row.last_seen_at >= LAST_SEEN_RESOLUTION:
-        row.last_seen_at = now
-        db.add(row)
+        # Core UPDATE: a row deleted meanwhile (a logout, a registration) matches nothing,
+        # where the ORM would raise StaleDataError. Detached first so the commit cannot expire it.
+        db.expunge(row)
+        bumped = db.exec(
+            update(CoreSession).where(col(CoreSession.id) == row.id).values(last_seen_at=now)
+        )
         db.commit()
-        db.refresh(row)
+        if bumped.rowcount != 1:
+            return None
+        set_committed_value(row, "last_seen_at", now)
     return row
 
 
