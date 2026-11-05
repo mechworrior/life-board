@@ -243,25 +243,31 @@ def test_bad_public_url_is_refused(public_url: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "public_url",
+    ("public_url", "parts"),
     [
-        "https://x.example/",
-        "https://x.example/app",
-        "https://x.example?q",
-        "https://x.example#f",
-        "https://x.example?",
-        "https://x.example#",
-        "https://x.example/?",
-        "https://x.example:8443/some/path?q",
-        "https://x.example/#frag",
-        "HTTPS://LifeBoard.Example.COM:443/app",
-        "http://localhost:8300/",
+        ("https://x.example/", "a path"),
+        ("https://x.example/app", "a path"),
+        ("https://x.example?q", "a query"),
+        ("https://x.example#f", "a fragment"),
+        ("https://x.example?", "a query"),
+        ("https://x.example#", "a fragment"),
+        ("https://x.example/?", r"a path \(even a trailing '/'\) and a query"),
+        ("https://x.example:8443/some/path?q", "a path .* and a query"),
+        ("https://x.example/#frag", "a path .* and a fragment"),
+        ("https://x.example?q#f", "a query and a fragment"),
+        ("HTTPS://LifeBoard.Example.COM:443/app", "a path"),
+        ("http://localhost:8300/", "a path"),
     ],
 )
-def test_public_url_with_a_path_query_or_fragment_is_refused(public_url: str) -> None:
-    # Caddy uses PUBLIC_URL as its site address, where a path becomes a path matcher.
-    with pytest.raises(ConfigError, match=r"PUBLIC_URL .*no path, query or fragment"):
+def test_public_url_with_a_path_query_or_fragment_is_refused(public_url: str, parts: str) -> None:
+    # Caddy uses PUBLIC_URL as its site address, where a path becomes a path matcher. The message
+    # names the offending part, since the redacted URL it shows would itself be valid.
+    with pytest.raises(
+        ConfigError, match=rf"^PUBLIC_URL has {parts}[^;]*;.*Shown without them"
+    ) as e:
         require_config(Settings(public_url=public_url))
+    for secret in ("/app", "/some", "#frag", "?q", "#f"):
+        assert secret not in str(e.value)
 
 
 @pytest.mark.parametrize(

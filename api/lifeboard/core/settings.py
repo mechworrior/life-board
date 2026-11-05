@@ -118,10 +118,20 @@ def _parse_public_url(public_url: str) -> tuple[str, str, int | None]:
             f"PUBLIC_URL {shown!r} must be https://<host>, or http:// only for localhost."
         )
     # Caddy uses PUBLIC_URL as its site address, where a path (even "/") becomes a path matcher.
-    if url.path or "?" in raw or "#" in raw:
+    # The parts are named, never shown: `shown` drops them, and a secret could sit in any of them.
+    extra = [
+        name
+        for name, present in (
+            ("a path (even a trailing '/')", bool(url.path)),
+            ("a query", "?" in raw),
+            ("a fragment", "#" in raw),
+        )
+        if present
+    ]
+    if extra:
         raise ConfigError(
-            f"PUBLIC_URL {shown!r} must be just scheme://host[:port], with no path, query or "
-            "fragment (Caddy uses it as the site address)."
+            f"PUBLIC_URL has {' and '.join(extra)}; it must be just scheme://host[:port] "
+            f"(Caddy uses it as the site address). Shown without them: {shown!r}."
         )
     return scheme, host, None if port == _DEFAULT_PORTS[scheme] else port
 
