@@ -26,9 +26,11 @@ install-web:
 dev: ## API on :8000 (reload) + Vite on :5173
 	$(MAKE) -j2 dev-api dev-web
 
-# Throwaway secrets when unset: restarting signs you out.
+# Throwaway secrets when unset: restarting signs you out. PUBLIC_URL defaults to the Vite origin
+# the browser is on (Vite proxies /api here), or passkeys would never match it.
 dev-api: migrate
 	cd api && DATA_DIR="$(DATA_DIR)" \
+		PUBLIC_URL="$${PUBLIC_URL:-http://localhost:5173}" \
 		SESSION_SECRET="$${SESSION_SECRET:-$$($(GEN_SECRET))}" \
 		MCP_TOKEN="$${MCP_TOKEN:-$$($(GEN_SECRET))}" \
 		$(UV) run uvicorn lifeboard.main:app --reload --port 8000

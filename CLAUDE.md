@@ -95,7 +95,8 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
 ```
 # per-side: test-api test-web lint-api lint-web; override tools with UV=... PNPM=...
 make install      # api (uv sync) + web (pnpm install)
-make dev          # API on :8000 (reload) + Vite on :5173 (proxies /api)
+make dev          # API on :8000 (reload) + Vite on :5173 (proxies /api); open http://localhost:5173
+                  # (PUBLIC_URL defaults to that origin, which passkeys are bound to)
 make test         # pytest + pnpm test (unit tests only)
 make e2e          # Playwright (Chromium) auth flows against a fresh server on :8300 and a temp DB;
                   # passkeys come from a Chromium virtual authenticator (context.credentials)
