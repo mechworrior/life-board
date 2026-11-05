@@ -42,7 +42,7 @@ it("the stub passkey client is unsupported and rejects", async () => {
   );
 });
 
-it("endSession nulls me in place, keeps auth queries and drops the rest", () => {
+it("endSession nulls me in place, keeps auth queries, drops the rest and mutations", () => {
   const client = new QueryClient();
   const cache = client.getQueryCache();
   const signedIn: Me = { expiresAt: "2030-01-01T00:00:00Z" };
@@ -50,6 +50,7 @@ it("endSession nulls me in place, keeps auth queries and drops the rest", () => 
   client.setQueryData(["auth", "other"], 1);
   client.setQueryData(["summaries"], 2);
   client.setQueryData(["plugins"], 3);
+  client.getMutationCache().build(client, { mutationFn: async () => 1 });
   const me = cache.find({ queryKey: meQueryOptions.queryKey });
   endSession(client);
   // The same query, so its watchers see the null.
@@ -58,4 +59,5 @@ it("endSession nulls me in place, keeps auth queries and drops the rest", () => 
   expect(client.getQueryData(["auth", "other"])).toBe(1);
   expect(cache.find({ queryKey: ["summaries"] })).toBeUndefined();
   expect(cache.find({ queryKey: ["plugins"] })).toBeUndefined();
+  expect(client.getMutationCache().getAll()).toEqual([]);
 });

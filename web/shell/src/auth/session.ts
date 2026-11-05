@@ -42,7 +42,8 @@ function signedIn(queryClient: QueryClient, me: Me) {
   queryClient.setQueryData(meQueryOptions.queryKey, me);
 }
 
-// Logout or a dead session: forget it and drop every other cached query.
+// Logout or a dead session: forget it and drop every other cached query and
+// every mutation.
 // Not clear(): me must stay the same query so its watchers see the null and
 // re-render, which rebuilds the removed queries (disabled until sign-in, and
 // fetched fresh then). Watchers of a cleared me keep stale data forever.
@@ -51,6 +52,7 @@ export function endSession(queryClient: QueryClient) {
   queryClient.removeQueries({
     predicate: (q) => q.queryKey[0] !== meQueryOptions.queryKey[0],
   });
+  queryClient.getMutationCache().clear();
 }
 
 // Server errors are { detail: string } (e.g. the 503 "not available yet").
