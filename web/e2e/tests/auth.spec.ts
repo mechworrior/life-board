@@ -108,6 +108,32 @@ test("a used setup token cannot register another passkey", async ({
   await second.context.close();
 });
 
+test("a plain token signs out other sessions but keeps their passkeys", async ({
+  browser,
+}) => {
+  const a = await passkeyContext(browser);
+  await register(a.page, issueSetupToken());
+  await expectHome(a.page);
+  expect(await meStatus(a.page)).toBe(200);
+
+  const b = await passkeyContext(browser);
+  await register(b.page, issueSetupToken());
+  await expectHome(b.page);
+
+  // The session was revoked by B's registration...
+  expect(await meStatus(a.page)).toBe(401);
+  await a.page.reload();
+  await expectLogin(a.page);
+
+  // ...but A's passkey was kept: it signs in again.
+  await signIn(a.page);
+  await expectHome(a.page);
+  expect(await meStatus(a.page)).toBe(200);
+
+  await a.context.close();
+  await b.context.close();
+});
+
 test("a reset token signs out other sessions and revokes other passkeys", async ({
   browser,
 }) => {
