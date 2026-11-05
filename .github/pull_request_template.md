@@ -7,7 +7,7 @@
 - [ ] `make check` is green; real output below
 - [ ] New behaviour has a test shown failing first (or a mutant shown surviving, then killed)
 - [ ] `make api-client` run and committed if models or routes changed
-- [ ] Migrations: new revision only; `api/migrations/released.txt` appended if one ships to `main`
+- [ ] Migrations: new revision only; `make release-migrations` run, `released.txt` line and `SCHEMA_HEAD` (`api/lifeboard/core/db.py`) committed in this PR
 - [ ] `docs/adr/` or `AGENTS.md` updated if a decision or rule changed
 - [ ] `docs/ROADMAP.md` status updated if this completes a milestone
 - [ ] No new dependency or plugin-contract change without Tony
@@ -26,3 +26,11 @@
 ## Decisions for Tony
 
 <!-- Question, recommendation, what is implemented meanwhile. "None" if none. -->
+
+## Not done / skipped
+
+<!-- Item and reason. "None" if none. -->
+
+## Follow-ups
+
+<!-- Known nits and open work not fixed in this PR. "None" if none. -->
