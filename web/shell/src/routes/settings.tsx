@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { logout } from "@/auth/session";
+import { endSession, logout } from "@/auth/session";
 import { Button } from "@/components/ui/button";
 
 function Settings() {
@@ -21,7 +21,7 @@ function Settings() {
             setFailed(true);
             return;
           }
-          queryClient.clear();
+          endSession(queryClient);
           await navigate({ to: "/login", search: { redirect: "/" } });
         }}
       >

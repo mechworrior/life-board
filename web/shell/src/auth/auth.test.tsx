@@ -43,11 +43,13 @@ const okResults = {
 // Like the server, data routes answer 401 until there is a session.
 function stubApi({
   meStatus = 401,
+  pluginsStatus = 200,
   summariesStatus = 200,
   finishStatus = 200,
   logoutStatus = 204,
 }: {
   meStatus?: number; // 0 = network error
+  pluginsStatus?: number;
   summariesStatus?: number;
   finishStatus?: number;
   logoutStatus?: number; // 0 = network error
@@ -83,7 +85,9 @@ function stubApi({
     }
     if (!session) return new Response("", { status: 401 });
     if (pathname === "/api/plugins")
-      return Response.json([{ id: "dummy", name: "Dummy", description: "d" }]);
+      return pluginsStatus === 200
+        ? Response.json([{ id: "dummy", name: "Dummy", description: "d" }])
+        : new Response("", { status: pluginsStatus });
     if (pathname === "/api/summaries")
       return summariesStatus === 200
         ? Response.json({ range, results: okResults })
@@ -435,5 +439,77 @@ it.each([500, 0])(
     );
     expect(router.state.location.pathname).toBe("/settings");
     expect(queryClient.getQueryData(meQueryOptions.queryKey)).toEqual(me);
+  },
+);
+
+const count = (calls: Calls, path: string) =>
+  calls.filter((c) => c.path === path).length;
+
+// Ends the session the way a user (Log out) or a dead cookie (a 401) would.
+async function endSession(router: ReturnType<typeof renderApp>, how: string) {
+  if (how === "logout") {
+    await act(() => router.navigate({ to: "/settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  } else {
+    window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+  }
+  await screen.findByRole("heading", loginHeading);
+}
+
+it.each(["logout", "401"])(
+  "after a %s, signing in fetches apps and summaries again",
+  async (how) => {
+    const calls = stubApi({ meStatus: 200 });
+    const router = renderApp("/", fakePasskey());
+    expect(await screen.findByText("Pings")).toBeInTheDocument();
+    await endSession(router, how);
+    // Nothing is fetched while signed out.
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(count(calls, "/api/plugins")).toBe(1);
+    expect(count(calls, "/api/summaries")).toBe(1);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sign in with passkey" }),
+    );
+    expect(await screen.findByText("Pings")).toBeInTheDocument();
+    await waitFor(() => expect(count(calls, "/api/plugins")).toBe(2));
+    expect(count(calls, "/api/summaries")).toBe(2);
+    await act(() => router.navigate({ to: "/apps" }));
+    expect(
+      await screen.findByRole("link", { name: /Dummy/ }),
+    ).toBeInTheDocument();
+  },
+);
+
+it.each([
+  ["logout", "plugins"],
+  ["401", "plugins"],
+  ["logout", "summaries"],
+  ["401", "summaries"],
+])(
+  "after a %s, %s that had failed load on sign-in with no Retry",
+  async (how, what) => {
+    stubApi({ meStatus: 200, [`${what}Status`]: 500 });
+    const router = renderApp("/", fakePasskey());
+    if (what === "plugins")
+      expect(
+        await screen.findByText("Could not load apps."),
+      ).toBeInTheDocument();
+    else
+      expect(
+        await screen.findByRole("button", { name: "Retry" }),
+      ).toBeInTheDocument();
+    expect(screen.queryByText("Pings")).toBeNull();
+    stubApi({ meStatus: 200 });
+    await endSession(router, how);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sign in with passkey" }),
+    );
+    expect(await screen.findByText("Pings")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load apps.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await act(() => router.navigate({ to: "/apps" }));
+    expect(
+      await screen.findByRole("link", { name: /Dummy/ }),
+    ).toBeInTheDocument();
   },
 );

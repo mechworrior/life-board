@@ -27,11 +27,19 @@ export function useSignedIn() {
   return !!useQuery({ ...meQueryOptions, enabled: false }).data;
 }
 
-// A new session: data from before sign-in (or its failures) is stale.
 function signedIn(queryClient: QueryClient, me: Me) {
   queryClient.setQueryData(meQueryOptions.queryKey, me);
-  for (const queryKey of [["plugins"], ["summaries"]])
-    void queryClient.invalidateQueries({ queryKey });
+}
+
+// Logout or a dead session: forget it and drop every other cached query.
+// Not clear(): me must stay the same query so its watchers see the null and
+// re-render, which rebuilds the removed queries (disabled until sign-in, and
+// fetched fresh then). Watchers of a cleared me keep stale data forever.
+export function endSession(queryClient: QueryClient) {
+  queryClient.setQueryData(meQueryOptions.queryKey, null);
+  queryClient.removeQueries({
+    predicate: (q) => q.queryKey[0] !== meQueryOptions.queryKey[0],
+  });
 }
 
 // Server errors are { detail: string } (e.g. the 503 "not available yet").
