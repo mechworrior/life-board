@@ -15,7 +15,10 @@ from sqlmodel import Session
 
 from lifeboard.core.auth import hash_token
 from lifeboard.core.auth_models import CoreSetupToken, utcnow
-from lifeboard.core.db import get_engine
+from lifeboard.core.db import get_engine, require_migrated
+from lifeboard.core.settings import ConfigError, get_settings
+
+MAX_TTL_MINUTES = 7 * 24 * 60
 
 
 def issue_setup_token(db: Session, ttl: timedelta, *, reset_passkeys: bool = False) -> str:
@@ -34,6 +37,8 @@ def _positive(value: str) -> int:
     n = int(value)
     if n <= 0:
         raise argparse.ArgumentTypeError("must be positive")
+    if n > MAX_TTL_MINUTES:
+        raise argparse.ArgumentTypeError(f"must be at most {MAX_TTL_MINUTES} (7 days)")
     return n
 
 
@@ -55,6 +60,10 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.command == "issue-setup-token":
+        try:
+            require_migrated(get_settings())
+        except ConfigError as e:
+            parser.exit(1, f"{parser.prog}: {e}\n")
         with Session(get_engine()) as db:
             token = issue_setup_token(
                 db, timedelta(minutes=args.ttl_minutes), reset_passkeys=args.reset_passkeys

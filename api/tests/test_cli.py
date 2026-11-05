@@ -46,3 +46,31 @@ def test_reset_passkeys_flag(tables: None, capsys: pytest.CaptureFixture[str]) -
         row = db.exec(select(CoreSetupToken)).one()
     assert row.token_hash == hash_token(token)
     assert row.reset_passkeys is True
+
+
+def test_unmigrated_data_dir_is_refused_without_creating_the_db(
+    data_dir, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["issue-setup-token"])
+    assert exit_info.value.code != 0
+    err = capsys.readouterr().err
+    assert "make migrate" in err and "Traceback" not in err
+    assert not (data_dir / "lifeboard.db").exists()
+
+
+@pytest.mark.parametrize("minutes", ["10081", "99999999999"])
+def test_ttl_over_a_week_is_refused(
+    tables: None, capsys: pytest.CaptureFixture[str], minutes: str
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["issue-setup-token", "--ttl-minutes", minutes])
+    assert exit_info.value.code == 2
+    assert "at most 10080 (7 days)" in capsys.readouterr().err
+
+
+def test_ttl_of_a_week_is_accepted(tables: None, capsys: pytest.CaptureFixture[str]) -> None:
+    _issue(capsys, "--ttl-minutes", "10080")
+    with Session(get_engine()) as db:
+        row = db.exec(select(CoreSetupToken)).one()
+    assert row.expires_at - utcnow() > timedelta(days=6, hours=23)

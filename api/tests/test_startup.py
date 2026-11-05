@@ -82,9 +82,19 @@ def test_error_says_how_to_generate() -> None:
         require_secrets(Settings(session_secret="", mcp_token=GOOD))
 
 
-def test_startup_succeeds_with_secrets() -> None:
+def test_startup_succeeds_with_secrets(tables: None) -> None:
     with TestClient(create_app()) as client:
         assert client.get("/api/health").status_code == 200
+
+
+def test_startup_refuses_an_unmigrated_data_dir(data_dir: Path) -> None:
+    # Else register/begin is an anonymous 500 ("no such table").
+    with (
+        pytest.raises(ConfigError, match=r"not migrated.*make migrate"),
+        TestClient(create_app()),
+    ):
+        pass
+    assert not (data_dir / "lifeboard.db").exists()
 
 
 def test_import_and_openapi_work_without_secrets() -> None:

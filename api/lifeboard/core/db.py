@@ -13,7 +13,35 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
 from sqlmodel import Session, create_engine
 
-from lifeboard.core.settings import get_settings
+from lifeboard.core.settings import ConfigError, Settings, get_settings
+
+# The latest Alembic revision; tests/test_migrations.py fails if a new one isn't named here.
+# Code, not the scripts, because the Docker image ships migrations outside the package.
+SCHEMA_HEAD = "17d9e7cda4f4"
+
+
+def require_migrated(settings: Settings) -> None:
+    """Refuse a database that `alembic upgrade head` hasn't brought to SCHEMA_HEAD, without
+    creating the file: else the first request is a 500 ("no such table")."""
+    path = settings.data_dir / "lifeboard.db"
+    revision = None
+    if path.is_file():
+        try:
+            connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+            try:
+                rows = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+            finally:
+                connection.close()
+            revision = rows[0][0] if len(rows) == 1 else None
+        except sqlite3.Error:
+            pass
+    if revision != SCHEMA_HEAD:
+        raise ConfigError(
+            f"The database in DATA_DIR ({settings.data_dir}) is not migrated (at "
+            f"{revision or 'no revision'}, need {SCHEMA_HEAD}): run `make migrate` "
+            "(alembic upgrade head) first. Docker runs it on start."
+        )
+
 
 # Statements a summary connection may run: reads, and the transaction control the session uses.
 _READ_ACTIONS = {

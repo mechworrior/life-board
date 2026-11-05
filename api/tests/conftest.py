@@ -2,12 +2,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from sqlmodel import SQLModel
 
 import lifeboard.core.auth_models  # noqa: F401
 from lifeboard.core import plugin_routes
 from lifeboard.core.db import get_engine, get_summary_engine
 from lifeboard.core.settings import get_settings
+from tests.clients import create_tables
 
 TEST_SESSION_SECRET = "session-secret-abcdefghijklmnopqrstuvwxyz"
 TEST_MCP_TOKEN = "mcp-token-0123456789ZYXWVUTSRQPONMLKJ"
@@ -33,4 +33,4 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 @pytest.fixture
 def tables() -> None:
-    SQLModel.metadata.create_all(get_engine())
+    create_tables()

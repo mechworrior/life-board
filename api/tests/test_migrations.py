@@ -18,8 +18,8 @@ from sqlalchemy import Column, Integer, Table
 from sqlmodel import SQLModel
 
 from lifeboard import cli
-from lifeboard.core.db import get_engine
-from lifeboard.core.settings import get_settings
+from lifeboard.core.db import SCHEMA_HEAD, get_engine, require_migrated
+from lifeboard.core.settings import ConfigError, get_settings
 
 API_DIR = Path(__file__).resolve().parent.parent
 
@@ -381,3 +381,19 @@ def test_fts_skip_matches_shadow_suffixes_only(data_dir: Path) -> None:
     ]
     for quiet in quiet_names:
         assert f"'{quiet}'" not in out.stderr
+
+
+def test_schema_head_matches_the_migrations() -> None:
+    config = Config(toml_file=str(API_DIR / "pyproject.toml"))
+    assert ScriptDirectory.from_config(config).get_current_head() == SCHEMA_HEAD
+
+
+def test_upgraded_database_passes_the_startup_check(data_dir: Path) -> None:
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    require_migrated(get_settings())
+
+
+def test_database_behind_head_is_refused(data_dir: Path) -> None:
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "9c1e4d7a2b60")
+    with pytest.raises(ConfigError, match=r"9c1e4d7a2b60.*17d9e7cda4f4.*make migrate"):
+        require_migrated(get_settings())

@@ -14,6 +14,7 @@ from sqlmodel import SQLModel
 from lifeboard.core import auth_routes, registry
 from lifeboard.core.api_http import ApiHttpMiddleware
 from lifeboard.core.auth import AuthMiddleware
+from lifeboard.core.db import require_migrated
 from lifeboard.core.framing import FramingMiddleware
 from lifeboard.core.json_body import JsonBodyMiddleware
 from lifeboard.core.log import configure_logging
@@ -65,6 +66,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Checked here, not at import, so the OpenAPI export runs without secrets.
     require_secrets(get_settings())
     require_config(get_settings())
+    require_migrated(get_settings())
     yield
 
 
