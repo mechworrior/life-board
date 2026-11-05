@@ -1,6 +1,7 @@
 .git
 .github
 .env
+deploy/docker/.env.dev-secrets
 data
 **/node_modules
 **/.venv

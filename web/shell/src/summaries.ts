@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useSignedIn } from "@/auth/session";
 import { api } from "@/lib/api";
 
 export type SummaryResult = Summaries["results"][string];
@@ -43,8 +44,10 @@ export const isWaiting = (data: SummariesData | undefined, id: string) =>
 
 export function useSummaries() {
   const client = useQueryClient();
+  const signedIn = useSignedIn();
   const query = useQuery<SummariesData>({
     queryKey: SUMMARIES_KEY,
+    enabled: signedIn,
     queryFn: async ({ signal }) => {
       const reset = resetPending.has(client);
       const { data, error } = await api.GET("/api/summaries", { signal });

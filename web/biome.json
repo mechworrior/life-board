@@ -5,6 +5,8 @@
       "**",
       "!**/dist",
       "!**/node_modules",
+      "!**/playwright-report",
+      "!**/test-results",
       "!**/routeTree.gen.ts",
       "!api-client/src/schema.d.ts",
       "!api-client/openapi.json"

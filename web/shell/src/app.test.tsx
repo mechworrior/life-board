@@ -1,10 +1,6 @@
 import type { PluginInfo, Summaries } from "@lifeboard/api-client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { QueryClient } from "@tanstack/react-query";
+import { createMemoryHistory } from "@tanstack/react-router";
 import {
   act,
   cleanup,
@@ -16,9 +12,8 @@ import {
 import { Smile } from "lucide-react";
 import { Fragment, lazy, StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { App, setupApp } from "./app-setup";
 import type { WebPlugin } from "./plugin";
-import { PluginsProvider } from "./plugins-context";
-import { routeTree } from "./routeTree.gen";
 
 // openapi-fetch captures globalThis.fetch when the api client is created (at
 // import time), so install one delegating mock before any module loads.
@@ -93,6 +88,10 @@ function stubApi({
 } = {}) {
   fetchMock.mockImplementation(async (input: Request) => {
     const { pathname } = new URL(input.url);
+    if (pathname === "/api/auth/me")
+      return Response.json({ expiresAt: "2030-01-01T00:00:00Z" });
+    if (pathname === "/api/auth/logout")
+      return new Response(null, { status: 204 });
     const key = pathname === "/api/plugins" ? "plugins" : "summaries";
     if (hang.includes(key as Hang)) return new Promise<Response>(() => {});
     if (fail.includes(key as Hang))
@@ -104,6 +103,8 @@ function stubApi({
     return new Response("not found", { status: 404 });
   });
 }
+
+const appCleanups: (() => void)[] = [];
 
 function renderApp({
   desktop = false,
@@ -122,18 +123,15 @@ function renderApp({
 } = {}) {
   if (width === undefined) setDesktop(desktop);
   else setWidth(width);
-  const router = createRouter({
-    routeTree,
+  const app = setupApp({
+    queryClient: client,
     history: createMemoryHistory({ initialEntries: [path] }),
   });
+  appCleanups.push(app.cleanup);
   const Root = strict ? StrictMode : Fragment;
   const tree = () => (
     <Root>
-      <QueryClientProvider client={client}>
-        <PluginsProvider plugins={webPlugins}>
-          <RouterProvider router={router} />
-        </PluginsProvider>
-      </QueryClientProvider>
+      <App app={app} plugins={webPlugins} />
     </Root>
   );
   const { rerender } = render(tree());
@@ -142,6 +140,7 @@ function renderApp({
 }
 
 afterEach(() => {
+  for (const stop of appCleanups.splice(0)) stop();
   fetchMock.mockReset();
   vi.restoreAllMocks();
   setDesktop(false);
@@ -1100,7 +1099,8 @@ it("a double-click on Retry still restarts the busy count", async () => {
     const held = holdSummaries();
     fireEvent.click(retry);
     fireEvent.click(retry);
-    expect(held).toHaveLength(2);
+    // The api client's middleware starts fetch a microtask after the click.
+    await vi.waitFor(() => expect(held).toHaveLength(2));
     for (const h of held) await act(async () => h.resolve());
     expect(await screen.findByText(/Still working/)).toBeInTheDocument();
     const before = summaryCalls();
@@ -1118,6 +1118,7 @@ it("a cancelled summaries fetch is aborted", async () => {
     const held = holdSummaries();
     fireEvent.click(retry);
     fireEvent.click(retry);
+    await vi.waitFor(() => expect(held).toHaveLength(2));
     expect(held[0].req.signal.aborted).toBe(true);
     expect(held[1].req.signal.aborted).toBe(false);
   } finally {
@@ -1506,8 +1507,12 @@ it("a healthy /api/plugins is not polled", async () => {
 
 it("a cancelled plugins fetch is aborted", async () => {
   const held: Request[] = [];
-  fetchMock.mockImplementation((r: Request) => {
-    if (new URL(r.url).pathname === "/api/plugins") held.push(r);
+  fetchMock.mockImplementation(async (r: Request) => {
+    const { pathname } = new URL(r.url);
+    // Signed in: plugins load only with a session.
+    if (pathname === "/api/auth/me")
+      return Response.json({ expiresAt: "2030-01-01T00:00:00Z" });
+    if (pathname === "/api/plugins") held.push(r);
     return new Promise<Response>(() => {});
   });
   const client = prodClient();

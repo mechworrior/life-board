@@ -16,7 +16,16 @@ Read `docs/ROADMAP.md` before starting milestone work; the plan doc wins if they
 - **Packaging:** Docker Compose (`deploy/docker/`): `app` (uvicorn serves the API and the built SPA) and
   `caddy` (HTTPS: local CA for `localhost`, Let's Encrypt for a real domain). Images build for amd64 + arm64.
 - **Config:** env vars only, all documented in `.env.example`. No cloud SDKs in app code.
-  `SESSION_SECRET` and `MCP_TOKEN` may be empty until M2 (auth), when startup must refuse either unset.
+  `SESSION_SECRET` and `MCP_TOKEN` are required (32 to 1024 printable ASCII chars, surrounding
+  whitespace stripped, neither containing the other ignoring case); startup refuses otherwise.
+  Each needs at least 16 distinct chars (8 if only digits, or hex in one case),
+  at least 39 chars if digits only, and must not be one block repeated (`abcdabcd...`).
+  This is a typo guard, not a guarantee: structured low-entropy values can still pass.
+  Not checked: keyboard walks, dictionary words and passphrases (the operator's job); a base32
+  value is refused about 1 time in 350 (too few distinct chars).
+  Also refused as too similar: shared prefix+suffix or block over half (reversals not caught).
+  Generate with `secrets.token_urlsafe(32)` or `openssl rand -hex 32`.
+  `make dev` and `make up` generate throwaway values when they are unset.
 - Ask the user before adding dependencies beyond this stack or changing the plugin contract.
 
 ## Layout
@@ -26,6 +35,7 @@ web/                  pnpm workspace
   shell/              Vite app: layout, home screens, routing, auth UI, offline queue; plugin.ts contract
   api-client/         generated from OpenAPI (never edited by hand)
   plugins/            one folder per plugin (Tile, Page, MobilePage, quick actions)
+  e2e/                Playwright end-to-end tests (`make e2e`); builds the SPA into each run's temp DATA_DIR
 api/                  uv project
   lifeboard/main.py   FastAPI app
   lifeboard/core/     settings, db session, auth, sync, plugin contract + registry
@@ -56,17 +66,55 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
 - Plugins never import each other. Shared code lives in `web/shell` and `api/lifeboard/core`.
 - Notifications come only from `Summary.attention`.
 
+## Auth
+
+- Default-deny: `AuthMiddleware` (`api/lifeboard/core/auth.py`) checks the routing path
+  (root_path stripped) before routing, so every route type under `/api` (and `/docs`, `/redoc`,
+  `/openapi.json`) needs a session cookie unless the path is exactly in `PUBLIC_API_PATHS`.
+  New routes, mounts and websockets are protected automatically.
+- `AuthMiddleware` wraps `JsonBodyMiddleware`, `ApiHttpMiddleware` and routing (only the
+  header-only `FramingMiddleware` is outside it), so anonymous requests to protected `/api` paths
+  get 401 (never 404/405/422) before their body is read. Auth and `ApiHttpMiddleware` use
+  `is_api` (`core/api_http.py`), which also counts `/API/...` and `//api/...` as API.
+- Unsafe methods (POST/PUT/PATCH/DELETE) under `/api` also need the header `X-Lifeboard-CSRF: 1`.
+  Websockets under `/api` also need `Origin` equal to the site origin (from `PUBLIC_URL`).
+- Every app response (not Starlette's bare 500 error page) forbids framing (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`,
+  `core/framing.py`); WebAuthn ceremonies with `crossOrigin: true` are rejected.
+- Passkeys (WebAuthn) only. Every passkey registration needs a one-time setup token from
+  `make issue-setup-token`, even when signed in (first passkey, another device, or recovery).
+  Signing in replaces the caller's previous session; registering a passkey also signs out
+  every other session (recovery).
+- A plain setup token recovers a LOST passkey: the other passkeys keep working. If a device or
+  passkey may be STOLEN, use `make issue-setup-token ARGS=--reset-passkeys`: registering with
+  that token also deletes every other passkey.
+- Auth request bodies are checked before any hashing or DB lookup: tokens, flow ids and credential
+  ids must be base64url, and no string may hold a lone surrogate. A body that fails gets 422.
+- Every `/api` route (same `is_api` routing-path check) gets `JsonBodyMiddleware`
+  (`core/json_body.py`): a body typed as JSON, or untyped, must be UTF-8 JSON with finite
+  numbers, no lone surrogate and at most 64 levels of nesting (else a fixed 422
+  `Invalid JSON body`), and at most 1 MiB (else 413); bodies over 16 KiB are checked in the
+  threadpool. Non-API paths (SPA, docs) take no body and pass through unread. A request without
+  a valid session (so only a public auth path) has any body capped at 16 KiB (`ANON_MAX_BODY`,
+  413) by `AuthMiddleware`. The 422 handler (`main.validation_error`) never echoes the input.
+  `tests/test_no_5xx.py` fuzzes every route.
+- MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`); it never accepts the cookie.
+
 ## Commands
 
 ```
 # per-side: test-api test-web lint-api lint-web; override tools with UV=... PNPM=...
 make install      # api (uv sync) + web (pnpm install)
-make dev          # API on :8000 (reload) + Vite on :5173 (proxies /api)
-make test         # pytest + pnpm test
+make dev          # API on :8000 (reload) + Vite on :5173 (proxies /api); open http://localhost:5173
+                  # (PUBLIC_URL defaults to that origin, which passkeys are bound to)
+make test         # pytest + pnpm test (unit tests only)
+make e2e          # Playwright (Chromium) auth flows against a fresh server on :8300 and a temp DB;
+                  # passkeys come from a Chromium virtual authenticator (context.credentials)
 make lint         # ruff check/format --check, biome, tsc
 make api-client   # regenerate web/api-client from the OpenAPI schema
 make api-client-check  # fail if web/api-client is stale
 make migrate      # alembic upgrade head against $DATA_DIR/lifeboard.db
+make issue-setup-token  # one-time passkey setup/recovery token; ARGS=--reset-passkeys if one may be stolen
+                        # (docker: compose exec app python -m lifeboard.cli issue-setup-token [--reset-passkeys])
 make build        # build the SPA to web/shell/dist
 make up           # docker compose up --build (https://localhost); make down / make logs
 ```

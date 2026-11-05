@@ -6,6 +6,7 @@ import {
   useEffect,
   useMemo,
 } from "react";
+import { useSignedIn } from "@/auth/session";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { api } from "@/lib/api";
 import type { WebPlugin } from "./plugin";
@@ -46,8 +47,11 @@ export function PluginsProvider({
   children: ReactNode;
 }) {
   const client = useQueryClient();
+  const signedIn = useSignedIn();
   const query = useQuery({
     queryKey: ["plugins"],
+    // Anonymous requests only 401; wait for the session.
+    enabled: signedIn,
     queryFn: async ({ signal }) => {
       const { data, error } = await api.GET("/api/plugins", { signal });
       if (error || !data) throw new Error("failed to load plugins");

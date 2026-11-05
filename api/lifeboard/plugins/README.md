@@ -2,7 +2,7 @@
 
 1. Copy `api/lifeboard/plugins/dummy` to `api/lifeboard/plugins/<id>`. `<id>` is a lowercase
    slug with no `_` (`^[a-z][a-z0-9]*$`) and not one of the reserved ids (`plugins`,
-   `summaries`, `health`, `sync`, `auth`, `alembic`, `sqlite`).
+   `summaries`, `health`, `sync`, `auth`, `core`, `mcp`, `alembic`, `sqlite`).
 2. Set `id`, `name` and `description` on the plugin class. Its router is mounted at `/api/<id>`.
    Rename the copied response models too (`DummyHello` -> `<Id>Hello`): OpenAPI schema names
    come from class names, and two models with the same name do not fail; both are silently
@@ -22,6 +22,12 @@
 
 Startup fails if an id is reserved, duplicated or not a slug, or if any table in the metadata
 is not listed in the `tables` of the plugin its `<id>_` prefix names.
+
+Request bodies under `/api` that are typed as JSON, or untyped, must be valid JSON
+(`core/json_body.py`), else a 422 `Invalid JSON body` before the route runs. A route taking a
+binary or other non-JSON upload must have its clients send a non-JSON `Content-Type`, e.g.
+`application/octet-stream`: `fetch(url, {body: arrayBuffer})` sends none, so the body is
+refused as invalid JSON.
 
 `summary()` must be `async def`; a plain `def` is reported as `failed`. It is read-only:
 `Ctx.session` is its own session on a fresh connection that refuses every write (`query_only`
