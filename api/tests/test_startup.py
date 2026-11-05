@@ -304,6 +304,8 @@ def test_redact_url_masks_up_to_the_last_at(public_url: str) -> None:
         ("https://[::1]:8443", "https://[::1]"),
         ("localhost", "<PUBLIC_URL>"),
         ("https://[zz]", "<PUBLIC_URL>"),
+        # A look-alike '@' anywhere, even in the path (urlsplit refuses it in the host).
+        ("https://example.com/a﹫b", "<PUBLIC_URL>"),
     ],
 )
 def test_redact_url_shows_only_scheme_and_host(public_url: str, shown: str) -> None:
@@ -353,6 +355,8 @@ def test_lookalike_at_sign_never_shows_the_password(
         "https://ghp_TOKENhunter2:x＠host.example",
         "https://ghp_TOKENhunter2:x﹫host.example",
         "https://ghp_TOKENhunter2:notaport",
+        "https://ghp_TOKENhunter2:١٢٣",  # Arabic-Indic digits
+        "https://ghp_TOKENhunter2:１２３",  # fullwidth digits
     ],
 )
 def test_redact_url_never_shows_a_username_read_as_the_host(
