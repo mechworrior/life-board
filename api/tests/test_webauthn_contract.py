@@ -1,5 +1,5 @@
-"""Contract every WebAuthnVerifier must meet. Add the real verifier, with a credential factory
-that produces real attestations/assertions, to IMPLEMENTATIONS when it lands."""
+"""Contract every WebAuthnVerifier must meet: the fake (with FakeAuthenticator) and the real
+py_webauthn verifier (with SoftAuthenticator's real CBOR and signatures)."""
 
 import secrets
 from collections.abc import Callable
@@ -12,12 +12,14 @@ from lifeboard.core.auth import b64url
 from lifeboard.core.webauthn import (
     SUPPORTED_PUB_KEY_ALGS,
     AuthenticationResponseJSON,
+    PyWebAuthnVerifier,
     RegistrationResponseJSON,
     VerifiedRegistration,
     WebAuthnError,
     WebAuthnVerifier,
 )
 from tests.fakes import FakeAuthenticator, FakeWebAuthn
+from tests.soft_authenticator import SoftAuthenticator
 
 ORIGIN = "https://life.example"
 RP_ID = "life.example"
@@ -31,7 +33,10 @@ class Impl:
     authenticator: Callable[..., Any]
 
 
-IMPLEMENTATIONS = [pytest.param(Impl(FakeWebAuthn, FakeAuthenticator), id="fake")]
+IMPLEMENTATIONS = [
+    pytest.param(Impl(FakeWebAuthn, FakeAuthenticator), id="fake"),
+    pytest.param(Impl(PyWebAuthnVerifier, SoftAuthenticator), id="real"),
+]
 
 
 @pytest.fixture(params=IMPLEMENTATIONS)
@@ -160,3 +165,69 @@ def test_authentication_accepts_a_counter_that_increases_or_is_absent(
 ) -> None:
     verified = _authenticate(impl, verify={"current_sign_count": current}, sign_count=new)
     assert verified.new_sign_count == new
+
+
+# Hostile input must raise WebAuthnError (a 401), never anything that would become a 500.
+MALFORMED_REGISTRATIONS = {
+    "client_data_not_base64": {"clientDataJSON": "!!!"},
+    "client_data_not_json": {"clientDataJSON": b64url(b"\xff\xfe")},
+    "client_data_json_list": {"clientDataJSON": b64url(b"[]")},
+    "attestation_not_cbor": {"attestationObject": b64url(b"\xff\xff\xff")},
+    "attestation_empty": {"attestationObject": ""},
+    "attestation_cbor_int": {"attestationObject": b64url(b"\x01")},
+}
+
+
+@pytest.mark.parametrize("response", MALFORMED_REGISTRATIONS.values(), ids=MALFORMED_REGISTRATIONS)
+def test_registration_rejects_malformed_input(impl: Impl, response: dict[str, Any]) -> None:
+    challenge = secrets.token_bytes(32)
+    raw = impl.authenticator().register(challenge=b64url(challenge), origin=ORIGIN, rp_id=RP_ID)
+    raw["response"] |= response
+    with pytest.raises(WebAuthnError):
+        impl.verifier().verify_registration(
+            RegistrationResponseJSON.model_validate(raw),
+            expected_challenge=challenge,
+            expected_origin=ORIGIN,
+            expected_rp_id=RP_ID,
+            require_user_verification=True,
+            supported_pub_key_algs=SUPPORTED_PUB_KEY_ALGS,
+        )
+
+
+MALFORMED_AUTHENTICATIONS = {
+    "authenticator_data_short": {"authenticatorData": b64url(b"\x00" * 5)},
+    "authenticator_data_not_base64": {"authenticatorData": "@@@"},
+    "client_data_not_json": {"clientDataJSON": b64url(b"\xff\xfe")},
+    "signature_garbage": {"signature": b64url(b"\x00")},
+    "signature_not_base64": {"signature": "@@@"},
+    "user_handle_not_base64": {"userHandle": "@@@"},
+}
+
+
+@pytest.mark.parametrize(
+    "response", MALFORMED_AUTHENTICATIONS.values(), ids=MALFORMED_AUTHENTICATIONS
+)
+def test_authentication_rejects_malformed_input(impl: Impl, response: dict[str, Any]) -> None:
+    authenticator = impl.authenticator()
+    registered, _ = _register(impl, authenticator)
+    handle, challenge = b"h" * 32, secrets.token_bytes(32)
+    raw = authenticator.authenticate(
+        challenge=b64url(challenge),
+        origin=ORIGIN,
+        rp_id=RP_ID,
+        user_handle=handle,
+        sign_count=1,
+    )
+    raw["response"] |= response
+    credential = AuthenticationResponseJSON.model_validate(raw)
+    with pytest.raises(WebAuthnError):
+        impl.verifier().verify_authentication(
+            credential,
+            expected_challenge=challenge,
+            expected_origin=ORIGIN,
+            expected_rp_id=RP_ID,
+            require_user_verification=True,
+            expected_user_handle=handle,
+            public_key=registered.public_key,
+            current_sign_count=registered.sign_count,
+        )
