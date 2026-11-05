@@ -35,6 +35,7 @@ web/                  pnpm workspace
   shell/              Vite app: layout, home screens, routing, auth UI, offline queue; plugin.ts contract
   api-client/         generated from OpenAPI (never edited by hand)
   plugins/            one folder per plugin (Tile, Page, MobilePage, quick actions)
+  e2e/                Playwright end-to-end tests (`make e2e`); builds the SPA into api/lifeboard/static
 api/                  uv project
   lifeboard/main.py   FastAPI app
   lifeboard/core/     settings, db session, auth, sync, plugin contract + registry
@@ -91,7 +92,9 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
 # per-side: test-api test-web lint-api lint-web; override tools with UV=... PNPM=...
 make install      # api (uv sync) + web (pnpm install)
 make dev          # API on :8000 (reload) + Vite on :5173 (proxies /api)
-make test         # pytest + pnpm test
+make test         # pytest + pnpm test (unit tests only)
+make e2e          # Playwright (Chromium) auth flows against a fresh server on :8300 and a temp DB;
+                  # passkeys come from a Chromium virtual authenticator (context.credentials)
 make lint         # ruff check/format --check, biome, tsc
 make api-client   # regenerate web/api-client from the OpenAPI schema
 make api-client-check  # fail if web/api-client is stale
