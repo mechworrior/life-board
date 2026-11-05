@@ -1,9 +1,9 @@
 {
   "permissions": {
     "deny": [
-      "Read(./.env)",
-      "Read(./deploy/docker/.env.dev-secrets)",
-      "Read(./data/**)",
+      "Read(/.env)",
+      "Read(/deploy/docker/.env.dev-secrets)",
+      "Read(/data/**)",
       "Read(//var/lib/docker/volumes/**)",
       "Bash(docker compose*down*-v*)",
       "Bash(docker compose*down*--volumes*)",
