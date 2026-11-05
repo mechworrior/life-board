@@ -14,7 +14,8 @@ const windows = process.platform === "win32";
 
 // The run's temp DATA_DIR (from env.ts) is removed here once uvicorn has exited, or once a
 // startup step (build, alembic) has failed: on Windows nothing can delete it while the server
-// holds lifeboard.db. Only such a folder, never a data dir handed in by hand. globalTeardown reads serve.pid to stop this process on Windows.
+// holds lifeboard.db. Only such a folder, never a data dir handed in by hand. globalTeardown
+// reads serve.pid to stop this process on Windows.
 const dataDir = process.env.DATA_DIR;
 const ownsDataDir =
   !!dataDir && path.basename(dataDir).startsWith("lifeboard-e2e-");
