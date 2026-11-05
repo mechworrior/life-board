@@ -1,5 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { usePasskey } from "@/auth/passkey";
 import { useLogin, useRegister } from "@/auth/session";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,9 +31,11 @@ export function safeRedirect(target: string) {
 export function Login({ redirect }: { redirect: string }) {
   const router = useRouter();
   const [token, setToken] = useState("");
+  const supported = usePasskey().isSupported();
   const login = useLogin();
   const register = useRegister();
   const error = login.error ?? register.error;
+  const unsupported = "This browser doesn't support passkeys.";
   const done = () => router.history.push(safeRedirect(redirect));
 
   function onRegister(event: FormEvent) {
@@ -49,7 +52,7 @@ export function Login({ redirect }: { redirect: string }) {
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <Button
-            disabled={login.isPending}
+            disabled={!supported || login.isPending}
             onClick={() => {
               register.reset();
               login.mutate(undefined, { onSuccess: done });
@@ -57,6 +60,9 @@ export function Login({ redirect }: { redirect: string }) {
           >
             Sign in with passkey
           </Button>
+          {!supported && (
+            <p className="text-sm text-destructive">{unsupported}</p>
+          )}
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error.message}
@@ -81,7 +87,7 @@ export function Login({ redirect }: { redirect: string }) {
             <Button
               type="submit"
               variant="outline"
-              disabled={register.isPending || !token.trim()}
+              disabled={!supported || register.isPending || !token.trim()}
             >
               Set up passkey
             </Button>

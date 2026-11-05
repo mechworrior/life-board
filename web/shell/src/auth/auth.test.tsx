@@ -46,12 +46,14 @@ function stubApi({
   pluginsStatus = 200,
   summariesStatus = 200,
   finishStatus = 200,
+  finishDetail = "Finish failed",
   logoutStatus = 204,
 }: {
   meStatus?: number; // 0 = network error
   pluginsStatus?: number;
   summariesStatus?: number;
   finishStatus?: number;
+  finishDetail?: string;
   logoutStatus?: number; // 0 = network error
 } = {}) {
   const calls: Calls = [];
@@ -78,7 +80,7 @@ function stubApi({
     if (pathname.endsWith("/finish")) {
       if (finishStatus !== 200)
         return Response.json(
-          { detail: "Passkeys are not available yet" },
+          { detail: finishDetail },
           { status: finishStatus },
         );
       session = true;
@@ -168,15 +170,61 @@ it("login runs begin, authenticate, finish and lands on the redirect target", as
   ]);
 });
 
-it("the stub client shows its message in an alert", async () => {
+it("a client error shows its message in an alert", async () => {
   stubApi();
-  renderApp("/login");
+  const passkey = fakePasskey();
+  vi.mocked(passkey.authenticate).mockRejectedValue(
+    new Error("Passkey request was cancelled or timed out."),
+  );
+  renderApp("/login", passkey);
   fireEvent.click(
     await screen.findByRole("button", { name: "Sign in with passkey" }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Passkeys are not available yet",
+    "Passkey request was cancelled or timed out.",
   );
+});
+
+it.each([
+  [401, "Authentication failed"],
+  [403, "Setup token is invalid or expired"],
+  [409, "Passkey already registered"],
+])("a server %i shows its detail in the alert", async (status, detail) => {
+  stubApi({ finishStatus: status, finishDetail: detail });
+  renderApp("/login", fakePasskey());
+  fireEvent.change(await screen.findByLabelText("Setup token"), {
+    target: { value: "tok" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Set up passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+});
+
+it("an unsupported browser shows a notice and disables both buttons", async () => {
+  stubApi();
+  const passkey = { ...fakePasskey(), isSupported: () => false };
+  renderApp("/login", passkey);
+  expect(
+    await screen.findByText("This browser doesn't support passkeys."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Sign in with passkey" }),
+  ).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Setup token"), {
+    target: { value: "tok" },
+  });
+  expect(screen.getByRole("button", { name: "Set up passkey" })).toBeDisabled();
+});
+
+it("a supported browser shows no notice and enables the buttons", async () => {
+  stubApi();
+  renderApp("/login", fakePasskey());
+  const signIn = await screen.findByRole("button", {
+    name: "Sign in with passkey",
+  });
+  expect(signIn).toBeEnabled();
+  expect(
+    screen.queryByText("This browser doesn't support passkeys."),
+  ).toBeNull();
 });
 
 it("setup-token registration sends the token to begin and finish", async () => {
