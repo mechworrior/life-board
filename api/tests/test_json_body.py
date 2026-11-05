@@ -1,4 +1,6 @@
+import base64
 import json
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -269,6 +271,55 @@ def test_anonymous_body_at_the_cap_is_checked(check_calls: list[int]) -> None:
     )
     assert response.status_code != 413
     assert check_calls == [ANON_MAX_BODY]
+
+
+def test_anonymous_cap_is_16_kib() -> None:
+    # 16 anonymous senders of valid depth-63 64 KiB bodies pinned the server at 38 req/s.
+    response = anon_client(create_app()).post(
+        "/api/auth/register/finish",
+        content=b" " * (16 * 1024 + 1),
+        headers={"Content-Type": "application/json", "X-Lifeboard-CSRF": "1"},
+    )
+    assert response.status_code == 413
+
+
+def _b64(size: int) -> str:
+    return base64.urlsafe_b64encode(os.urandom(size)).rstrip(b"=").decode()
+
+
+def test_largest_realistic_registration_fits_the_anonymous_cap(check_calls: list[int]) -> None:
+    # Every field a browser may send, at its largest: a 1023-byte credential id, an RSA-4096
+    # key, and "packed" attestation with a 512-byte signature and three 1.2 KB certificates.
+    auth_data = 37 + 16 + 2 + 1023 + 541
+    body = json.dumps(
+        {
+            "flowId": f"{_b64(150)}.{_b64(32)}",
+            "setupToken": _b64(32),
+            "credential": {
+                "id": _b64(1023),
+                "rawId": _b64(1023),
+                "type": "public-key",
+                "authenticatorAttachment": "cross-platform",
+                "clientExtensionResults": {"credProps": {"rk": True}},
+                "response": {
+                    "clientDataJSON": _b64(260),
+                    "attestationObject": _b64(auth_data + 512 + 3 * 1200 + 60),
+                    "authenticatorData": _b64(auth_data),
+                    "transports": ["usb", "nfc", "hybrid", "ble", "internal"],
+                    "publicKeyAlgorithm": -257,
+                    "publicKey": _b64(550),
+                },
+            },
+        }
+    ).encode()
+    assert len(body) > 14_000
+    response = anon_client(create_app()).post(
+        "/api/auth/register/finish",
+        content=body,
+        headers={"Content-Type": "application/json", "X-Lifeboard-CSRF": "1"},
+    )
+    assert response.status_code != 413
+    assert check_calls == [len(body)]
 
 
 @pytest.mark.parametrize("streamed", [False, True], ids=["content-length", "streamed"])

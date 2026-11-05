@@ -35,7 +35,7 @@ from lifeboard.core.api_http import is_api
 
 MAX_JSON_DEPTH = 64
 MAX_JSON_BODY_BYTES = 1024 * 1024  # 1 MiB; nothing the app accepts comes close
-ANON_MAX_BODY = 64 * 1024  # without a session; a real passkey ceremony body is a few KB
+ANON_MAX_BODY = 16 * 1024  # without a session; the largest real registration is about 14 KB
 
 INVALID_JSON = {"detail": "Invalid JSON body"}
 TOO_LARGE = {"detail": "Request body too large"}
