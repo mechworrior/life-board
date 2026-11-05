@@ -34,7 +34,8 @@ CSRF_HEADER = "X-Lifeboard-CSRF"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 SESSION_STATE_KEY = "lifeboard_session"
-# Outside /api but still need a session.
+# Outside /api but still need a session, with or without a trailing slash (routing would
+# redirect that to the bare path).
 DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 
 # Exact routing paths (root_path stripped) reachable without a session. Everything else under
@@ -229,7 +230,7 @@ class AuthMiddleware:
             return
         # The path routing matches on: scope["path"] includes root_path in current Starlette.
         path = get_route_path(scope) if scope["type"] in ("http", "websocket") else ""
-        if not (is_api(path) or path in DOCS_PATHS):
+        if not (is_api(path) or path.rstrip("/") in DOCS_PATHS):
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)

@@ -147,6 +147,16 @@ def test_docs_need_a_session(path: str) -> None:
     assert auth_client(app).get(path).status_code == 200
 
 
+@pytest.mark.parametrize("path", ["/docs/", "/docs/oauth2-redirect/", "/redoc/", "/openapi.json/"])
+def test_docs_with_a_trailing_slash_need_a_session(path: str) -> None:
+    # Routing would answer the anonymous caller with a 307 to the path without the slash.
+    app = create_app()
+    assert anon_client(app).get(path, follow_redirects=False).status_code == 401
+    signed_in = auth_client(app).get(path, follow_redirects=False)
+    assert signed_in.status_code == 307
+    assert signed_in.headers["location"].endswith(path.rstrip("/"))
+
+
 def test_plugin_route_shadowing_public_template_is_protected() -> None:
     plugin = FakePlugin("x")
 
