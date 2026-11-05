@@ -2,6 +2,7 @@ packages:
   - shell
   - api-client
   - plugins/*
+  - e2e
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:

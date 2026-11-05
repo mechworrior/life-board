@@ -63,6 +63,186 @@
         "title": "AttentionItem",
         "type": "object"
       },
+      "AuthenticationResponseJSON": {
+        "properties": {
+          "authenticatorAttachment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authenticatorattachment"
+          },
+          "clientExtensionResults": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Clientextensionresults",
+            "type": "object"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "title": "Id",
+            "type": "string"
+          },
+          "rawId": {
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "title": "Rawid",
+            "type": "string"
+          },
+          "response": {
+            "$ref": "#/components/schemas/AuthenticatorAssertionResponseJSON"
+          },
+          "type": {
+            "const": "public-key",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rawId",
+          "response",
+          "type"
+        ],
+        "title": "AuthenticationResponseJSON",
+        "type": "object"
+      },
+      "AuthenticatorAssertionResponseJSON": {
+        "properties": {
+          "authenticatorData": {
+            "title": "Authenticatordata",
+            "type": "string"
+          },
+          "clientDataJSON": {
+            "title": "Clientdatajson",
+            "type": "string"
+          },
+          "signature": {
+            "title": "Signature",
+            "type": "string"
+          },
+          "userHandle": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Userhandle"
+          }
+        },
+        "required": [
+          "clientDataJSON",
+          "authenticatorData",
+          "signature"
+        ],
+        "title": "AuthenticatorAssertionResponseJSON",
+        "type": "object"
+      },
+      "AuthenticatorAttestationResponseJSON": {
+        "properties": {
+          "attestationObject": {
+            "title": "Attestationobject",
+            "type": "string"
+          },
+          "authenticatorData": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authenticatordata"
+          },
+          "clientDataJSON": {
+            "title": "Clientdatajson",
+            "type": "string"
+          },
+          "publicKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publickey"
+          },
+          "publicKeyAlgorithm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publickeyalgorithm"
+          },
+          "transports": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transports"
+          }
+        },
+        "required": [
+          "clientDataJSON",
+          "attestationObject"
+        ],
+        "title": "AuthenticatorAttestationResponseJSON",
+        "type": "object"
+      },
+      "AuthenticatorSelectionCriteria": {
+        "properties": {
+          "requireResidentKey": {
+            "title": "Requireresidentkey",
+            "type": "boolean"
+          },
+          "residentKey": {
+            "enum": [
+              "discouraged",
+              "preferred",
+              "required"
+            ],
+            "title": "Residentkey",
+            "type": "string"
+          },
+          "userVerification": {
+            "enum": [
+              "discouraged",
+              "preferred",
+              "required"
+            ],
+            "title": "Userverification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "residentKey",
+          "requireResidentKey",
+          "userVerification"
+        ],
+        "title": "AuthenticatorSelectionCriteria",
+        "type": "object"
+      },
       "BookAttrs": {
         "properties": {
           "format": {
@@ -949,6 +1129,41 @@
         "title": "LibraryItemOut",
         "type": "object"
       },
+      "LoginBeginResponse": {
+        "properties": {
+          "flowId": {
+            "title": "Flowid",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/PublicKeyCredentialRequestOptionsJSON"
+          }
+        },
+        "required": [
+          "flowId",
+          "options"
+        ],
+        "title": "LoginBeginResponse",
+        "type": "object"
+      },
+      "LoginFinishRequest": {
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/AuthenticationResponseJSON"
+          },
+          "flowId": {
+            "pattern": "^[A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]*)?$",
+            "title": "Flowid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flowId",
+          "credential"
+        ],
+        "title": "LoginFinishRequest",
+        "type": "object"
+      },
       "LookupResult": {
         "properties": {
           "fields": {
@@ -1000,6 +1215,20 @@
         "title": "LookupResult",
         "type": "object"
       },
+      "Me": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expiresAt"
+        ],
+        "title": "Me",
+        "type": "object"
+      },
       "PluginInfo": {
         "properties": {
           "description": {
@@ -1021,6 +1250,312 @@
           "description"
         ],
         "title": "PluginInfo",
+        "type": "object"
+      },
+      "PublicKeyCredentialCreationOptionsJSON": {
+        "properties": {
+          "attestation": {
+            "default": "none",
+            "enum": [
+              "none",
+              "indirect",
+              "direct",
+              "enterprise"
+            ],
+            "title": "Attestation",
+            "type": "string"
+          },
+          "authenticatorSelection": {
+            "$ref": "#/components/schemas/AuthenticatorSelectionCriteria"
+          },
+          "challenge": {
+            "title": "Challenge",
+            "type": "string"
+          },
+          "excludeCredentials": {
+            "items": {
+              "$ref": "#/components/schemas/PublicKeyCredentialDescriptorJSON"
+            },
+            "title": "Excludecredentials",
+            "type": "array"
+          },
+          "pubKeyCredParams": {
+            "items": {
+              "$ref": "#/components/schemas/PublicKeyCredentialParameters"
+            },
+            "title": "Pubkeycredparams",
+            "type": "array"
+          },
+          "rp": {
+            "$ref": "#/components/schemas/PublicKeyCredentialRpEntity"
+          },
+          "timeout": {
+            "title": "Timeout",
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PublicKeyCredentialUserEntityJSON"
+          }
+        },
+        "required": [
+          "rp",
+          "user",
+          "challenge",
+          "pubKeyCredParams",
+          "timeout",
+          "excludeCredentials",
+          "authenticatorSelection"
+        ],
+        "title": "PublicKeyCredentialCreationOptionsJSON",
+        "type": "object"
+      },
+      "PublicKeyCredentialDescriptorJSON": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "transports": {
+            "default": [],
+            "items": {
+              "enum": [
+                "ble",
+                "cable",
+                "hybrid",
+                "internal",
+                "nfc",
+                "smart-card",
+                "usb"
+              ],
+              "type": "string"
+            },
+            "title": "Transports",
+            "type": "array"
+          },
+          "type": {
+            "const": "public-key",
+            "default": "public-key",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "PublicKeyCredentialDescriptorJSON",
+        "type": "object"
+      },
+      "PublicKeyCredentialParameters": {
+        "properties": {
+          "alg": {
+            "title": "Alg",
+            "type": "integer"
+          },
+          "type": {
+            "const": "public-key",
+            "default": "public-key",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alg"
+        ],
+        "title": "PublicKeyCredentialParameters",
+        "type": "object"
+      },
+      "PublicKeyCredentialRequestOptionsJSON": {
+        "properties": {
+          "allowCredentials": {
+            "items": {
+              "$ref": "#/components/schemas/PublicKeyCredentialDescriptorJSON"
+            },
+            "title": "Allowcredentials",
+            "type": "array"
+          },
+          "challenge": {
+            "title": "Challenge",
+            "type": "string"
+          },
+          "rpId": {
+            "title": "Rpid",
+            "type": "string"
+          },
+          "timeout": {
+            "title": "Timeout",
+            "type": "integer"
+          },
+          "userVerification": {
+            "enum": [
+              "discouraged",
+              "preferred",
+              "required"
+            ],
+            "title": "Userverification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge",
+          "timeout",
+          "rpId",
+          "allowCredentials",
+          "userVerification"
+        ],
+        "title": "PublicKeyCredentialRequestOptionsJSON",
+        "type": "object"
+      },
+      "PublicKeyCredentialRpEntity": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PublicKeyCredentialRpEntity",
+        "type": "object"
+      },
+      "PublicKeyCredentialUserEntityJSON": {
+        "properties": {
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "displayName"
+        ],
+        "title": "PublicKeyCredentialUserEntityJSON",
+        "type": "object"
+      },
+      "RegisterBeginRequest": {
+        "properties": {
+          "setupToken": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setuptoken"
+          }
+        },
+        "title": "RegisterBeginRequest",
+        "type": "object"
+      },
+      "RegisterBeginResponse": {
+        "properties": {
+          "flowId": {
+            "title": "Flowid",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/PublicKeyCredentialCreationOptionsJSON"
+          }
+        },
+        "required": [
+          "flowId",
+          "options"
+        ],
+        "title": "RegisterBeginResponse",
+        "type": "object"
+      },
+      "RegisterFinishRequest": {
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/RegistrationResponseJSON"
+          },
+          "flowId": {
+            "pattern": "^[A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]*)?$",
+            "title": "Flowid",
+            "type": "string"
+          },
+          "setupToken": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setuptoken"
+          }
+        },
+        "required": [
+          "flowId",
+          "credential"
+        ],
+        "title": "RegisterFinishRequest",
+        "type": "object"
+      },
+      "RegistrationResponseJSON": {
+        "properties": {
+          "authenticatorAttachment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authenticatorattachment"
+          },
+          "clientExtensionResults": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Clientextensionresults",
+            "type": "object"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "title": "Id",
+            "type": "string"
+          },
+          "rawId": {
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "title": "Rawid",
+            "type": "string"
+          },
+          "response": {
+            "$ref": "#/components/schemas/AuthenticatorAttestationResponseJSON"
+          },
+          "type": {
+            "const": "public-key",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rawId",
+          "response",
+          "type"
+        ],
+        "title": "RegistrationResponseJSON",
         "type": "object"
       },
       "SeriesStatus": {
@@ -1224,6 +1759,185 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/auth/login/begin": {
+      "post": {
+        "operationId": "login_begin_api_auth_login_begin_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginBeginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Login Begin",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/login/finish": {
+      "post": {
+        "operationId": "login_finish_api_auth_login_finish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginFinishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login Finish",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "logout_api_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "operationId": "me_api_auth_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/register/begin": {
+      "post": {
+        "operationId": "register_begin_api_auth_register_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterBeginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterBeginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Begin",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/register/finish": {
+      "post": {
+        "operationId": "register_finish_api_auth_register_finish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterFinishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Finish",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/dummy/hello": {
       "get": {
         "operationId": "hello_api_dummy_hello_get",

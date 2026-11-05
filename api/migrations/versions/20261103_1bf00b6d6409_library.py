@@ -1,7 +1,7 @@
 """library
 
 Revision ID: 1bf00b6d6409
-Revises: 25fe0203a888
+Revises: 17d9e7cda4f4
 Create Date: 2026-11-03 14:00:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "1bf00b6d6409"
-down_revision: str | Sequence[str] | None = "25fe0203a888"
+down_revision: str | Sequence[str] | None = "17d9e7cda4f4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

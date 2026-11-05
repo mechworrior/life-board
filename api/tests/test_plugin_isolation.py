@@ -2,7 +2,6 @@ import asyncio
 import time
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import Column, Integer, text
 from sqlalchemy.orm import registry
 
@@ -10,6 +9,7 @@ from lifeboard.core import plugin_routes
 from lifeboard.core.db import get_engine
 from lifeboard.core.plugin import Ctx, DateRange, Summary
 from lifeboard.main import create_app
+from tests.clients import auth_client
 from tests.fakes import FakePlugin
 
 
@@ -37,7 +37,7 @@ def test_plugins_get_separate_sessions() -> None:
         return Summary(metrics={})
 
     app = create_app([FakePlugin("aa", ctx_handler=breaker), FakePlugin("bb", ctx_handler=healthy)])
-    results = TestClient(app).get("/api/summaries").json()["results"]
+    results = auth_client(app).get("/api/summaries").json()["results"]
     assert results["aa"]["kind"] == "failed"
     assert results["bb"]["status"] == "ok"
     assert len(set(seen)) == 2
@@ -51,7 +51,7 @@ def test_blocking_plugin_times_out_on_time(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.3)
     app = create_app([FakePlugin("good"), FakePlugin("slow", handler=blocker)])
     started = time.monotonic()
-    response = TestClient(app).get("/api/summaries")
+    response = auth_client(app).get("/api/summaries")
     assert time.monotonic() - started < 1.5
     results = response.json()["results"]
     assert results["good"]["status"] == "ok"
@@ -68,7 +68,7 @@ def test_blocking_plugin_times_out_on_time(monkeypatch: pytest.MonkeyPatch) -> N
     ],
 )
 def test_range_edge_is_422(params: dict[str, str], loc: str) -> None:
-    response = TestClient(create_app()).get("/api/summaries", params=params)
+    response = auth_client(create_app()).get("/api/summaries", params=params)
     assert response.status_code == 422, response.text
     assert response.json()["detail"][0]["loc"] == ["query", loc]
 
@@ -78,7 +78,7 @@ def test_plugin_cancelled_error_is_failed() -> None:
         raise asyncio.CancelledError
 
     app = create_app([FakePlugin("good"), FakePlugin("bad", handler=cancelled)])
-    response = TestClient(app).get("/api/summaries")
+    response = auth_client(app).get("/api/summaries")
     assert response.status_code == 200
     results = response.json()["results"]
     assert results["good"]["status"] == "ok"
@@ -105,7 +105,7 @@ def test_plugin_swallowing_cancellation_times_out(monkeypatch: pytest.MonkeyPatc
     app = create_app(
         [FakePlugin("aa", handler=swallow), FakePlugin("bb", handler=swallow_blocking)]
     )
-    results = TestClient(app).get("/api/summaries").json()["results"]
+    results = auth_client(app).get("/api/summaries").json()["results"]
     assert results["aa"]["kind"] == "timeout"
     assert results["bb"]["kind"] == "timeout"
 
@@ -125,7 +125,7 @@ def test_non_finite_metrics_are_invalid(metrics: dict) -> None:
         return Summary(metrics=metrics)
 
     app = create_app([FakePlugin("good"), FakePlugin("bad", handler=bad)])
-    results = TestClient(app).get("/api/summaries").json()["results"]
+    results = auth_client(app).get("/api/summaries").json()["results"]
     assert results["good"]["status"] == "ok"
     assert results["bad"]["kind"] == "invalid"
 
@@ -139,7 +139,7 @@ def test_metrics_overflowing_a_double_are_invalid(metrics: dict) -> None:
         return Summary(metrics=metrics)
 
     app = create_app([FakePlugin("good"), FakePlugin("bad", handler=bad)])
-    results = TestClient(app).get("/api/summaries").json()["results"]
+    results = auth_client(app).get("/api/summaries").json()["results"]
     assert results["good"]["status"] == "ok"
     assert results["bad"]["kind"] == "invalid"
 
@@ -150,15 +150,15 @@ def test_large_finite_int_metric_is_invalid() -> None:
         return Summary(metrics={"x": 2**1023})
 
     app = create_app([FakePlugin("aa", handler=big)])
-    assert TestClient(app).get("/api/summaries").json()["results"]["aa"]["kind"] == "invalid"
+    assert auth_client(app).get("/api/summaries").json()["results"]["aa"]["kind"] == "invalid"
 
 
 @pytest.mark.parametrize("value", ["253402300800", "0", "1.5", "-86400", "1e10"])
 @pytest.mark.parametrize("loc", ["start", "end"])
 def test_numeric_range_is_422(loc: str, value: str) -> None:
-    response = TestClient(create_app()).get("/api/summaries", params={loc: value})
+    response = auth_client(create_app()).get("/api/summaries", params={loc: value})
     assert response.status_code == 422, response.text
     detail = response.json()["detail"][0]
     assert detail["loc"] == ["query", loc]
-    assert detail["input"] == value
+    assert "input" not in detail  # never echoed, see main.validation_error
     assert "ISO-8601" in detail["msg"]

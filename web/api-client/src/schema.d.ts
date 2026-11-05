@@ -4,6 +4,108 @@
  */
 
 export interface paths {
+    "/api/auth/login/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login Begin */
+        post: operations["login_begin_api_auth_login_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/login/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login Finish */
+        post: operations["login_finish_api_auth_login_finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout */
+        post: operations["logout_api_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Me */
+        get: operations["me_api_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/register/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Begin */
+        post: operations["register_begin_api_auth_register_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/register/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Finish */
+        post: operations["register_finish_api_auth_register_finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dummy/hello": {
         parameters: {
             query?: never;
@@ -237,6 +339,69 @@ export interface components {
             quick_action?: string | null;
             /** Title */
             title: string;
+        };
+        /** AuthenticationResponseJSON */
+        AuthenticationResponseJSON: {
+            /** Authenticatorattachment */
+            authenticatorAttachment?: string | null;
+            /**
+             * Clientextensionresults
+             * @default {}
+             */
+            clientExtensionResults: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Rawid */
+            rawId: string;
+            response: components["schemas"]["AuthenticatorAssertionResponseJSON"];
+            /**
+             * Type
+             * @constant
+             */
+            type: "public-key";
+        };
+        /** AuthenticatorAssertionResponseJSON */
+        AuthenticatorAssertionResponseJSON: {
+            /** Authenticatordata */
+            authenticatorData: string;
+            /** Clientdatajson */
+            clientDataJSON: string;
+            /** Signature */
+            signature: string;
+            /** Userhandle */
+            userHandle?: string | null;
+        };
+        /** AuthenticatorAttestationResponseJSON */
+        AuthenticatorAttestationResponseJSON: {
+            /** Attestationobject */
+            attestationObject: string;
+            /** Authenticatordata */
+            authenticatorData?: string | null;
+            /** Clientdatajson */
+            clientDataJSON: string;
+            /** Publickey */
+            publicKey?: string | null;
+            /** Publickeyalgorithm */
+            publicKeyAlgorithm?: number | null;
+            /** Transports */
+            transports?: string[] | null;
+        };
+        /** AuthenticatorSelectionCriteria */
+        AuthenticatorSelectionCriteria: {
+            /** Requireresidentkey */
+            requireResidentKey: boolean;
+            /**
+             * Residentkey
+             * @enum {string}
+             */
+            residentKey: "discouraged" | "preferred" | "required";
+            /**
+             * Userverification
+             * @enum {string}
+             */
+            userVerification: "discouraged" | "preferred" | "required";
         };
         /** BookAttrs */
         BookAttrs: {
@@ -520,6 +685,18 @@ export interface components {
              */
             updated_at: string;
         };
+        /** LoginBeginResponse */
+        LoginBeginResponse: {
+            /** Flowid */
+            flowId: string;
+            options: components["schemas"]["PublicKeyCredentialRequestOptionsJSON"];
+        };
+        /** LoginFinishRequest */
+        LoginFinishRequest: {
+            credential: components["schemas"]["AuthenticationResponseJSON"];
+            /** Flowid */
+            flowId: string;
+        };
         /** LookupResult */
         LookupResult: {
             fields?: components["schemas"]["BookFields"] | null;
@@ -541,6 +718,14 @@ export interface components {
              */
             status: "found" | "not_found" | "unavailable";
         };
+        /** Me */
+        Me: {
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+        };
         /** PluginInfo */
         PluginInfo: {
             /** Description */
@@ -549,6 +734,126 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** PublicKeyCredentialCreationOptionsJSON */
+        PublicKeyCredentialCreationOptionsJSON: {
+            /**
+             * Attestation
+             * @default none
+             * @enum {string}
+             */
+            attestation: "none" | "indirect" | "direct" | "enterprise";
+            authenticatorSelection: components["schemas"]["AuthenticatorSelectionCriteria"];
+            /** Challenge */
+            challenge: string;
+            /** Excludecredentials */
+            excludeCredentials: components["schemas"]["PublicKeyCredentialDescriptorJSON"][];
+            /** Pubkeycredparams */
+            pubKeyCredParams: components["schemas"]["PublicKeyCredentialParameters"][];
+            rp: components["schemas"]["PublicKeyCredentialRpEntity"];
+            /** Timeout */
+            timeout: number;
+            user: components["schemas"]["PublicKeyCredentialUserEntityJSON"];
+        };
+        /** PublicKeyCredentialDescriptorJSON */
+        PublicKeyCredentialDescriptorJSON: {
+            /** Id */
+            id: string;
+            /**
+             * Transports
+             * @default []
+             */
+            transports: ("ble" | "cable" | "hybrid" | "internal" | "nfc" | "smart-card" | "usb")[];
+            /**
+             * Type
+             * @default public-key
+             * @constant
+             */
+            type: "public-key";
+        };
+        /** PublicKeyCredentialParameters */
+        PublicKeyCredentialParameters: {
+            /** Alg */
+            alg: number;
+            /**
+             * Type
+             * @default public-key
+             * @constant
+             */
+            type: "public-key";
+        };
+        /** PublicKeyCredentialRequestOptionsJSON */
+        PublicKeyCredentialRequestOptionsJSON: {
+            /** Allowcredentials */
+            allowCredentials: components["schemas"]["PublicKeyCredentialDescriptorJSON"][];
+            /** Challenge */
+            challenge: string;
+            /** Rpid */
+            rpId: string;
+            /** Timeout */
+            timeout: number;
+            /**
+             * Userverification
+             * @enum {string}
+             */
+            userVerification: "discouraged" | "preferred" | "required";
+        };
+        /** PublicKeyCredentialRpEntity */
+        PublicKeyCredentialRpEntity: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** PublicKeyCredentialUserEntityJSON */
+        PublicKeyCredentialUserEntityJSON: {
+            /** Displayname */
+            displayName: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** RegisterBeginRequest */
+        RegisterBeginRequest: {
+            /** Setuptoken */
+            setupToken?: string | null;
+        };
+        /** RegisterBeginResponse */
+        RegisterBeginResponse: {
+            /** Flowid */
+            flowId: string;
+            options: components["schemas"]["PublicKeyCredentialCreationOptionsJSON"];
+        };
+        /** RegisterFinishRequest */
+        RegisterFinishRequest: {
+            credential: components["schemas"]["RegistrationResponseJSON"];
+            /** Flowid */
+            flowId: string;
+            /** Setuptoken */
+            setupToken?: string | null;
+        };
+        /** RegistrationResponseJSON */
+        RegistrationResponseJSON: {
+            /** Authenticatorattachment */
+            authenticatorAttachment?: string | null;
+            /**
+             * Clientextensionresults
+             * @default {}
+             */
+            clientExtensionResults: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Rawid */
+            rawId: string;
+            response: components["schemas"]["AuthenticatorAttestationResponseJSON"];
+            /**
+             * Type
+             * @constant
+             */
+            type: "public-key";
         };
         /** SeriesStatus */
         SeriesStatus: {
@@ -629,6 +934,163 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    login_begin_api_auth_login_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginBeginResponse"];
+                };
+            };
+        };
+    };
+    login_finish_api_auth_login_finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    me_api_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    register_begin_api_auth_register_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterBeginResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_finish_api_auth_register_finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     hello_api_dummy_hello_get: {
         parameters: {
             query?: never;

@@ -21,12 +21,18 @@ export default defineConfig({
     ],
   },
   server: {
+    // Fixed: `make dev` sets the API's PUBLIC_URL to http://localhost:5173, the origin passkeys
+    // are bound to, so a busy port must fail rather than move.
+    port: 5173,
+    strictPort: true,
     proxy: { "/api": process.env.API_URL ?? "http://localhost:8000" },
   },
   build: { outDir: "dist" },
   test: {
     environment: "jsdom",
     globals: true,
+    // Explicit, so a slow or stuck test fails rather than stalls the run.
+    testTimeout: 10000,
     setupFiles: ["./src/test-setup.ts"],
     exclude: ["**/node_modules/**", "**/dist/**", "**/.git/**"],
   },
