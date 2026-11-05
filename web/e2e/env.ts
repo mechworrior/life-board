@@ -5,12 +5,12 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { uvCommand } from "./uv.mjs";
 
 export const PORT = 8300;
 // PUBLIC_URL: passkeys are bound to this origin, so the browser must use exactly it.
 export const BASE_URL = `http://localhost:${PORT}`;
 export const API_DIR = path.resolve(import.meta.dirname, "../../api");
-const UV = process.env.UV ?? "uv";
 const PREFIX = "lifeboard-e2e-";
 
 // A throwaway secret: 32 random bytes as base64url (43 chars), like `make dev`. Redrawn until it
@@ -55,7 +55,8 @@ export const MCP_TOKEN = once("LIFEBOARD_E2E_MCP_TOKEN", () => {
 export function issueSetupToken({ reset = false } = {}): string {
   const args = ["run", "python", "-m", "lifeboard.cli", "issue-setup-token"];
   if (reset) args.push("--reset-passkeys");
-  return execFileSync(UV, args, {
+  const uv = uvCommand(args);
+  return execFileSync(uv.cmd, uv.args, {
     cwd: API_DIR,
     env: { ...process.env, DATA_DIR },
     encoding: "utf8",

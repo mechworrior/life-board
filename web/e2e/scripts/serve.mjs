@@ -4,15 +4,16 @@
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, rmSync } from "node:fs";
 import path from "node:path";
+import { uvCommand } from "../uv.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const web = path.join(root, "web");
 const api = path.join(root, "api");
-const uv = process.env.UV ?? "uv";
 const pnpm = process.env.PNPM ?? "pnpm";
 const windows = process.platform === "win32";
 
-function run(cmd, args, cwd) {
+function run(command, cwd) {
+  const { cmd, args } = command;
   // pnpm is a .cmd shim on Windows, which needs a shell.
   const result = spawnSync(cmd, args, {
     cwd,
@@ -25,27 +26,24 @@ function run(cmd, args, cwd) {
   }
 }
 
-run(pnpm, ["--filter", "@lifeboard/shell", "build"], web);
+run({ cmd: pnpm, args: ["--filter", "@lifeboard/shell", "build"] }, web);
 // main.py serves lifeboard/static when it exists (gitignored; the Docker build fills it too).
 const staticDir = path.join(api, "lifeboard", "static");
 rmSync(staticDir, { recursive: true, force: true });
 cpSync(path.join(web, "shell", "dist"), staticDir, { recursive: true });
-run(uv, ["run", "alembic", "upgrade", "head"], api);
+run(uvCommand(["run", "alembic", "upgrade", "head"]), api);
 
-const server = spawn(
-  uv,
-  [
-    "run",
-    "uvicorn",
-    "lifeboard.main:app",
-    "--host",
-    "127.0.0.1",
-    "--port",
-    process.env.E2E_PORT ?? "8300",
-    "--no-access-log",
-  ],
-  { cwd: api, stdio: "inherit" },
-);
+const serve = uvCommand([
+  "run",
+  "uvicorn",
+  "lifeboard.main:app",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  process.env.E2E_PORT ?? "8300",
+  "--no-access-log",
+]);
+const server = spawn(serve.cmd, serve.args, { cwd: api, stdio: "inherit" });
 
 let stopping = false;
 function stop() {
