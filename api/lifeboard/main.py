@@ -16,6 +16,7 @@ from lifeboard.core import auth_routes, registry
 from lifeboard.core.api_http import ApiHttpMiddleware
 from lifeboard.core.auth import AuthMiddleware
 from lifeboard.core.framing import FramingMiddleware
+from lifeboard.core.json_body import JsonBodyMiddleware
 from lifeboard.core.log import configure_logging
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
@@ -63,8 +64,10 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, validation_error)
     # Starlette runs the middleware added LAST first. AuthMiddleware must wrap everything but
     # FramingMiddleware (which only adds headers) so an anonymous request gets 401 before
-    # ApiHttpMiddleware or routing can answer 404/405 (no route-existence oracle).
+    # ApiHttpMiddleware or routing can answer 404/405 (no route-existence oracle), and before
+    # JsonBodyMiddleware reads the body.
     app.add_middleware(ApiHttpMiddleware)
+    app.add_middleware(JsonBodyMiddleware)  # every route: no hostile JSON reaches a handler
     app.add_middleware(AuthMiddleware)  # default-deny /api and the docs, see core/auth.py
     app.add_middleware(FramingMiddleware)  # outermost, so the 401s are covered too
 
