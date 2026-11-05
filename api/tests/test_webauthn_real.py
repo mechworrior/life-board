@@ -143,16 +143,17 @@ def test_registration_rejects_an_attestation_format_we_do_not_verify(fmt: str) -
         )
 
 
-def test_an_unexpected_library_error_is_logged_by_type_only(
+def test_an_unexpected_library_error_is_logged_by_type_at_debug(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Any anonymous caller can trigger it, so it must not fill the log at WARNING.
     # Let the format through, so the library's AttributeError is what gets wrapped.
     monkeypatch.setattr(webauthn, "ATTESTATION_FORMATS", ("android-safetynet",))
     challenge = secrets.token_bytes(32)
     raw = AUTHENTICATOR.register(challenge=b64url(challenge), origin=ORIGIN, rp_id=RP_ID)
     raw["response"]["attestationObject"] = REJECTS["safetynet_response_int"]
     with (
-        caplog.at_level(logging.WARNING, logger="lifeboard.core.webauthn"),
+        caplog.at_level(logging.DEBUG, logger="lifeboard.core.webauthn"),
         pytest.raises(WebAuthnError),
     ):
         PyWebAuthnVerifier().verify_registration(
@@ -163,8 +164,8 @@ def test_an_unexpected_library_error_is_logged_by_type_only(
             require_user_verification=True,
             supported_pub_key_algs=SUPPORTED_PUB_KEY_ALGS,
         )
-    assert [r.getMessage() for r in caplog.records] == [
-        "webauthn verification raised AttributeError"
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (logging.DEBUG, "webauthn verification raised AttributeError")
     ]
 
 
