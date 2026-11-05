@@ -5,8 +5,10 @@ import json
 import threading
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, get_args
 
+import pytest
 from fastapi import APIRouter
 from pydantic import BaseModel
 from starlette.requests import Request
@@ -14,6 +16,7 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
 
+from lifeboard.core import settings as settings_module
 from lifeboard.core.auth import b64url
 from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
 from lifeboard.core.webauthn import (
@@ -418,3 +421,14 @@ def hanging_str_app():
 def hanging_repr_app():
     """uvicorn --factory target: summary() returns an object whose repr() never returns."""
     return _hanging_app(return_hanging_repr)
+
+
+def serve_spa(monkeypatch: pytest.MonkeyPatch, directory: Path | None) -> None:
+    """Have the next create_app() serve the SPA from `directory` (via STATIC_DIR), or serve no
+    SPA at all when None (no STATIC_DIR, and no packaged lifeboard/static)."""
+    if directory is None:
+        monkeypatch.delenv("STATIC_DIR", raising=False)
+        monkeypatch.setattr(settings_module, "PACKAGED_STATIC_DIR", Path("/nonexistent-static"))
+    else:
+        monkeypatch.setenv("STATIC_DIR", str(directory))
+    settings_module.get_settings.cache_clear()

@@ -5,6 +5,7 @@ import pytest
 
 import lifeboard.main as main
 from tests.clients import anon_client, auth_client
+from tests.fakes import serve_spa
 
 FRAMING = {"x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'"}
 
@@ -12,7 +13,7 @@ FRAMING = {"x-frame-options": "DENY", "content-security-policy": "frame-ancestor
 @pytest.fixture(autouse=True)
 def spa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
-    monkeypatch.setattr(main, "STATIC_DIR", tmp_path)
+    serve_spa(monkeypatch, tmp_path)
 
 
 def _framing(response: httpx.Response) -> dict[str, str | None]:

@@ -127,6 +127,15 @@ def _data_dir() -> Path:
     return Path(os.environ.get("DATA_DIR", "./data")).resolve()
 
 
+# Where the built SPA ships: the Docker build copies web/shell/dist here (gitignored).
+PACKAGED_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+def _static_dir_override() -> Path | None:
+    value = os.environ.get("STATIC_DIR", "").strip()
+    return Path(value).resolve() if value else None
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path = field(default_factory=_data_dir)
@@ -143,6 +152,9 @@ class Settings:
     log_level: str = field(
         default_factory=lambda: os.environ.get("LOG_LEVEL", "").strip() or "INFO"
     )
+    # Test/dev override (the E2E harness builds the SPA into its own temp folder); unset in
+    # production. Empty counts as unset.
+    static_dir_override: Path | None = field(default_factory=_static_dir_override)
 
     def __post_init__(self) -> None:
         if self.log_level.upper() not in LOG_LEVELS:
@@ -153,6 +165,11 @@ class Settings:
         # Stray whitespace from .env files must not count toward, or differ between, secrets.
         object.__setattr__(self, "session_secret", self.session_secret.strip())
         object.__setattr__(self, "mcp_token", self.mcp_token.strip())
+
+    @property
+    def static_dir(self) -> Path:
+        """The SPA build to serve: STATIC_DIR if set, else the packaged lifeboard/static."""
+        return self.static_dir_override or PACKAGED_STATIC_DIR
 
     @property
     def database_url(self) -> str:
@@ -172,6 +189,17 @@ class Settings:
 def require_config(settings: Settings) -> None:
     """Refuse to start with a PUBLIC_URL that passkeys could never match."""
     _parse_public_url(settings.public_url)
+
+
+def require_static_dir(settings: Settings) -> None:
+    """Refuse a STATIC_DIR without an index.html. Only an explicit STATIC_DIR is checked: a
+    missing packaged folder just means no SPA (development, where Vite serves it)."""
+    override = settings.static_dir_override
+    if override is not None and not (override / "index.html").is_file():
+        raise ConfigError(
+            f"STATIC_DIR={str(override)!r} has no index.html: build the SPA into it, or unset "
+            "STATIC_DIR to serve the packaged lifeboard/static."
+        )
 
 
 def _alphabet_size(value: str) -> int:

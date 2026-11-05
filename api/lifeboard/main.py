@@ -3,7 +3,6 @@
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, Request
@@ -20,9 +19,12 @@ from lifeboard.core.framing import FramingMiddleware
 from lifeboard.core.log import configure_logging
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
-from lifeboard.core.settings import get_settings, require_config, require_secrets
-
-STATIC_DIR = Path(__file__).parent / "static"
+from lifeboard.core.settings import (
+    get_settings,
+    require_config,
+    require_secrets,
+    require_static_dir,
+)
 
 
 class Health(BaseModel):
@@ -53,7 +55,10 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     registry.validate_plugins(plugins)
     # Importing the registry loads every real plugin's tables into the metadata.
     registry.validate_metadata(SQLModel.metadata, [*plugins, *registry.PLUGINS])
-    configure_logging(get_settings().log_level)
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    # Checked here, at import, so a mistyped STATIC_DIR fails before the server listens.
+    require_static_dir(settings)
     app = FastAPI(title="Life-Board", version="0.1.0", lifespan=lifespan)
     app.add_exception_handler(RequestValidationError, validation_error)
     # Starlette runs the middleware added LAST first. AuthMiddleware must wrap everything but
@@ -73,8 +78,8 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
         app.include_router(p.router, prefix=f"/api/{p.id}", tags=[p.id])
 
     # SPA mounted last so API routes win.
-    if STATIC_DIR.is_dir():
-        app.frontend("/", directory=STATIC_DIR)
+    if settings.static_dir.is_dir():
+        app.frontend("/", directory=settings.static_dir)
 
     return app
 

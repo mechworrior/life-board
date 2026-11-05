@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 import lifeboard.main as main
 from tests.clients import anon_client, auth_client, auth_headers
+from tests.fakes import serve_spa
 
 BROWSER = {"Accept": "text/html,application/xhtml+xml"}
 
@@ -14,9 +15,9 @@ def _app(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.Mon
         static = tmp_path / "static"
         static.mkdir()
         (static / "index.html").write_text("<title>Life-Board</title>", encoding="utf-8")
-        monkeypatch.setattr(main, "STATIC_DIR", static)
+        serve_spa(monkeypatch, static)
     else:
-        monkeypatch.setattr(main, "STATIC_DIR", tmp_path / "missing")
+        serve_spa(monkeypatch, None)
     return main.create_app()
 
 
