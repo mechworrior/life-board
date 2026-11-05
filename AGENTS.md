@@ -73,13 +73,13 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 7. Tables: list each model in the plugin class `tables`, then `make migration m="<id> tables"`; write virtual (FTS5) tables and drops by hand.
 <!-- failure: autogenerate dropped FTS tables and their shadow tables (commits cf6389c, 5745d5f) -->
 8. With a new migration, after reviewing it: set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision, then `make release-migrations`.
-<!-- failure: without the bump the app refuses to start and two migration tests fail; released.txt must list every migration -->
+<!-- failure: without the bump the app refuses to start and the migration and architecture tests fail; released.txt must list every migration -->
 9. Run `make check`. It passes only once the regenerated `web/api-client` and `web/pnpm-lock.yaml` are committed
    (`api-client-check` diffs git).
 
 ## Safety
 
-- Never run `make up`, `make down`, `make logs` or `docker compose` against project `lifeboard`: it holds live data. The Makefile guard refuses them unless run from the directory the live stack runs from; `CONFIRM_LIVE=1` overrides it, `COMPOSE_PROJECT_NAME=<other>` runs an isolated stack. `.claude/settings.json` asks before `docker compose` (ADR 0009). Reviewers never run compose.
+- Never run `make up`, `make down`, `make logs` or `docker compose` against project `lifeboard`: it holds live data. The Makefile guard fails closed: they run only from the directory pinned in `~/.config/lifeboard/live-dir`, only if no container label names another directory, and only if docker is reachable (no pin: refused; `make pin-live CONFIRM_LIVE=1` pins once from the live checkout). `CONFIRM_LIVE=1` overrides a refusal, `COMPOSE_PROJECT_NAME=<other>` runs an isolated stack. Never run `pin-live` or touch the pin file. `.claude/settings.json` asks before `docker compose` (ADR 0009). Reviewers never run compose.
 <!-- failure: 2026-11-05 a reviewer's `make up` from a scratch copy replaced the live stack -->
 - Plugins are trusted first-party code. Calibrate severity to that (ADR 0005); don't harden against hostile plugins.
 <!-- failure: PR #1 review rounds 3-5 chased hostile-plugin "blockers" -->

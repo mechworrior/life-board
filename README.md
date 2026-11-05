@@ -19,8 +19,9 @@ secrets when `SESSION_SECRET` and `MCP_TOKEN` are unset, so restarting signs you
 
 ## Running in Docker
 
-From the directory the live stack runs from (the first `make up` pins it; a worktree or scratch copy is refused
-unless `CONFIRM_LIVE=1`): `make up`, then open https://localhost. It serves the API and the built SPA behind Caddy and holds your live data. Configure through `.env`
+The Makefile guard fails closed: `make up/down/logs` run only from the checkout pinned in
+`~/.config/lifeboard/live-dir`. The first time, run `make pin-live CONFIRM_LIVE=1` from the main checkout,
+then `make up` and open https://localhost; a worktree or scratch copy is refused. It serves the API and the built SPA behind Caddy and holds your live data. Configure through `.env`
 (see `.env.example`). Backups, WAL and Windows notes: `docs/OPERATIONS.md`.
 
 ## Checking your work

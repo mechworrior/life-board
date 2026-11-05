@@ -22,8 +22,7 @@
      `op.drop_table` by hand.
    - A new migration also needs, once you have reviewed the file (editing it afterwards changes
      its hash): set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision (without it the app
-     refuses to start and `test_schema_head_matches_the_migrations` and
-     `test_upgraded_database_passes_the_startup_check` fail), then run `make release-migrations`
+     refuses to start and the migration and architecture tests fail), then run `make release-migrations`
      (`api/migrations/released.txt` must list every migration).
 5. `make check` passes only once the regenerated `web/api-client` and `web/pnpm-lock.yaml` are
    committed: `api-client-check` diffs git.
