@@ -3,6 +3,7 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { PasskeyProvider } from "./auth/passkey";
+import { watchSession } from "./auth/session";
 import { installUnauthorizedHandler } from "./auth/unauthorized";
 import { PluginsProvider } from "./plugins-context";
 import { routeTree } from "./routeTree.gen";
@@ -11,6 +12,7 @@ import "./index.css";
 const queryClient = new QueryClient();
 const router = createRouter({ routeTree, context: { queryClient } });
 installUnauthorizedHandler(router, queryClient);
+watchSession(queryClient);
 
 declare module "@tanstack/react-router" {
   interface Register {

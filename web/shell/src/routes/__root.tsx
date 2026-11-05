@@ -37,6 +37,15 @@ function NotFound() {
   );
 }
 
+// Shown while a slow session check runs (e.g. retrying while the API starts).
+function Connecting() {
+  return (
+    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center p-4">
+      <p className="text-center text-sm text-foreground/60">Connecting…</p>
+    </main>
+  );
+}
+
 // Shown when the session check itself fails (e.g. the API is still starting).
 // Keeps retrying on its own while shown.
 function ServerError() {
@@ -71,4 +80,6 @@ export const Route = createRootRouteWithContext<{
   component: Root,
   notFoundComponent: NotFound,
   errorComponent: ServerError,
+  pendingComponent: Connecting,
+  pendingMs: 300,
 });

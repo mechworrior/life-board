@@ -12,12 +12,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { Fragment, StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PluginsProvider } from "@/plugins-context";
 import { routeTree } from "@/routeTree.gen";
 import { safeRedirect } from "@/screens/login";
 import { type PasskeyClient, PasskeyProvider } from "./passkey";
-import { meQueryOptions } from "./session";
+import { meQueryOptions, watchSession } from "./session";
 import { installUnauthorizedHandler } from "./unauthorized";
 
 const fetchMock = vi.hoisted(() => {
@@ -107,7 +108,7 @@ function fakePasskey(): PasskeyClient {
 
 const cleanups: (() => void)[] = [];
 
-function renderApp(path: string, passkey?: PasskeyClient) {
+function renderApp(path: string, passkey?: PasskeyClient, strict = false) {
   // Production retry counts, without the backoff waits.
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0 } },
@@ -118,14 +119,18 @@ function renderApp(path: string, passkey?: PasskeyClient) {
     history: createMemoryHistory({ initialEntries: [path] }),
   });
   cleanups.push(installUnauthorizedHandler(router, queryClient));
+  cleanups.push(watchSession(queryClient));
+  const Root = strict ? StrictMode : Fragment;
   render(
-    <QueryClientProvider client={queryClient}>
-      <PasskeyProvider client={passkey}>
-        <PluginsProvider>
-          <RouterProvider router={router} />
-        </PluginsProvider>
-      </PasskeyProvider>
-    </QueryClientProvider>,
+    <Root>
+      <QueryClientProvider client={queryClient}>
+        <PasskeyProvider client={passkey}>
+          <PluginsProvider>
+            <RouterProvider router={router} />
+          </PluginsProvider>
+        </PasskeyProvider>
+      </QueryClientProvider>
+    </Root>,
   );
   return router;
 }
@@ -351,9 +356,13 @@ it("logging out and signing in again loads home without a Retry", async () => {
   expect(screen.queryByText("Could not load apps.")).toBeNull();
 });
 
-it.each([502, 0])(
-  "a single failed session check (status %i) retries on its own and shows home",
-  async (status) => {
+it.each([
+  [502, false],
+  [0, false],
+  [502, true],
+])(
+  "a single failed session check (status %i, strict %s) retries on its own and shows home",
+  async (status, strict) => {
     stubApi({ meStatus: 200 });
     const ok = fetchMock.getMockImplementation() as (
       r: Request,
@@ -365,7 +374,7 @@ it.each([502, 0])(
       if (status === 0) throw new TypeError("network down");
       return new Response("", { status });
     });
-    renderApp("/");
+    renderApp("/", undefined, strict);
     expect(
       await screen.findByRole("navigation", { name: "Primary" }),
     ).toBeInTheDocument();
@@ -540,4 +549,29 @@ it("the server-error card checks every 5s and stops once it is gone", async () =
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("a slow session check shows Connecting… until it resolves", async () => {
+  stubApi({ meStatus: 200 });
+  const ok = fetchMock.getMockImplementation() as (
+    r: Request,
+  ) => Promise<Response>;
+  let answer = () => {};
+  fetchMock.mockImplementation(async (r: Request) => {
+    if (new URL(r.url).pathname !== "/api/auth/me") return ok(r);
+    await new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    return ok(r);
+  });
+  renderApp("/");
+  // Well before the router's 1s default.
+  expect(
+    await screen.findByText("Connecting…", {}, { timeout: 700 }),
+  ).toBeInTheDocument();
+  answer();
+  expect(
+    await screen.findByRole("navigation", { name: "Primary" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Connecting…")).toBeNull();
 });

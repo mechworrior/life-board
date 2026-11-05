@@ -1,6 +1,7 @@
 import type { Me } from "@lifeboard/api-client";
 import {
   type QueryClient,
+  QueryObserver,
   queryOptions,
   useMutation,
   useQuery,
@@ -25,6 +26,16 @@ export const meQueryOptions = queryOptions({
 // Signed in per the cached session. Never fetches: the route guards do.
 export function useSignedIn() {
   return !!useQuery({ ...meQueryOptions, enabled: false }).data;
+}
+
+// An observer of me outside React. StrictMode's dev double mount briefly
+// removes every React observer, which would cancel the check's retries.
+export function watchSession(queryClient: QueryClient) {
+  const observer = new QueryObserver(queryClient, {
+    ...meQueryOptions,
+    enabled: false,
+  });
+  return observer.subscribe(() => {});
 }
 
 function signedIn(queryClient: QueryClient, me: Me) {
