@@ -82,6 +82,17 @@ def test_register_logout_login(client: TestClient) -> None:
     assert client.get("/api/auth/me").status_code == 200
 
 
+def test_packed_self_attestation_registers_and_logs_in(client: TestClient) -> None:
+    passkey = SoftAuthenticator()
+    finish, handle = register(client, passkey, setup_token(), self_attest=True)
+    assert finish.status_code == 200, finish.text
+    assert _credential_ids() == [passkey.id]
+    assert client.get("/api/auth/me").status_code == 200
+    client.post("/api/auth/logout")
+    assert login(client, passkey, handle, 1).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200
+
+
 def test_login_failures_are_401(client: TestClient) -> None:
     passkey = SoftAuthenticator()
     _, handle = register(client, passkey, setup_token())

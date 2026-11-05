@@ -55,6 +55,12 @@ class SoftAuthenticator:
         x, y = numbers.x.to_bytes(32, "big"), numbers.y.to_bytes(32, "big")
         return cbor2.dumps({1: 2, 3: ES256, -1: 1, -2: x, -3: y})
 
+    def _sign(self, message: bytes) -> bytes:
+        key = self._key(self.alg)
+        if isinstance(key, ed25519.Ed25519PrivateKey):
+            return key.sign(message)
+        return key.sign(message, ec.ECDSA(hashes.SHA256()))
+
     def _auth_data(
         self, rp_id: str, user_present: bool, user_verified: bool, sign_count: int, flags: int = 0
     ) -> bytes:
@@ -87,21 +93,25 @@ class SoftAuthenticator:
         cose_key: bytes | None = None,
         cross_origin: bool = False,
         sign_count: int = 0,
+        self_attest: bool = False,
     ) -> dict[str, Any]:
-        """fmt, att_stmt and cose_key (real verifier only) override the attestation."""
+        """fmt, att_stmt and cose_key (real verifier only) override the attestation;
+        self_attest makes a "packed" self-attestation signed with the credential key."""
         if cose_key is None:
             cose_key = self._cose_key(self.alg if alg is None else alg)
         attested = SOFT_AAGUID + struct.pack(">H", len(self.raw_id)) + self.raw_id + cose_key
         auth_data = self._auth_data(rp_id, user_present, user_verified, sign_count, AT) + attested
+        client_data = self._client_data(client_data_type, challenge, origin, cross_origin)
+        if self_attest:
+            message = auth_data + hashlib.sha256(client_data).digest()
+            fmt, att_stmt = "packed", {"alg": ES256, "sig": self._sign(message)}
         attestation = cbor2.dumps({"fmt": fmt, "attStmt": att_stmt or {}, "authData": auth_data})
         return {
             "id": self.id,
             "rawId": raw_id or self.id,
             "type": "public-key",
             "response": {
-                "clientDataJSON": b64url(
-                    self._client_data(client_data_type, challenge, origin, cross_origin)
-                ),
+                "clientDataJSON": b64url(client_data),
                 "attestationObject": b64url(attestation),
                 "transports": list(transports),
             },
@@ -126,11 +136,7 @@ class SoftAuthenticator:
         auth_data = self._auth_data(rp_id, user_present, user_verified, sign_count)
         client_data = self._client_data(client_data_type, challenge, origin, cross_origin)
         message = auth_data + hashlib.sha256(client_data).digest()
-        key = self._key(self.alg)
-        if isinstance(key, ed25519.Ed25519PrivateKey):
-            signature = key.sign(message)
-        else:
-            signature = key.sign(message, ec.ECDSA(hashes.SHA256()))
+        signature = self._sign(message)
         if bad_signature:
             signature = signature[:-1] + bytes([signature[-1] ^ 1])
         response: dict[str, Any] = {
