@@ -6,20 +6,35 @@ DEV_SECRETS := deploy/docker/.env.dev-secrets
 GEN_SECRET = head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=[:space:]'
 # --env-file .env: compose interpolation (PUBLIC_URL for app and caddy) reads the root .env,
 # not deploy/docker/.env.
-COMPOSE = docker compose $(if $(wildcard .env),--env-file .env )-f deploy/docker/compose.yml
+# COMPOSE_PROJECT_NAME=<name> (env or command line) runs an isolated stack, unguarded.
+PROJECT := $(or $(COMPOSE_PROJECT_NAME),lifeboard)
+COMPOSE = docker compose
+COMPOSE_ARGS = -p $(PROJECT) $(if $(wildcard .env),--env-file .env )-f deploy/docker/compose.yml
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
 	api-client api-client-check migrate migration issue-setup-token build e2e check warn-empty-secrets up down logs
 
-# `up`, `down` and `logs` act on the compose project `lifeboard`, which holds live data. Refuse
-# them outside a main git checkout (a linked worktree, or a copy with no .git) unless
-# CONFIRM_LIVE=1. Checked at parse time, so nothing else runs first, also under `make -j`.
+# `up`, `down` and `logs` on project `lifeboard` act on live data. Refuse them unless this is the
+# directory the live stack runs from: the containers' working_dir label, else the pin file that a
+# successful `up` writes. Keyed on the stack, not git (a `cp -r` copy has its own .git).
+# CONFIRM_LIVE=1 overrides. Checked at parse time, so nothing else runs first, also under -j.
+LIVE_DIRS_CMD ?= docker ps -a --filter label=com.docker.compose.project=lifeboard --format '{{.Label "com.docker.compose.project.working_dir"}}'
+LIVE_PIN ?= $(or $(HOME),$(USERPROFILE))/.config/lifeboard/live-dir
+# Backslashes (octal: native make halves \\) to /, lowercase, /c/... to c:/..., no trailing /,
+# unique non-empty lines.
+NORM_DIRS = tr -d '\r' | tr '\134' / | tr A-Z a-z | sed -E 's|^/([a-z])/|\1:/|; s|/+$$||' | grep . | sort -u
 ifneq ($(filter up down logs,$(MAKECMDGOALS)),)
-ifneq ($(CONFIRM_LIVE),1)
-GIT_DIR_ABS := $(shell git rev-parse --path-format=absolute --git-dir 2>/dev/null)
-ifneq ($(or $(GIT_DIR_ABS),none),$(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null))
-$(error refusing to run up/down/logs outside the main git checkout: compose project `lifeboard` holds live data. Run it from the main checkout, or set CONFIRM_LIVE=1 if you mean it)
+ifeq ($(PROJECT),lifeboard)
+# "none", "match", or "other <live dirs>".
+LIVE_GUARD := $(shell \
+	live=$$({ $(LIVE_DIRS_CMD); } 2>/dev/null | $(NORM_DIRS)); \
+	[ -n "$$live" ] || live=$$(cat "$(LIVE_PIN)" 2>/dev/null | $(NORM_DIRS)); \
+	here=$$(echo '$(CURDIR)/deploy/docker' | $(NORM_DIRS)); \
+	if [ -z "$$live" ]; then echo none; elif [ "$$live" = "$$here" ]; then echo match; \
+	else echo other $$live; fi)
+ifeq ($(filter none match,$(LIVE_GUARD))$(filter 1,$(CONFIRM_LIVE)),)
+$(error refusing up/down/logs: compose project `lifeboard` holds live data and runs from $(wordlist 2,99,$(LIVE_GUARD)), not $(CURDIR)/deploy/docker. Run it there, set COMPOSE_PROJECT_NAME for an isolated stack, or CONFIRM_LIVE=1 if you mean it)
 endif
 endif
 endif
@@ -130,10 +145,13 @@ warn-empty-secrets:
 	fi
 
 up: $(DEV_SECRETS) warn-empty-secrets ## Build and start the Docker stack (https://localhost)
-	$(COMPOSE) up --build -d
+	$(COMPOSE) $(COMPOSE_ARGS) up --build -d
+ifneq ($(filter none match,$(LIVE_GUARD)),)
+	@mkdir -p "$$(dirname "$(LIVE_PIN)")" && echo '$(CURDIR)/deploy/docker' > "$(LIVE_PIN)"
+endif
 
 down:
-	$(COMPOSE) down
+	$(COMPOSE) $(COMPOSE_ARGS) down
 
 logs:
-	$(COMPOSE) logs -f
+	$(COMPOSE) $(COMPOSE_ARGS) logs -f

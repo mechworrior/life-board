@@ -48,6 +48,11 @@ syntax. If the `uv` on your PATH is older than the lockfile needs, run it throug
 instead: `make test UV="python -m uv"`. A `UV` value of several words is supported.
 
 `make up`, `make down` and `make logs` act on the compose project `lifeboard`, which holds
-the live data. They refuse to run from a linked git worktree (where agents and feature
-branches usually work) unless you set `CONFIRM_LIVE=1`, so a stray command there cannot stop
-or rebuild the stack that serves your real data. Run them from the main checkout.
+the live data. They run only from the directory the live stack runs from: the
+`com.docker.compose.project.working_dir` label on its containers, or, when no containers
+exist, the pin file `~/.config/lifeboard/live-dir` that each successful `make up` writes.
+Anywhere else (a worktree, a `cp -r` copy, a nested copy) they refuse unless you set
+`CONFIRM_LIVE=1`. To run a separate stack from a worktree, give it its own project:
+`make up COMPOSE_PROJECT_NAME=lbtest` (no guard; it also gets its own volumes). To move the
+live stack, `make down` from the old directory, delete the pin file, then `make up` from the
+new one.
