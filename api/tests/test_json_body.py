@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import os
@@ -7,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import Message, Receive, Scope, Send
 
 from lifeboard.core import json_body
 from lifeboard.core.json_body import (
@@ -369,3 +371,58 @@ def test_small_bodies_are_checked_inline(
     assert len(small) <= ANON_MAX_BODY
     assert client.post("/api/raw/echo", content=small, headers=JSON_TYPE).status_code == 200
     assert offloaded == [] and check_calls == [len(small)]
+
+
+def test_exactly_the_anonymous_cap_is_checked_inline(
+    client: TestClient, offloaded: list[Callable[..., Any]], check_calls: list[int]
+) -> None:
+    body = json.dumps({"text": ""}).encode()
+    body = json.dumps({"text": "a" * (ANON_MAX_BODY - len(body))}).encode()
+    assert len(body) == ANON_MAX_BODY
+    assert client.post("/api/raw/echo", content=body, headers=JSON_TYPE).status_code == 200
+    assert offloaded == [] and check_calls == [ANON_MAX_BODY]
+
+
+def _run_middleware(headers: list[tuple[bytes, bytes]], messages: list[Message]):
+    """JsonBodyMiddleware on a POST to /api/x: (receive calls, app calls, sent messages)."""
+    received: list[Message] = []
+    app_calls: list[Scope] = []
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        message = messages.pop(0) if messages else {"type": "http.disconnect"}
+        received.append(message)
+        return message
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        app_calls.append(scope)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/x",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json"), *headers],
+    }
+    asyncio.run(json_body.JsonBodyMiddleware(app)(scope, receive, send))
+    return received, app_calls, sent
+
+
+def test_content_length_past_the_limit_is_refused_unread() -> None:
+    length = str(MAX_JSON_BODY_BYTES + 1).encode()
+    received, app_calls, sent = _run_middleware([(b"content-length", length)], [])
+    assert received == [] and app_calls == []
+    assert sent[0]["status"] == 413
+
+
+def test_a_client_that_goes_away_mid_body_never_reaches_the_app() -> None:
+    messages: list[Message] = [
+        {"type": "http.request", "body": b'{"a": 1}', "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+    received, app_calls, sent = _run_middleware([], messages)
+    assert len(received) == 2 and app_calls == [] and sent == []
