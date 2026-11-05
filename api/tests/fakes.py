@@ -166,13 +166,14 @@ class FakeAuthenticator:
         client_data_type: str = "webauthn.create",
         alg: int | None = None,
         raw_id: str | None = None,
+        cross_origin: bool = False,
     ) -> dict[str, Any]:
         client_data = {
             "type": client_data_type,
             "challenge": challenge,
             "origin": origin,
             "marker": TEST_MARKER,
-        }
+        } | ({"crossOrigin": True} if cross_origin else {})
         auth_data = self._auth_data(rp_id, user_verified, 0, user_present) | {
             "aaguid": FAKE_AAGUID,
             "alg": self.alg if alg is None else alg,
@@ -203,13 +204,14 @@ class FakeAuthenticator:
         client_data_type: str = "webauthn.get",
         raw_id: str | None = None,
         bad_signature: bool = False,
+        cross_origin: bool = False,
     ) -> dict[str, Any]:
         client_data = {
             "type": client_data_type,
             "challenge": challenge,
             "origin": origin,
             "marker": TEST_MARKER,
-        }
+        } | ({"crossOrigin": True} if cross_origin else {})
         auth_data = _b64json(self._auth_data(rp_id, user_verified, sign_count, user_present))
         client_data_json = _b64json(client_data)
         signature = _signature(self.key, auth_data, client_data_json)

@@ -66,8 +66,8 @@ class SoftAuthenticator:
         )
 
     @staticmethod
-    def _client_data(kind: str, challenge: str, origin: str) -> bytes:
-        data = {"type": kind, "challenge": challenge, "origin": origin, "crossOrigin": False}
+    def _client_data(kind: str, challenge: str, origin: str, cross_origin: bool = False) -> bytes:
+        data = {"type": kind, "challenge": challenge, "origin": origin, "crossOrigin": cross_origin}
         return json.dumps(data).encode()
 
     def register(
@@ -85,6 +85,7 @@ class SoftAuthenticator:
         fmt: str = "none",
         att_stmt: dict[str, Any] | None = None,
         cose_key: bytes | None = None,
+        cross_origin: bool = False,
     ) -> dict[str, Any]:
         """fmt, att_stmt and cose_key (real verifier only) override the attestation."""
         if cose_key is None:
@@ -97,7 +98,9 @@ class SoftAuthenticator:
             "rawId": raw_id or self.id,
             "type": "public-key",
             "response": {
-                "clientDataJSON": b64url(self._client_data(client_data_type, challenge, origin)),
+                "clientDataJSON": b64url(
+                    self._client_data(client_data_type, challenge, origin, cross_origin)
+                ),
                 "attestationObject": b64url(attestation),
                 "transports": list(transports),
             },
@@ -117,9 +120,10 @@ class SoftAuthenticator:
         client_data_type: str = "webauthn.get",
         raw_id: str | None = None,
         bad_signature: bool = False,
+        cross_origin: bool = False,
     ) -> dict[str, Any]:
         auth_data = self._auth_data(rp_id, user_present, user_verified, sign_count)
-        client_data = self._client_data(client_data_type, challenge, origin)
+        client_data = self._client_data(client_data_type, challenge, origin, cross_origin)
         message = auth_data + hashlib.sha256(client_data).digest()
         key = self._key(self.alg)
         if isinstance(key, ed25519.Ed25519PrivateKey):

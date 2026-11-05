@@ -13,6 +13,8 @@ adapts py_webauthn 3.0.1 (verify_registration_response / verify_authentication_r
   would accept a key that can never verify a login.
 - ``credential_id`` is returned as base64url and ``transports`` come from the client response
   (the library does not return them), filtered to ``Transport``.
+- The library parses ``crossOrigin`` but never checks it; the adapter rejects a ceremony run
+  inside another origin's iframe.
 - Only "none" and "packed" attestation are accepted (we ask for "none"); the other formats'
   parsers are refused before the library runs them.
 - Every failure, including any exception the library lets escape on hostile input, is a
@@ -36,6 +38,7 @@ from webauthn.helpers import (
     decode_credential_public_key,
     decoded_public_key_to_cryptography,
     parse_cbor,
+    parse_client_data_json,
 )
 from webauthn.helpers.cose import COSECRV, COSEAlgorithmIdentifier
 from webauthn.helpers.decode_credential_public_key import (
@@ -174,11 +177,12 @@ class VerifiedAuthentication:
 
 class WebAuthnVerifier(Protocol):
     """Shaped after py_webauthn's verify_*_response. Implementations must check id == rawId, the
-    clientData type, challenge and origin, the rp_id hash, user presence, and user verification
-    when required. On registration they must reject an algorithm outside supported_pub_key_algs.
-    On login they must check the signature under public_key, reject a sign count that does not
-    increase past current_sign_count (0/0 means no counter), and check the response's
-    userHandle against expected_user_handle when it is given."""
+    clientData type, challenge and origin, refuse crossOrigin, check the rp_id hash, user
+    presence, and user verification when required. On registration they must reject an
+    algorithm outside supported_pub_key_algs. On login they must check the signature under
+    public_key, reject a sign count that does not increase past current_sign_count (0/0 means
+    no counter), and check the response's userHandle against expected_user_handle when it is
+    given."""
 
     def verify_registration(
         self,
@@ -231,6 +235,11 @@ def _check_usable(credential_id: bytes, public_key: bytes) -> None:
     decoded_public_key_to_cryptography(key)
 
 
+def _check_same_origin(client_data_json: str) -> None:
+    if parse_client_data_json(base64url_to_bytes(client_data_json)).cross_origin:
+        raise WebAuthnError("cross-origin ceremony")
+
+
 def _check_attestation_format(attestation_object: str) -> None:
     attestation = parse_cbor(base64url_to_bytes(attestation_object))
     fmt = attestation.get("fmt") if isinstance(attestation, dict) else None
@@ -253,6 +262,7 @@ class PyWebAuthnVerifier:
     ) -> VerifiedRegistration:
         algs = [COSEAlgorithmIdentifier(a) for a in supported_pub_key_algs]
         try:
+            _check_same_origin(credential.response.client_data_json)
             _check_attestation_format(credential.response.attestation_object)
             verified = verify_registration_response(
                 credential=credential.model_dump(by_alias=True, exclude_none=True),
@@ -301,6 +311,7 @@ class PyWebAuthnVerifier:
                 or not hmac.compare_digest(base64url_to_bytes(handle), expected_user_handle)
             ):
                 raise WebAuthnError("user handle mismatch")
+            _check_same_origin(credential.response.client_data_json)
             verified = verify_authentication_response(
                 credential=credential.model_dump(by_alias=True, exclude_none=True),
                 expected_challenge=expected_challenge,

@@ -116,6 +116,7 @@ REGISTRATION_REJECTS = {
     "get_type": {"client_data_type": "webauthn.get"},
     "unsupported_alg": {"alg": -8},  # EdDSA, not advertised
     "id_not_raw_id": {"raw_id": "cred-other"},
+    "cross_origin": {"cross_origin": True},  # e.g. from inside another site's iframe
 }
 
 
@@ -138,6 +139,7 @@ AUTHENTICATION_REJECTS = {
     "create_type": {"client_data_type": "webauthn.create"},
     "bad_signature": {"bad_signature": True},
     "id_not_raw_id": {"raw_id": "cred-other"},
+    "cross_origin": {"cross_origin": True},  # e.g. from inside another site's iframe
 }
 
 
