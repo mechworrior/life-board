@@ -53,10 +53,15 @@ function freshDataDir(): string {
   return mkdtempSync(path.join(tmpdir(), PREFIX));
 }
 
-/** Best-effort removal of this run's folder; the server may still hold the database (EBUSY). */
+/** Best-effort removal of this run's folder, retried while a just-stopped server releases it. */
 export function removeDataDir() {
   try {
-    rmSync(DATA_DIR, { recursive: true, force: true });
+    rmSync(DATA_DIR, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   } catch {
     // The next run's prune collects it once it is old enough.
   }

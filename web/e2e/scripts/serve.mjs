@@ -3,7 +3,14 @@
 // the same in Git Bash on Windows and on Linux CI.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { uvCommand } from "../uv.mjs";
@@ -43,6 +50,28 @@ function treeHash(dir) {
   walk(dir);
   return hash.digest("hex");
 }
+
+// The run's temp DATA_DIR (from env.ts) is removed here once uvicorn has exited: on Windows
+// nothing can delete it while the server holds lifeboard.db. Only such a folder, never a data
+// dir handed in by hand. globalTeardown reads serve.pid to stop this process on Windows.
+const dataDir = process.env.DATA_DIR;
+const ownsDataDir =
+  !!dataDir && path.basename(dataDir).startsWith("lifeboard-e2e-");
+function removeDataDir() {
+  if (!ownsDataDir) return;
+  try {
+    rmSync(dataDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  } catch {
+    // Still busy: the next run's prune collects it once it is old enough.
+  }
+}
+if (ownsDataDir)
+  writeFileSync(path.join(dataDir, "serve.pid"), `${process.pid}`);
 
 // Concurrent runs (another E2E_PORT) share web/shell/dist and api/lifeboard/static: take a lock
 // around build + copy, and leave the static folder alone when it already matches the build, so
@@ -85,8 +114,12 @@ function stop() {
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
     stop();
-    process.exit(0);
+    // Exit once the server has (below), so its database can be removed first.
+    setTimeout(() => process.exit(0), 10_000).unref();
   });
 }
 process.on("exit", stop);
-server.on("exit", (code) => process.exit(code ?? 1));
+server.on("exit", (code) => {
+  removeDataDir();
+  process.exit(stopping ? 0 : (code ?? 1));
+});
