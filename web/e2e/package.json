@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
-    "typecheck": "tsc --noEmit",
-    "test:lock": "node --test scripts/lock.test.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@playwright/test": "1.64.1",

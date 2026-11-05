@@ -80,7 +80,8 @@ issue-setup-token: migrate ## Print a one-time token to register a passkey (firs
 build: ## Build the SPA to web/shell/dist
 	cd web && $(PNPM) --filter @lifeboard/shell build
 
-# Builds the SPA into api/lifeboard/static and serves it with the API on :8300, on a temp DATA_DIR.
+# Builds the SPA into a temp DATA_DIR and serves it from there (STATIC_DIR) with the API on :8300.
+# E2E_PORT=<port> runs a second suite alongside; runs share no build output or database.
 # Passkeys come from Playwright's Chromium virtual authenticator. Not part of `make test`.
 e2e: ## Playwright end-to-end tests (Chromium) against a fresh server on :8300
 	cd web && UV="$(UV)" PNPM="$(PNPM)" $(PNPM) --filter @lifeboard/e2e test

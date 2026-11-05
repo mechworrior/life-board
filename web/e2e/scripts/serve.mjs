@@ -1,55 +1,16 @@
-// Started by Playwright's webServer: build the SPA, put it where the API serves it from,
-// migrate the run's temp database, then run uvicorn in the foreground. Plain Node, so it runs
-// the same in Git Bash on Windows and on Linux CI.
+// Started by Playwright's webServer: build the SPA into this run's own DATA_DIR, migrate the
+// run's temp database, then run uvicorn in the foreground, serving that build (STATIC_DIR).
+// Plain Node, so it runs the same in Git Bash on Windows and on Linux CI.
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { uvCommand } from "../uv.mjs";
-import { acquireLock } from "./lock.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const web = path.join(root, "web");
 const api = path.join(root, "api");
 const pnpm = process.env.PNPM ?? "pnpm";
 const windows = process.platform === "win32";
-
-function run(command, cwd) {
-  const { cmd, args } = command;
-  // pnpm is a .cmd shim on Windows, which needs a shell.
-  const result = spawnSync(cmd, args, {
-    cwd,
-    stdio: "inherit",
-    shell: windows,
-  });
-  if (result.status !== 0) {
-    console.error(`serve.mjs: ${cmd} ${args.join(" ")} failed`);
-    process.exit(result.status ?? 1);
-  }
-}
-
-function treeHash(dir) {
-  const hash = createHash("sha256");
-  const walk = (current) => {
-    for (const entry of readdirSync(current, { withFileTypes: true }).sort(
-      (a, b) => a.name.localeCompare(b.name),
-    )) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else hash.update(path.relative(dir, full)).update(readFileSync(full));
-    }
-  };
-  walk(dir);
-  return hash.digest("hex");
-}
 
 // The run's temp DATA_DIR (from env.ts) is removed here once uvicorn has exited: on Windows
 // nothing can delete it while the server holds lifeboard.db. Only such a folder, never a data
@@ -70,22 +31,50 @@ function removeDataDir() {
     // Still busy: the next run's prune collects it once it is old enough.
   }
 }
+
+function run(command, cwd) {
+  const { cmd, args } = command;
+  // pnpm is a .cmd shim on Windows, which needs a shell.
+  const result = spawnSync(cmd, args, {
+    cwd,
+    stdio: "inherit",
+    shell: windows,
+  });
+  if (result.status !== 0) {
+    console.error(`serve.mjs: ${cmd} ${args.join(" ")} failed`);
+    process.exit(result.status ?? 1);
+  }
+}
+
+if (!dataDir) {
+  console.error(
+    "serve.mjs: DATA_DIR is not set (playwright.config.ts sets it)",
+  );
+  process.exit(1);
+}
 if (ownsDataDir)
   writeFileSync(path.join(dataDir, "serve.pid"), `${process.pid}`);
 
-// Concurrent runs (another E2E_PORT) share web/shell/dist and api/lifeboard/static: take a lock
-// around build + copy, and leave the static folder alone when it already matches the build, so
-// a server that is already running never sees it emptied.
-const releaseLock = acquireLock(path.join(tmpdir(), "lifeboard-build.lock"));
-run({ cmd: pnpm, args: ["--filter", "@lifeboard/shell", "build"] }, web);
-// main.py serves lifeboard/static when it exists (gitignored; the Docker build fills it too).
-const staticDir = path.join(api, "lifeboard", "static");
-const distDir = path.join(web, "shell", "dist");
-if (!existsSync(staticDir) || treeHash(staticDir) !== treeHash(distDir)) {
-  rmSync(staticDir, { recursive: true, force: true });
-  cpSync(distDir, staticDir, { recursive: true });
-}
-releaseLock();
+// Each run builds into its own folder and the server serves it from there (STATIC_DIR), so
+// concurrent runs (another E2E_PORT) share no build output. Vite only: tsc -b would write the
+// shared tsbuildinfo under web/shell/node_modules/.tmp, and `make lint` type-checks anyway.
+const staticDir = path.join(dataDir, "static");
+run(
+  {
+    cmd: pnpm,
+    args: [
+      "--filter",
+      "@lifeboard/shell",
+      "exec",
+      "vite",
+      "build",
+      "--outDir",
+      staticDir,
+      "--emptyOutDir",
+    ],
+  },
+  web,
+);
 run(uvCommand(["run", "alembic", "upgrade", "head"]), api);
 
 const serve = uvCommand([
@@ -98,7 +87,11 @@ const serve = uvCommand([
   process.env.E2E_PORT ?? "8300",
   "--no-access-log",
 ]);
-const server = spawn(serve.cmd, serve.args, { cwd: api, stdio: "inherit" });
+const server = spawn(serve.cmd, serve.args, {
+  cwd: api,
+  stdio: "inherit",
+  env: { ...process.env, STATIC_DIR: staticDir },
+});
 
 let stopping = false;
 function stop() {

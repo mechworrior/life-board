@@ -27,7 +27,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    // Builds the SPA, migrates the temp database, then runs uvicorn serving API and SPA.
+    // Builds the SPA into DATA_DIR, migrates the temp database, then runs uvicorn serving both.
     command: "node scripts/serve.mjs",
     url: HEALTH_URL,
     // Always a fresh server on the run's temp DATA_DIR, never one left running.

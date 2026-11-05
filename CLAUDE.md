@@ -35,7 +35,7 @@ web/                  pnpm workspace
   shell/              Vite app: layout, home screens, routing, auth UI, offline queue; plugin.ts contract
   api-client/         generated from OpenAPI (never edited by hand)
   plugins/            one folder per plugin (Tile, Page, MobilePage, quick actions)
-  e2e/                Playwright end-to-end tests (`make e2e`); builds the SPA into api/lifeboard/static
+  e2e/                Playwright end-to-end tests (`make e2e`); builds the SPA into each run's temp DATA_DIR
 api/                  uv project
   lifeboard/main.py   FastAPI app
   lifeboard/core/     settings, db session, auth, sync, plugin contract + registry
