@@ -37,9 +37,13 @@ export function Login({ redirect }: { redirect: string }) {
   const error = login.error ?? register.error;
   const unsupported = "This browser doesn't support passkeys.";
   const done = () => router.history.push(safeRedirect(redirect));
+  // reset() detaches a pending mutate's onSuccess, so nothing that resets
+  // either mutation may run while one is in flight.
+  const busy = login.isPending || register.isPending;
 
   function onRegister(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     login.reset();
     register.mutate(token.trim(), { onSuccess: done });
   }
@@ -52,7 +56,7 @@ export function Login({ redirect }: { redirect: string }) {
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <Button
-            disabled={!supported || login.isPending}
+            disabled={!supported || busy}
             onClick={() => {
               register.reset();
               login.mutate(undefined, { onSuccess: done });
@@ -80,9 +84,10 @@ export function Login({ redirect }: { redirect: string }) {
             <Input
               id="setup-token"
               value={token}
+              disabled={busy}
               onChange={(e) => {
                 setToken(e.target.value);
-                register.reset();
+                if (!busy) register.reset();
               }}
               autoComplete="off"
               placeholder="From make issue-setup-token"
@@ -90,7 +95,7 @@ export function Login({ redirect }: { redirect: string }) {
             <Button
               type="submit"
               variant="outline"
-              disabled={!supported || register.isPending || !token.trim()}
+              disabled={!supported || busy || !token.trim()}
             >
               Set up passkey
             </Button>

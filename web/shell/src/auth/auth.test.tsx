@@ -238,6 +238,29 @@ it("typing in the setup token input clears the alert", async () => {
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
+it("editing the token while registration is pending still lands on the redirect", async () => {
+  stubApi();
+  const passkey = fakePasskey();
+  let resolve: (value: never) => void = () => {};
+  vi.mocked(passkey.register).mockReturnValue(
+    new Promise<never>((r) => {
+      resolve = r;
+    }),
+  );
+  const router = renderApp("/login?redirect=%2Fsettings", passkey);
+  const input = await screen.findByLabelText("Setup token");
+  fireEvent.change(input, { target: { value: "tok" } });
+  fireEvent.click(screen.getByRole("button", { name: "Set up passkey" }));
+  await waitFor(() => expect(passkey.register).toHaveBeenCalled());
+  expect(input).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Sign in with passkey" }),
+  ).toBeDisabled();
+  fireEvent.change(input, { target: { value: "tok2" } });
+  resolve({ id: "reg" } as never);
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+});
+
 it("an unsupported browser shows a notice and disables both buttons", async () => {
   stubApi();
   const passkey = { ...fakePasskey(), isSupported: () => false };
