@@ -150,10 +150,11 @@ def test_authenticated_wrong_method_is_405(client: TestClient) -> None:
 def test_auth_middleware_is_outermost() -> None:
     from lifeboard.core.api_http import ApiHttpMiddleware
     from lifeboard.core.auth import AuthMiddleware
+    from lifeboard.core.framing import FramingMiddleware
 
     # Starlette runs user_middleware in list order: the first entry is the outermost.
     classes = [m.cls for m in main.create_app().user_middleware]
-    assert classes.index(AuthMiddleware) < classes.index(ApiHttpMiddleware)
+    assert classes == [FramingMiddleware, AuthMiddleware, ApiHttpMiddleware]
 
 
 def test_head_on_streamed_get_ends_response_once() -> None:

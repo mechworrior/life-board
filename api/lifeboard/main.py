@@ -12,6 +12,7 @@ from sqlmodel import SQLModel
 from lifeboard.core import auth_routes, registry
 from lifeboard.core.api_http import ApiHttpMiddleware
 from lifeboard.core.auth import AuthMiddleware
+from lifeboard.core.framing import FramingMiddleware
 from lifeboard.core.log import configure_logging
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
@@ -39,11 +40,12 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     registry.validate_metadata(SQLModel.metadata, [*plugins, *registry.PLUGINS])
     configure_logging(get_settings().log_level)
     app = FastAPI(title="Life-Board", version="0.1.0", lifespan=lifespan)
-    # Starlette runs the middleware added LAST first. AuthMiddleware must stay outermost so an
-    # anonymous request gets 401 before ApiHttpMiddleware or routing can answer 404/405 (no
-    # route-existence oracle).
+    # Starlette runs the middleware added LAST first. AuthMiddleware must wrap everything but
+    # FramingMiddleware (which only adds headers) so an anonymous request gets 401 before
+    # ApiHttpMiddleware or routing can answer 404/405 (no route-existence oracle).
     app.add_middleware(ApiHttpMiddleware)
     app.add_middleware(AuthMiddleware)  # default-deny /api and the docs, see core/auth.py
+    app.add_middleware(FramingMiddleware)  # outermost, so the 401s are covered too
 
     @app.get("/api/health", response_model=Health)
     async def health() -> Health:

@@ -72,11 +72,13 @@ Web side: `web/shell/src/plugin.ts` (`WebPlugin`).
   (root_path stripped) before routing, so every route type under `/api` (and `/docs`, `/redoc`,
   `/openapi.json`) needs a session cookie unless the path is exactly in `PUBLIC_API_PATHS`.
   New routes, mounts and websockets are protected automatically.
-- `AuthMiddleware` is the outermost middleware (added last in `create_app`), wrapping
-  `ApiHttpMiddleware`, so anonymous `/api` requests get 401, never 404/405. Both use
+- `AuthMiddleware` wraps `ApiHttpMiddleware` and routing (only the header-only
+  `FramingMiddleware` is outside it), so anonymous `/api` requests get 401, never 404/405. Both use
   `is_api` (`core/api_http.py`), which also counts `/API/...` and `//api/...` as API.
 - Unsafe methods (POST/PUT/PATCH/DELETE) under `/api` also need the header `X-Lifeboard-CSRF: 1`.
   Websockets under `/api` also need `Origin` equal to the site origin (from `PUBLIC_URL`).
+- Every response forbids framing (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`,
+  `core/framing.py`); WebAuthn ceremonies with `crossOrigin: true` are rejected.
 - Passkeys (WebAuthn) only. Every passkey registration needs a one-time setup token from
   `make issue-setup-token`, even when signed in (first passkey, another device, or recovery).
   Signing in replaces the caller's previous session; registering a passkey also signs out
