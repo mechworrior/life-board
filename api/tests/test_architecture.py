@@ -38,13 +38,16 @@ def _package_of(path: Path) -> list[str]:
 
 
 def _imported_modules(path: Path) -> set[str]:
-    """Absolute dotted names a file imports, relative imports resolved.
+    return _imports_in(path.read_text(encoding="utf-8"), _package_of(path))
+
+
+def _imports_in(source: str, package: list[str]) -> set[str]:
+    """Absolute dotted names a module in `package` imports, relative imports resolved.
 
     `from a import b` yields `a` and `a.b`, since `b` may be a submodule.
     """
-    package = _package_of(path)
     found: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -63,6 +66,36 @@ def _touches_plugins(module: str) -> bool:
     return module == PLUGIN_PREFIX or module.startswith(f"{PLUGIN_PREFIX}.")
 
 
+def _foreign_plugin_imports(own: str, modules: set[str]) -> list[str]:
+    """What plugin `own` imports from other plugins or the plugins package itself."""
+    mine = f"{PLUGIN_PREFIX}.{own}"
+    return sorted(
+        m for m in modules if _touches_plugins(m) and m != mine and not m.startswith(f"{mine}.")
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "bad"),
+    [
+        ("import lifeboard.plugins as _p", True),
+        ("from lifeboard import plugins as _p", True),
+        ("from lifeboard.plugins import github", True),
+        ("import lifeboard.plugins.github.router", True),
+        ("from ..github import router", True),
+        ("from .. import github", True),
+        ("from lifeboard.plugins.library import tables", False),
+        ("import lifeboard.plugins.library.tables", False),
+        ("from . import tables", False),
+        ("from .tables import Book", False),
+        ("from lifeboard.core.plugin import ServerPlugin", False),
+        ("import lifeboard.plugins_extra", False),
+    ],
+)
+def test_foreign_plugin_imports(source: str, bad: bool) -> None:
+    package = ["lifeboard", "plugins", "library"]
+    assert bool(_foreign_plugin_imports("library", _imports_in(source, package))) is bad
+
+
 def test_plugins_do_not_import_each_other() -> None:
     """Static imports only. Known gaps: importlib.import_module / __import__ with strings."""
     bad: list[str] = []
@@ -70,11 +103,8 @@ def test_plugins_do_not_import_each_other() -> None:
         if path.parent == PLUGINS_DIR:
             continue
         own = path.relative_to(PLUGINS_DIR).parts[0]
-        for module in _imported_modules(path):
-            if not module.startswith(f"{PLUGIN_PREFIX}."):
-                continue
-            if module.split(".")[2] != own:
-                bad.append(f"{path.relative_to(API_DIR)} imports {module}")
+        for module in _foreign_plugin_imports(own, _imported_modules(path)):
+            bad.append(f"{path.relative_to(API_DIR)} imports {module}")
     assert not bad, bad
 
 
