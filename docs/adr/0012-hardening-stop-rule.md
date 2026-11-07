@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-11-05
 - Enforced by: review only
-- Source: repo audit section 4 (fix-after-fix histories) and its lesson 7 (no stop rule recorded); the commit histories below. Decided by Tony, 2026-11-05.
+- Source: repo audit section 4 (not kept in the repo; fix-after-fix histories) and its lesson 7 (no stop rule recorded); the commit histories below. Decided by Tony, 2026-11-05.
 
 ## Context
 - Secret validation grew over `72ff4bd`, `3a1fb76`, `129c31d`, `202e65d`, `2ff6a4d`, `7d4f9d7`, `dde8d4e`, `fcba208` (ADR 0007).

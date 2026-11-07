@@ -23,8 +23,10 @@ The coordinator runs this. The rules are in `docs/WORKFLOW.md` (adversarial revi
    Never run make up/down/logs/pin-live or docker compose (ADR 0009). Never touch lifeboard_* docker volumes.
    Run make e2e with E2E_PORT=<8301 | 8302> (parallel runs both default to :8300).
    No make dev unless this brief gives you ports.
-   Every test of the Makefile guard passes all three as arguments of the `make` invocation:
-   COMPOSE="echo STUB", LIVE_PIN=<scratch>/pin, LIVE_LABELS_FROM=<stub file>. Never the real pin path
+   The guard test is one command: make up COMPOSE="echo STUB" LIVE_PIN=<tmp>/pin LIVE_LABELS_FROM=<tmp>/labels
+   Always pass all three as make arguments, never as an env prefix (COMPOSE=... make up): older
+   Makefiles ignore the env form and real compose runs. Never make -n/-t on up against a real pin.
+   Never the real pin path
    (~/.config/lifeboard/live-dir), never a PATH shim (the native `make` binary ignored a shim and real
    compose ran). `scripts/live_guard.py` also refuses a stubbed COMPOSE without a scratch LIVE_PIN.
    Severity: blocker / should-fix / nit as defined in docs/WORKFLOW.md.

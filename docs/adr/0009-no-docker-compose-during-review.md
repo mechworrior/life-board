@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-11-05
 - Enforced by: `scripts/live_guard.py` (stdlib Python, the first command of the `up`/`down`/`logs`/`pin-live` recipes in `Makefile`), tested in `api/tests/test_make_guard.py` (stubs `COMPOSE="echo STUB"`, `LIVE_LABELS_FROM=<file>`, `LIVE_PIN`); the guard fails closed; `.claude/settings.json` (deny `docker compose down -v/--volumes` and `docker volume rm/prune`, ask on `docker compose*`). Everything else is the reviewer brief.
-- Source: approved review-loop note (2026-11-05 incident; the brief rule); `Makefile`; `.claude/settings.json`; `deploy/docker/compose.yml`; repo audit section 3.
+- Source: approved review-loop note (2026-11-05 incident; the brief rule); `Makefile`; `.claude/settings.json`; `deploy/docker/compose.yml`; repo audit section 3 (not kept in the repo).
 
 ## Context
 - `deploy/docker/compose.yml` sets `name: lifeboard`, so compose from any checkout targets the same project and the owner's data volume.
@@ -17,8 +17,8 @@
 - Only `make pin-live CONFIRM_LIVE=1` writes the pin; `up` never does. Tony pins once after merge, from the main checkout in any shell, then runs `make up`.
 - `CONFIRM_LIVE=1` overrides a refusal. `pin-live` still refuses while the stack runs from elsewhere, even with `CONFIRM_LIVE=1`. `COMPOSE_PROJECT_NAME=<other>` isolates a run into a different project.
 - A stubbed `COMPOSE` without a scratch `LIVE_PIN` is refused, so tests never touch the real pin. Tests stub the container lookup with `LIVE_LABELS_FROM=<stub file>` (or `UNREACHABLE`). `GUARD_PY` picks the interpreter (default `python` on Windows, `python3` elsewhere).
-- Reviewer and agent briefs forbid `make up`, `make down` and any `docker compose up/down/stop` without a unique `-p <name>`.
-- Verify with `make dev` (own `DATA_DIR`) and `make e2e` (temp `DATA_DIR`, port 8300), never against the live stack.
+- Reviewer and agent briefs forbid `make up/down/logs/pin-live` and any docker compose, except stubbed guard tests that pass all three stub arguments (`COMPOSE`, `LIVE_PIN`, `LIVE_LABELS_FROM`) as make arguments. Never `make -n`/`-t` on `up` against a real pin.
+- Verify with `make e2e` (temp `DATA_DIR`, own `E2E_PORT`) and `make dev` only with ports the brief gives, never against the live stack.
 
 ## Rejected
 - Prose rule only: the incident happened under a brief that did not mention it (review-loop note).

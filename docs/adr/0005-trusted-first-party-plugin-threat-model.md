@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-11-05
 - Enforced by: review only
-- Source: approved review-loop note (calibration rule, PR #1 rounds 3-5); repo audit section 4 (threat-model drift); commit `5cd573c`; `api/lifeboard/plugins/README.md`.
+- Source: approved review-loop note (calibration rule, PR #1 rounds 3-5); repo audit section 4 (not kept in the repo; threat-model drift); commit `5cd573c`; `api/lifeboard/plugins/README.md`.
 
 ## Context
 - Plugins are Python packages in `api/lifeboard/plugins/` that run in-process with the server's privileges; the owner writes or approves each one.

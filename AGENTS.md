@@ -7,7 +7,7 @@ Rules below exist because something went wrong once; each comment names the fail
 ## Commands
 
 Run `make check` FIRST and before every push; report its real output, not a summary.
-<!-- failure: tests-only checks declared false success; the gate was folklore until `make check` (audit gap 5) -->
+<!-- failure: tests-only checks declared false success; the gate was folklore until `make check` (audit gap 5; the audit is not kept in the repo) -->
 
 ```
 make check        # definition of done: lint, test, api-client-check, build, e2e (CI runs the same)
