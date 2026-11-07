@@ -48,7 +48,12 @@ def norm(path: str) -> str:
 
 
 def same(a: str, b: str) -> bool:
-    """One directory: the same normalised spelling, or (both existing) the same file."""
+    """One directory: the same normalised spelling, or (both existing) the same file.
+
+    A relative path never matches: `deploy/docker` would resolve against any checkout.
+    """
+    if not all(os.path.isabs(native(p.strip())) for p in (a, b)):
+        return False
     if norm(a) == norm(b):
         return True
     try:
@@ -115,6 +120,13 @@ def write_dev_secrets(path: str) -> None:
 
 
 def check(args: argparse.Namespace) -> str:
+    # `x -p lifeboard` would slip a second `-p` past the guard.
+    name = args.project.strip()
+    if re.search(r"\s", name) or name.startswith("-"):
+        raise Refused(
+            f"refusing {args.target}: COMPOSE_PROJECT_NAME {name!r} holds whitespace "
+            "or starts with -"
+        )
     if project(args.project) != LIVE:
         return ""
     if args.confirm == "1":

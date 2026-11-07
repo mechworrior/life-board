@@ -10,7 +10,7 @@ GEN_SECRET = head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=[:space:]
 # guard lowercases it and drops other characters, so "LifeBoard" is still guarded (compose rejects it).
 PROJECT := $(or $(strip $(COMPOSE_PROJECT_NAME)),lifeboard)
 COMPOSE ?= docker compose
-COMPOSE_ARGS = -p $(PROJECT) $(if $(wildcard .env),--env-file .env )-f deploy/docker/compose.yml
+COMPOSE_ARGS = -p "$(PROJECT)" $(if $(wildcard .env),--env-file .env )-f deploy/docker/compose.yml
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
@@ -148,13 +148,13 @@ warn-empty-secrets:
 # lines: make runs such a line even under -n and -t. The guard creates $(DEV_SECRETS) for `up`
 # (once, kept so sessions survive restarts; values in .env take precedence).
 up: ## Build and start the Docker stack (https://localhost)
-	@$(GUARD) check up --project "$(PROJECT)" $(GUARD_ARGS) --dev-secrets "$(DEV_SECRETS)" && $(WARN_EMPTY_SECRETS) && $(COMPOSE) $(COMPOSE_ARGS) up --build -d
+	@$(GUARD) check up --project="$(PROJECT)" $(GUARD_ARGS) --dev-secrets "$(DEV_SECRETS)" && $(WARN_EMPTY_SECRETS) && $(COMPOSE) $(COMPOSE_ARGS) up --build -d
 
 down:
-	@$(GUARD) check down --project "$(PROJECT)" $(GUARD_ARGS) && $(COMPOSE) $(COMPOSE_ARGS) down
+	@$(GUARD) check down --project="$(PROJECT)" $(GUARD_ARGS) && $(COMPOSE) $(COMPOSE_ARGS) down
 
 logs:
-	@$(GUARD) check logs --project "$(PROJECT)" $(GUARD_ARGS) && $(COMPOSE) $(COMPOSE_ARGS) logs -f
+	@$(GUARD) check logs --project="$(PROJECT)" $(GUARD_ARGS) && $(COMPOSE) $(COMPOSE_ARGS) logs -f
 
 pin-live: ## Adopt this checkout as the live one (once, CONFIRM_LIVE=1)
 	@$(GUARD) pin $(GUARD_ARGS)

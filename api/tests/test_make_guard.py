@@ -231,6 +231,22 @@ def test_labels_disagreeing_message_prints_pin_as_written(g: Guard) -> None:
     _assert_refused(g.run("check down", g.main, [g.copy]), f"disagrees with the pin {g.main}/.")
 
 
+@pytest.mark.parametrize("where", ["pin", "labels"])
+def test_relative_pin_or_label_never_matches(g: Guard, where: str) -> None:
+    """A hand-edited `deploy/docker` resolves against the cwd, so it would match every checkout."""
+    g.copy.mkdir(parents=True)
+    g.set_pin("deploy/docker" if where == "pin" else g.copy)
+    live = ["deploy/docker"] if where == "labels" else None
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "check", "down", "--here", str(g.copy)]
+        + ["--pin", str(g.pin), "--labels-from", g.labels(live), "--compose", "echo STUB"],
+        cwd=g.tmp / "copy",
+        capture_output=True,
+        text=True,
+    )
+    _assert_refused(result, "pinned in" if where == "pin" else "disagrees with the pin")
+
+
 @pytest.mark.parametrize("kind", ["empty", "directory"])
 def test_empty_or_directory_pin_is_reported(g: Guard, kind: str) -> None:
     if kind == "empty":
@@ -371,6 +387,15 @@ def test_other_project_is_isolated(g: Guard, target: str) -> None:
 )
 def test_lifeboard_spellings_are_guarded(pinned: Guard, name: str) -> None:
     _assert_refused(pinned.run("check down", pinned.copy, None, f"--project={name}"))
+
+
+@pytest.mark.parametrize("name", ["x -p lifeboard", "x\tlifeboard", "-plifeboard", " -x "])
+def test_project_with_whitespace_or_dash_refuses(g: Guard, name: str) -> None:
+    """`x -p lifeboard` would put a second `-p` past the guard; refused even confirmed."""
+    result = g.run("check down", g.copy, UNREACHABLE, f"--project={name}", "--confirm", "1")
+    assert result.returncode != 0
+    assert "COMPOSE_PROJECT_NAME" in result.stderr
+    assert "whitespace or starts with -" in result.stderr
 
 
 # Stubbed compose with the default pin: refuse before reading anything.
@@ -592,8 +617,25 @@ def test_make_lifeboard_spelling_is_guarded(tree: dict[str, Path], mpinned: Make
 
 @needs_make
 def test_make_project_is_stripped_for_compose(tree: dict[str, Path], mpinned: Make) -> None:
+    """`-p "$(PROJECT)"` is quoted, so echo shows the tab and space unless make strips them."""
     result = mpinned(tree["main"], "down", env={"COMPOSE_PROJECT_NAME": "\tlifeboard "})
+    _runs(result)
     assert "STUB -p lifeboard -f" in result.stdout
+
+
+@needs_make
+@pytest.mark.parametrize("via", ["arg", "env"])
+@pytest.mark.parametrize("name", ["x -p lifeboard", "-plifeboard"])
+def test_make_project_with_whitespace_or_dash_refuses(
+    tree: dict[str, Path], make: Make, via: str, name: str
+) -> None:
+    if via == "arg":
+        result = make(tree["copy"], "down", UNREACHABLE, f"COMPOSE_PROJECT_NAME={name}")
+    else:
+        result = make(tree["copy"], "down", UNREACHABLE, env={"COMPOSE_PROJECT_NAME": name})
+    assert result.returncode != 0
+    assert "whitespace or starts with -" in result.stderr
+    assert "STUB" not in result.stdout
 
 
 @needs_make
@@ -676,6 +718,19 @@ def test_make_up_creates_dev_secrets_once(tree: dict[str, Path], mpinned: Make) 
         assert secrets_file.stat().st_mode & 0o777 == 0o600
     _runs(mpinned(tree["main"], "up"))
     assert secrets_file.read_bytes().decode() == text
+
+
+@needs_make
+@needs_sh
+def test_make_up_warns_about_an_empty_secret(tree: dict[str, Path], mpinned: Make) -> None:
+    env_file = tree["main"] / ".env"
+    env_file.write_text("SESSION_SECRET=\n")
+    try:
+        result = mpinned(tree["main"], "up")
+    finally:
+        env_file.unlink()
+    _runs(result)
+    assert "warning: .env sets SESSION_SECRET or MCP_TOKEN to an empty value" in result.stdout
 
 
 def _bare_env(tmp: Path) -> dict[str, str]:
