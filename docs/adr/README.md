@@ -31,3 +31,4 @@ One page each: what was decided, why, what it was weighed against, and where it 
 | [0010](0010-passkey-format-limits.md) | Passkey format limits | accepted |
 | [0011](0011-json-body-middleware-and-no-5xx-corpus.md) | JSON body middleware for every /api route, with the no-5xx corpus | accepted |
 | [0012](0012-hardening-stop-rule.md) | Hardening stop rule for input and secret validation | accepted |
+| [0013](0013-agent-first-repo-structure.md) | Agent-first repo structure | accepted |
