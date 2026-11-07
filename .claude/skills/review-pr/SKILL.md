@@ -24,6 +24,8 @@ The coordinator runs this. The rules are in `docs/WORKFLOW.md` (adversarial revi
    Run make e2e with E2E_PORT=<8301 | 8302> (parallel runs both default to :8300).
    No make dev unless this brief gives you ports.
    The guard test is one command: make up COMPOSE="echo STUB" LIVE_PIN=<tmp>/pin LIVE_LABELS_FROM=<tmp>/labels
+   Create both scratch files first (an empty labels file means no containers; a missing one refuses
+   with "is docker running?"). A passing stubbed up writes the gitignored deploy/docker/.env.dev-secrets.
    Always pass all three as make arguments, never as an env prefix (COMPOSE=... make up): older
    Makefiles ignore the env form and real compose runs. Never make -n/-t on up against a real pin.
    Never the real pin path

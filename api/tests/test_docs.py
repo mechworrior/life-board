@@ -81,9 +81,12 @@ def test_named_make_targets_exist(doc: str) -> None:
     # Commands in backticks or at the start of a line in a code fence; prose ("make it a hook")
     # and quotations are not targets.
     text = _text(doc)
-    named = set(re.findall(r"`make ([a-z][\w-]*)", text))
+    named: set[str] = set()
+    for chain in re.findall(r"`make ([a-z][\w-]*(?:/[a-z][\w-]*)*)", text):
+        named |= set(chain.split("/"))
     for fence in re.findall(r"^```[^\n]*\n(.*?)^```", text, re.M | re.S):
-        named |= set(re.findall(r"^\s*make ([a-z][\w-]*)", fence, re.M))
+        for chain in re.findall(r"^\s*make ([a-z][\w-]*(?:/[a-z][\w-]*)*)", fence, re.M):
+            named |= set(chain.split("/"))
     missing = sorted(named - _make_targets())
     assert not missing, f"{doc} names make targets not in the Makefile: {missing}"
 
@@ -92,6 +95,15 @@ def test_named_make_targets_exist(doc: str) -> None:
 def test_claude_md_only_imports_agents_md(claude_md: str) -> None:
     # Claude Code reads CLAUDE.md, not AGENTS.md, so each AGENTS.md needs this one-line import.
     assert _text(claude_md).strip() == "@AGENTS.md"
+
+
+def test_severity_lines_match_workflow_and_reviewer() -> None:
+    def lines(doc: str) -> list[str]:
+        return re.findall(r"^\s*- (\*\*(?:Blocker|Should-fix|Nit):\*\*.*)$", _text(doc), re.M)
+
+    workflow = lines("docs/WORKFLOW.md")
+    assert len(workflow) == 3
+    assert lines(".claude/agents/reviewer.md") == workflow
 
 
 def test_agents_md_stays_short() -> None:
