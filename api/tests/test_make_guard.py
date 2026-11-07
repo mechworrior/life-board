@@ -88,10 +88,12 @@ class Guard:
         here: Path | str,
         live: list[str | Path] | str | None = None,
         *extra: str,
+        stubbed: bool = True,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *cmd.split(), "--here", str(here)]
-            + ["--pin", str(self.pin), "--labels-from", self.labels(live), *extra],
+            + ["--pin", str(self.pin), "--labels-from", self.labels(live), *extra]
+            + (["--stubbed"] if stubbed else []),
             capture_output=True,
             text=True,
         )
@@ -152,7 +154,10 @@ def test_pinned_dir_runs(pinned: Guard, target: str) -> None:
 @pytest.mark.parametrize(
     "form",
     [
-        lambda p: str(p).upper(),
+        pytest.param(
+            lambda p: str(p).upper(),
+            marks=pytest.mark.skipif(os.name != "nt", reason="case matters off Windows"),
+        ),
         lambda p: p.as_posix(),
         lambda p: p.as_posix() + "/",
         lambda p: str(p) + "\\",
@@ -173,11 +178,67 @@ def test_other_checkout_refuses(pinned: Guard, where: str, target: str) -> None:
     assert pinned.pin_is(pinned.main)
 
 
+posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows paths ignore case")
+
+
+def _case_pair(tmp: Path) -> tuple[Path, Path]:
+    """Two existing dirs whose paths differ only by case."""
+    lower, upper = tmp / "lb" / "deploy" / "docker", tmp / "LB" / "deploy" / "docker"
+    lower.mkdir(parents=True)
+    upper.mkdir(parents=True, exist_ok=True)
+    if os.path.samefile(lower, upper):
+        pytest.skip("case-insensitive filesystem")
+    return lower, upper
+
+
+@posix_only
+@pytest.mark.parametrize("target", TARGETS)
+def test_case_different_dir_refuses(g: Guard, target: str) -> None:
+    """B1: on POSIX `/x/LB` is not the pinned `/x/lb`."""
+    lower, upper = _case_pair(g.tmp)
+    g.set_pin(lower)
+    _assert_refused(g.run(f"check {target}", upper), "pinned in")
+    _assert_refused(g.run(f"check {target}", lower, [upper]), "disagrees with the pin")
+
+
+@posix_only
+def test_pin_from_case_different_dir_refuses(g: Guard) -> None:
+    lower, upper = _case_pair(g.tmp)
+    g.set_pin(lower)
+    _assert_refused(g.run("pin", upper, [lower], "--confirm", "1"), "does not override")
+    assert g.pin.read_text() == f"{lower}\n"
+
+
+@posix_only
+def test_symlinked_spelling_matches(g: Guard) -> None:
+    g.main.mkdir(parents=True)
+    alias = g.tmp / "alias"
+    alias.symlink_to(g.tmp / "main", target_is_directory=True)
+    g.set_pin(g.main)
+    _ok(g.run("check down", alias / "deploy" / "docker", [g.main]))
+    _ok(g.run("check down", g.main, [alias / "deploy" / "docker"]))
+
+
 def test_messages_keep_paths_as_written(g: Guard) -> None:
     g.set_pin("C:/Live/Deploy/Docker")
     result = g.run("check down", "D:/Copy/Deploy/Docker")
     _assert_refused(result, "it runs from C:/Live/Deploy/Docker (pinned in")
     assert "not D:/Copy/Deploy/Docker" in result.stderr
+
+
+def test_labels_disagreeing_message_prints_pin_as_written(g: Guard) -> None:
+    g.set_pin(f"{g.main}/")
+    _assert_refused(g.run("check down", g.main, [g.copy]), f"disagrees with the pin {g.main}/.")
+
+
+@pytest.mark.parametrize("kind", ["empty", "directory"])
+def test_empty_or_directory_pin_is_reported(g: Guard, kind: str) -> None:
+    if kind == "empty":
+        g.set_pin("")
+    else:
+        g.pin.mkdir(parents=True)
+    result = g.run("check down", g.main)
+    _assert_refused(result, f"({g.pin} is missing, empty or unreadable)")
 
 
 def test_labels_disagreeing_with_pin_refuse(pinned: Guard) -> None:
@@ -218,7 +279,7 @@ def test_docker_unreachable_refuses(pinned: Guard, target: str) -> None:
 def test_missing_labels_file_is_unreachable(pinned: Guard) -> None:
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "check", "down", "--here", str(pinned.main)]
-        + ["--pin", str(pinned.pin), "--labels-from", str(pinned.tmp / "absent.txt")],
+        + ["--pin", str(pinned.pin), "--labels-from", str(pinned.tmp / "absent.txt"), "--stubbed"],
         capture_output=True,
         text=True,
     )
@@ -275,6 +336,16 @@ def test_pin_writes_pin(g: Guard, live: str) -> None:
     _ok(g.run("check down", g.main, labels))
 
 
+def test_pin_says_what_it_replaces(g: Guard) -> None:
+    g.set_pin(g.copy)
+    result = g.run("pin", g.main, None, "--confirm", "1")
+    _ok(result)
+    assert f"pinned {g.main} in {g.pin}, replacing {g.copy}" in result.stdout
+    again = g.run("pin", g.main, None, "--confirm", "1")
+    _ok(again)
+    assert "replacing" not in again.stdout
+
+
 def test_pin_refuses_while_stack_runs_elsewhere(g: Guard) -> None:
     _assert_refused(g.run("pin", g.copy, [g.main], "--confirm", "1"), "does not override")
     assert not g.pin.exists()
@@ -312,6 +383,25 @@ def test_stubbed_with_default_pin_refuses(pinned: Guard, cmd: str) -> None:
     result = pinned.run(cmd, pinned.main, None, *flags)
     assert result.returncode != 0
     assert "stubbing COMPOSE needs LIVE_PIN=<scratch file>" in result.stderr
+    assert pinned.pin_is(pinned.main)
+
+
+# The test hooks (a scratch pin, a labels file) only with a stubbed compose.
+
+
+@pytest.mark.parametrize("cmd", ["check down", "check up", "pin"])
+@pytest.mark.parametrize("hooks", ["scratch-pin", "scratch-pin-and-labels", "labels"])
+def test_test_hooks_need_stubbed_compose(pinned: Guard, cmd: str, hooks: str) -> None:
+    """F1: real compose with LIVE_PIN=<scratch> or LIVE_LABELS_FROM must refuse."""
+    args = [sys.executable, str(SCRIPT), *cmd.split(), "--here", str(pinned.main)]
+    args += ["--pin", str(pinned.pin), "--confirm", "1"]
+    if hooks != "scratch-pin":
+        args += ["--labels-from", pinned.labels([pinned.main])]
+    if hooks == "labels":
+        args += ["--default-pin"]
+    result = subprocess.run(args, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "they need a stubbed COMPOSE" in result.stderr
     assert pinned.pin_is(pinned.main)
 
 
@@ -515,6 +605,116 @@ def test_make_stubbed_compose_needs_scratch_pin(tree: dict[str, Path], target: s
     assert "STUB" not in result.stdout
 
 
+@needs_make
+@posix_only
+def test_make_case_different_checkout_refuses(tree: dict[str, Path], mpinned: Make) -> None:
+    """B1: a checkout at `.../Main` is not the pinned `.../main`."""
+    other = tree["main"].parent / "Main"
+    shutil.copytree(tree["main"], other, ignore=shutil.ignore_patterns("nested"))
+    try:
+        if os.path.samefile(other, tree["main"]):
+            pytest.skip("case-insensitive filesystem")
+        _assert_refused(mpinned(other, "down"), "pinned in")
+        result = mpinned(other, "pin-live", [_live(tree)], "CONFIRM_LIVE=1")
+        _assert_refused(result, "does not override")
+        assert mpinned.pin.read_text() == f"{_live(tree)}\n"
+    finally:
+        shutil.rmtree(other)
+
+
+@needs_make
+@pytest.mark.parametrize("flag", ["-n", "-t"])
+def test_make_dry_run_runs_nothing(tree: dict[str, Path], mpinned: Make, flag: str) -> None:
+    """S1: make runs a line holding $(MAKE) even under -n/-t, so `up` must not hold one."""
+    result = mpinned(tree["main"], "up", None, flag)
+    assert not re.search(r"^STUB", result.stdout, re.MULTILINE), result.stdout
+    assert not (tree["main"] / "deploy/docker/.env.dev-secrets").exists()
+
+
+@needs_make
+@needs_sh
+def test_make_up_creates_dev_secrets_once(tree: dict[str, Path], mpinned: Make) -> None:
+    secrets_file = tree["main"] / "deploy/docker/.env.dev-secrets"
+    _runs(mpinned(tree["main"], "up"))
+    text = secrets_file.read_bytes().decode()
+    assert re.fullmatch(
+        r"# Generated by make up\. Local only; never commit\.\n"
+        r"SESSION_SECRET=[A-Za-z0-9_-]{43}\nMCP_TOKEN=[A-Za-z0-9_-]{43}\n",
+        text,
+    ), text
+    if os.name != "nt":
+        assert secrets_file.stat().st_mode & 0o777 == 0o600
+    _runs(mpinned(tree["main"], "up"))
+    assert secrets_file.read_bytes().decode() == text
+
+
+def _bare_env(tmp: Path) -> dict[str, str]:
+    """PATH holds only `make` and `python3`: no docker, no coreutils."""
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "make").symlink_to(MAKE or "make")
+    (bin_dir / "python3").symlink_to(sys.executable)
+    drop = {"PATH", "SHELL", "MAKEFLAGS", "COMPOSE", "LIVE_PIN", "LIVE_LABELS_FROM"}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    return {**env, "PATH": str(bin_dir)}
+
+
+@needs_make
+@posix_only
+def test_make_with_only_make_and_python_on_path(tree: dict[str, Path], mpinned: Make) -> None:
+    """S3: no coreutils on PATH; the round-2 guard (printf, tr) failed open here."""
+    stub = f"COMPOSE={sys.executable} -c \"print('STUB')\""
+    labels = mpinned.tmp / "labels.txt"
+    labels.write_text("")
+    result = subprocess.run(
+        [MAKE or "make", "down", stub, f"LIVE_PIN={mpinned.pin}", f"LIVE_LABELS_FROM={labels}"],
+        cwd=tree["copy"],
+        capture_output=True,
+        text=True,
+        env=_bare_env(mpinned.tmp),
+    )
+    _assert_refused(result, "pinned in")
+
+
+@needs_make
+@posix_only
+@pytest.mark.parametrize("hooks", ["scratch-pin", "scratch-pin-and-labels", "labels"])
+def test_make_real_compose_with_test_hooks_refuses(
+    tree: dict[str, Path], mpinned: Make, hooks: str
+) -> None:
+    """F1: an unstubbed COMPOSE with a test hook refuses. No docker on PATH, so a regression
+    fails with 127 instead of reaching the real stack."""
+    labels = mpinned.tmp / "labels.txt"
+    labels.write_text(f"{_live(tree)}\n")
+    args = [MAKE or "make", "down"]
+    if hooks != "labels":
+        args.append(f"LIVE_PIN={mpinned.pin}")
+    if hooks != "scratch-pin":
+        args.append(f"LIVE_LABELS_FROM={labels}")
+    result = subprocess.run(
+        args, cwd=tree["main"], capture_output=True, text=True, env=_bare_env(mpinned.tmp)
+    )
+    assert result.returncode != 0
+    assert "they need a stubbed COMPOSE" in result.stderr, result.stdout + result.stderr
+
+
+@needs_make
+def test_make_env_compose_counts_as_stubbed(tree: dict[str, Path], mpinned: Make) -> None:
+    """S2: `COMPOSE=... make` (env) is a stub too. The fake guard prints its args and fails,
+    so compose never runs whatever make decides."""
+    show = f'GUARD_PY={sys.executable} -c "import sys; print(sys.argv[1:]); sys.exit(3)"'
+    result = subprocess.run(
+        [MAKE or "make", "down", show, f"LIVE_PIN={mpinned.pin}"],
+        cwd=tree["main"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "COMPOSE": "echo STUB"},
+    )
+    assert result.returncode != 0
+    assert "'--stubbed'" in result.stdout, result.stdout + result.stderr
+    assert not re.search(r"^STUB", result.stdout, re.MULTILINE)
+
+
 def _cmd_exe_env() -> dict[str, str]:
     """PATH with make, python and Windows only: no `sh`, so native make runs recipes in cmd.exe."""
     keep = [str(Path(MAKE or "make").parent), str(Path(sys.executable).parent)]
@@ -539,6 +739,6 @@ def test_make_under_cmd_exe(tree: dict[str, Path], make: Make) -> None:
 @needs_make
 def test_make_ignore_errors_cannot_run_past_a_refusal(tree: dict[str, Path], make: Make) -> None:
     """`make -i` ignores a failing line, so the guard shares its line with compose."""
-    for target in ("down", "logs"):
+    for target in ("up", "down", "logs"):
         result = make(tree["copy"], target, None, "-i")
         assert "STUB" not in result.stdout, result.stdout
