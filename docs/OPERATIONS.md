@@ -59,13 +59,16 @@ Python is missing or the script fails, make stops. It runs `python` on Windows a
 elsewhere; set `GUARD_PY=<interpreter>` to change that. After merging this guard, pin the
 main checkout once: `make pin-live CONFIRM_LIVE=1` from it (it refuses while containers run
 from another directory or docker is unreachable, even confirmed). Only `pin-live` writes the
-pin; `up`, `down` and `logs` never do. A `COMPOSE_PROJECT_NAME` that compose normalises to
-`lifeboard` (`LifeBoard`, `lifeboard `) is guarded too. To run a separate stack from a
-worktree, give it its own project: `make up COMPOSE_PROJECT_NAME=lbtest` (no guard; it also
-gets its own volumes). To move the live stack, `make down` from the old directory, then
-`make pin-live CONFIRM_LIVE=1` and `make up` from the new one. Overriding `COMPOSE` (tests)
-requires `LIVE_PIN=<scratch file>`, so a stubbed run never touches the real pin; tests stub
-the container lookup with `LIVE_LABELS_FROM=<file>` (or `UNREACHABLE`).
+pin; `up`, `down` and `logs` never do. A `COMPOSE_PROJECT_NAME` that lowercases to
+`lifeboard` once stripped of other characters (`LifeBoard`, `life.board`) is guarded too,
+although compose itself rejects such names rather than normalising them. To run a separate
+stack from a worktree, give it its own project: `make up COMPOSE_PROJECT_NAME=lbtest` (no
+guard; it also gets its own volumes). To move the live stack, `make down` from the old
+directory, then `make pin-live CONFIRM_LIVE=1` and `make up` from the new one. Overriding
+`COMPOSE` (tests; on the command line or in the environment) requires
+`LIVE_PIN=<scratch file>`, so a stubbed run never touches the real pin; tests stub the
+container lookup with `LIVE_LABELS_FROM=<file>` (or `UNREACHABLE`). A scratch `LIVE_PIN` or
+any `LIVE_LABELS_FROM` with the real compose is refused.
 
 ## Repository gates
 
