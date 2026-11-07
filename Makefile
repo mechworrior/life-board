@@ -6,8 +6,8 @@ DEV_SECRETS := deploy/docker/.env.dev-secrets
 GEN_SECRET = head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=[:space:]'
 # --env-file .env: compose interpolation (PUBLIC_URL for app and caddy) reads the root .env,
 # not deploy/docker/.env.
-# COMPOSE_PROJECT_NAME=<name> (env or command line) runs an isolated stack, unguarded.
-# Stripped: "lifeboard " must not slip past the guard.
+# COMPOSE_PROJECT_NAME=<name> (env or command line) runs an isolated stack, unguarded; the
+# guard normalises it as compose does, so "LifeBoard " is still guarded.
 PROJECT := $(or $(strip $(COMPOSE_PROJECT_NAME)),lifeboard)
 COMPOSE = docker compose
 COMPOSE_ARGS = -p $(PROJECT) $(if $(wildcard .env),--env-file .env )-f deploy/docker/compose.yml
@@ -17,66 +17,24 @@ COMPOSE_ARGS = -p $(PROJECT) $(if $(wildcard .env),--env-file .env )-f deploy/do
 	api-client api-client-check migrate migration release-migrations issue-setup-token build e2e check warn-empty-secrets up down logs pin-live
 
 # `up`, `down` and `logs` on project `lifeboard` act on live data (its volumes, even with no
-# containers). Fail closed: they run only from the directory in the pin file, and only if no
-# container's working_dir label disagrees. No pin, another dir, or docker unreachable: refuse.
-# `make pin-live CONFIRM_LIVE=1` writes the pin once; CONFIRM_LIVE=1 overrides the rest.
-# Checked at parse time, so nothing else runs first, also under -j.
-LIVE_DIRS_CMD ?= docker ps -a --filter label=com.docker.compose.project=lifeboard --format '{{.Label "com.docker.compose.project.working_dir"}}'
+# containers). scripts/live_guard.py decides, as each recipe's first line, so it works from any
+# shell (cmd.exe too) and anything failing (python missing, a crash) stops make. It refuses
+# unless this dir is the one in the pin file and no container label disagrees;
+# CONFIRM_LIVE=1 overrides. Only `make pin-live CONFIRM_LIVE=1` writes the pin.
+ifeq ($(OS),Windows_NT)
+GUARD_PY ?= python
+else
+GUARD_PY ?= python3
+endif
 LIVE_PIN ?= $(or $(HOME),$(USERPROFILE))/.config/lifeboard/live-dir
-# Backslashes (octal: native make halves \\) to /, lowercase, /c/... to c:/..., no trailing /,
-# unique non-empty lines.
-NORM_DIRS = tr -d '\r' | tr '\134' / | tr A-Z a-z | sed -E 's|^/([a-z])/|\1:/|; s|/+$$||' | grep . | sort -u
-# The project name as compose normalises it (lowercase, only [a-z0-9_-]): "LifeBoard" is guarded.
-LIVE_PROJECT = $(shell printf '%s' '$(subst ','\'',$(PROJECT))' | tr A-Z a-z | tr -cd 'a-z0-9_-')
-# A stubbed compose (tests) must never read or write the real pin.
-ifneq ($(filter up down logs pin-live,$(MAKECMDGOALS)),)
-ifneq ($(origin COMPOSE)$(origin LIVE_PIN),filefile)
-ifeq ($(origin LIVE_PIN),file)
-$(error refusing: stubbing COMPOSE needs LIVE_PIN=<scratch file>; never touch the real pin)
-endif
-endif
-endif
-LIVE_GOALS := $(if $(filter up down logs,$(MAKECMDGOALS)),$(filter lifeboard,$(LIVE_PROJECT)))
-ifneq ($(LIVE_GOALS)$(filter pin-live,$(MAKECMDGOALS)),)
-# "<state> <labels> <dirs>": state unreachable|nopin|other|labels|match; labels lok when no
-# container label names another dir than this one, else lbad (also when docker is unreachable).
-LIVE_GUARD := $(shell \
-	here=$$(echo '$(CURDIR)/deploy/docker' | $(NORM_DIRS)); \
-	if labels=$$({ $(LIVE_DIRS_CMD); } 2>/dev/null); then reach=1; else reach=0; fi; \
-	labels=$$(printf '%s\n' "$$labels" | $(NORM_DIRS)); \
-	if [ $$reach = 1 ] && { [ -z "$$labels" ] || [ "$$labels" = "$$here" ]; }; then l=lok; else l=lbad; fi; \
-	pin=$$(cat "$(LIVE_PIN)" 2>/dev/null | $(NORM_DIRS)); \
-	if [ $$reach = 0 ]; then echo unreachable $$l; \
-	elif [ -z "$$pin" ]; then echo nopin $$l $$labels; \
-	elif [ "$$pin" != "$$here" ]; then echo other $$l $$pin; \
-	elif [ $$l = lbad ]; then echo labels $$l $$labels; \
-	else echo match $$l; fi)
-LIVE_STATE := $(word 1,$(LIVE_GUARD))
-LIVE_LABELS := $(word 2,$(LIVE_GUARD))
-LIVE_SEEN := $(wordlist 3,999,$(LIVE_GUARD))
-LIVE_HINT := Set COMPOSE_PROJECT_NAME for an isolated stack, or CONFIRM_LIVE=1 if you mean it
-LIVE_WHY_unreachable := could not list its containers (is docker running?)
-LIVE_WHY_nopin := no live checkout is pinned ($(LIVE_PIN) is missing). Run `make pin-live CONFIRM_LIVE=1` from the live checkout once
-LIVE_WHY_other := it runs from $(LIVE_SEEN) (pinned in $(LIVE_PIN)), not $(CURDIR)/deploy/docker. Run it there
-LIVE_WHY_elsewhere := containers of `lifeboard` run from $(LIVE_SEEN), not $(CURDIR)/deploy/docker. Run it from there
-LIVE_WHY_labels := its containers run from $(LIVE_SEEN), which disagrees with the pin $(CURDIR)/deploy/docker
-ifneq ($(LIVE_GOALS),)
-ifeq ($(filter match,$(LIVE_STATE))$(filter 1,$(CONFIRM_LIVE)),)
-$(error refusing up/down/logs: compose project `lifeboard` holds live data and $(or $(LIVE_WHY_$(LIVE_STATE)),the guard failed ($(LIVE_GUARD))). $(LIVE_HINT))
-endif
-# `up` pins this dir after compose succeeds: on a match, or confirmed with no label elsewhere.
-LIVE_PIN_ON_UP := $(or $(filter match,$(LIVE_STATE)),$(and $(filter 1,$(CONFIRM_LIVE)),$(filter lok,$(LIVE_LABELS))))
-endif
-ifneq ($(filter pin-live,$(MAKECMDGOALS)),)
-ifeq ($(filter 1,$(CONFIRM_LIVE)),)
-$(error refusing pin-live: it makes $(CURDIR)/deploy/docker the checkout that owns the live data. Rerun with CONFIRM_LIVE=1 from the live checkout)
-endif
-# Even confirmed: never pin this dir while the stack runs elsewhere.
-ifneq ($(LIVE_LABELS),lok)
-$(error refusing pin-live: $(if $(filter unreachable,$(LIVE_STATE)),$(LIVE_WHY_unreachable),$(LIVE_WHY_elsewhere)). The pin guards live data; CONFIRM_LIVE=1 does not override this)
-endif
-endif
-endif
+# Tests: a file of working_dir labels, or UNREACHABLE. Empty: ask docker.
+LIVE_LABELS_FROM ?=
+# --stubbed/--default-pin: a stubbed compose (tests) must never read or write the real pin.
+GUARD = $(GUARD_PY) scripts/live_guard.py
+GUARD_ARGS = --here "$(CURDIR)/deploy/docker" --pin "$(LIVE_PIN)" --confirm "$(CONFIRM_LIVE)"
+GUARD_ARGS += $(if $(LIVE_LABELS_FROM),--labels-from "$(LIVE_LABELS_FROM)")
+GUARD_ARGS += $(if $(filter-out file,$(origin COMPOSE)),--stubbed)
+GUARD_ARGS += $(if $(filter file,$(origin LIVE_PIN)),--default-pin)
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
@@ -114,9 +72,10 @@ test-web:
 
 lint: lint-api lint-web ## Run all linters and type checks
 
+# ../scripts uses api's ruff config.
 lint-api:
-	cd api && $(UV) run ruff format --check .
-	cd api && $(UV) run ruff check .
+	cd api && $(UV) run ruff format --check . ../scripts
+	cd api && $(UV) run ruff check . ../scripts
 
 lint-web:
 	cd web && $(PNPM) lint
@@ -186,19 +145,16 @@ warn-empty-secrets:
 		echo "  out that line."; \
 	fi
 
-up: $(DEV_SECRETS) warn-empty-secrets ## Build and start the Docker stack (https://localhost)
-	$(COMPOSE) $(COMPOSE_ARGS) up --build -d
-ifneq ($(LIVE_PIN_ON_UP),)
-	@$(WRITE_PIN)
-endif
+# Nothing runs before the guard, and each guard shares one line with what it protects (`&&`
+# works in cmd.exe too), so `make -i` cannot run compose past a refusal.
+up: ## Build and start the Docker stack (https://localhost)
+	@$(GUARD) check up --project "$(PROJECT)" $(GUARD_ARGS) && $(MAKE) --no-print-directory $(DEV_SECRETS) warn-empty-secrets && $(COMPOSE) $(COMPOSE_ARGS) up --build -d
 
 down:
-	$(COMPOSE) $(COMPOSE_ARGS) down
+	@$(GUARD) check down --project "$(PROJECT)" $(GUARD_ARGS) && $(COMPOSE) $(COMPOSE_ARGS) down
 
 logs:
-	$(COMPOSE) $(COMPOSE_ARGS) logs -f
-
-WRITE_PIN = mkdir -p "$$(dirname "$(LIVE_PIN)")" && echo '$(CURDIR)/deploy/docker' > "$(LIVE_PIN)"
+	@$(GUARD) check logs --project "$(PROJECT)" $(GUARD_ARGS) && $(COMPOSE) $(COMPOSE_ARGS) logs -f
 
 pin-live: ## Adopt this checkout as the live one (once, CONFIRM_LIVE=1)
-	@$(WRITE_PIN) && echo "pinned $(CURDIR)/deploy/docker in $(LIVE_PIN)"
+	@$(GUARD) pin $(GUARD_ARGS)
