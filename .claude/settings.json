@@ -10,6 +10,8 @@
       "Bash(docker-compose*down*-v*)",
       "Bash(docker-compose*down*--volumes*)",
       "Bash(docker volume rm*)",
+      "Bash(docker volume remove*)",
+      "Bash(docker system prune*--volumes*)",
       "Bash(docker volume prune*)"
     ],
     "ask": ["Bash(git push*)", "Bash(docker compose*)", "Bash(docker-compose*)"]
