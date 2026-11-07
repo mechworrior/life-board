@@ -28,6 +28,8 @@ DOCKER_PS = [
 ]
 HINT = "Set COMPOSE_PROJECT_NAME for an isolated stack, or CONFIRM_LIVE=1 if you mean it"
 PIN_ONCE = "Run `make pin-live CONFIRM_LIVE=1` from the live checkout once"
+# A test stub: `echo` and plain words, nothing a shell would act on (`&&`, `;`, `$(...)`, quotes).
+STUB = re.compile(r"[ \t]*echo([ \t]+[\w.,:=/+@%-]+)*[ \t]*")
 
 
 class Refused(Exception):
@@ -65,6 +67,10 @@ def native(path: str) -> str:
 def project(name: str) -> str:
     """The project name as compose normalises it; empty means the default `lifeboard`."""
     return re.sub(r"[^a-z0-9_-]", "", name.strip().lower()) or LIVE
+
+
+def is_stub(compose: str) -> bool:
+    return STUB.fullmatch(compose) is not None
 
 
 def lines(text: str) -> list[str]:
@@ -171,20 +177,21 @@ def main(argv: list[str]) -> int:
         p.add_argument("--pin", required=True, help="the pin file")
         p.add_argument("--confirm", default="", help="only exactly 1 counts")
         p.add_argument("--labels-from", help=f"test stub: a file of label dirs, or {UNREACHABLE}")
-        p.add_argument("--stubbed", action="store_true", help="COMPOSE is overridden")
+        p.add_argument("--compose", default="", help="$(COMPOSE); only `echo ...` is a stub")
         p.add_argument("--default-pin", action="store_true", help="LIVE_PIN is the real pin")
     args = parser.parse_args(argv)
     try:
+        stub = is_stub(args.compose)
         # A stubbed compose (tests) must never read or write the real pin.
-        if args.stubbed and args.default_pin:
+        if stub and args.default_pin:
             raise Refused(
                 "refusing: stubbing COMPOSE needs LIVE_PIN=<scratch file>; never touch the real pin"
             )
-        # The test hooks only with a stubbed compose: real compose needs the real pin and docker.
-        if not args.stubbed and (not args.default_pin or args.labels_from is not None):
+        # The test hooks only with an `echo` stub: real compose needs the real pin and docker.
+        if not stub and (not args.default_pin or args.labels_from is not None):
             raise Refused(
-                "refusing: LIVE_PIN and LIVE_LABELS_FROM are test hooks; "
-                "they need a stubbed COMPOSE"
+                "refusing: LIVE_PIN and LIVE_LABELS_FROM are test hooks and work only with "
+                'COMPOSE="echo ..."'
             )
         message = check(args) if args.cmd == "check" else pin(args)
         # After the check, so a refusal creates nothing; under make -n nothing runs at all.

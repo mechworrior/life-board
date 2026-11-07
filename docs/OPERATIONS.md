@@ -64,11 +64,12 @@ pin; `up`, `down` and `logs` never do. A `COMPOSE_PROJECT_NAME` that lowercases 
 although compose itself rejects such names rather than normalising them. To run a separate
 stack from a worktree, give it its own project: `make up COMPOSE_PROJECT_NAME=lbtest` (no
 guard; it also gets its own volumes). To move the live stack, `make down` from the old
-directory, then `make pin-live CONFIRM_LIVE=1` and `make up` from the new one. Overriding
-`COMPOSE` (tests; on the command line or in the environment) requires
-`LIVE_PIN=<scratch file>`, so a stubbed run never touches the real pin; tests stub the
-container lookup with `LIVE_LABELS_FROM=<file>` (or `UNREACHABLE`). A scratch `LIVE_PIN` or
-any `LIVE_LABELS_FROM` with the real compose is refused.
+directory, then `make pin-live CONFIRM_LIVE=1` and `make up` from the new one. A
+non-default `LIVE_PIN` and `LIVE_LABELS_FROM=<file>` (or `UNREACHABLE`) are test hooks and work only with
+`COMPOSE="echo ..."`: `echo` followed by plain words, with no `&&`, `;`, `$(...)` or quotes.
+With any other `COMPOSE` (`docker compose`, `docker-compose`, `podman compose`; on the
+command line or in the environment) they are refused, and a stub without a scratch
+`LIVE_PIN` is refused too, so a stubbed run never touches the real pin.
 
 ## Repository gates
 

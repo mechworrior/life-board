@@ -29,12 +29,12 @@ endif
 LIVE_PIN ?= $(or $(HOME),$(USERPROFILE))/.config/lifeboard/live-dir
 # Tests: a file of working_dir labels, or UNREACHABLE. Empty: ask docker.
 LIVE_LABELS_FROM ?=
-# --stubbed/--default-pin: a stubbed compose (tests, from the command line or the environment)
-# must never read or write the real pin, and LIVE_PIN/LIVE_LABELS_FROM need a stubbed compose.
+# --compose/--default-pin: a stub (COMPOSE="echo ...", tests) must never read or write the real
+# pin, and LIVE_PIN/LIVE_LABELS_FROM work only with such a stub.
 GUARD = $(GUARD_PY) scripts/live_guard.py
 GUARD_ARGS = --here "$(CURDIR)/deploy/docker" --pin "$(LIVE_PIN)" --confirm "$(CONFIRM_LIVE)"
 GUARD_ARGS += $(if $(LIVE_LABELS_FROM),--labels-from "$(LIVE_LABELS_FROM)")
-GUARD_ARGS += $(if $(filter-out file,$(origin COMPOSE)),--stubbed)
+GUARD_ARGS += --compose "$(COMPOSE)"
 GUARD_ARGS += $(if $(filter file,$(origin LIVE_PIN)),--default-pin)
 
 help: ## Show targets

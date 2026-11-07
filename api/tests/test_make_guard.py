@@ -88,12 +88,12 @@ class Guard:
         here: Path | str,
         live: list[str | Path] | str | None = None,
         *extra: str,
-        stubbed: bool = True,
+        compose: str = "echo STUB",
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *cmd.split(), "--here", str(here)]
             + ["--pin", str(self.pin), "--labels-from", self.labels(live), *extra]
-            + (["--stubbed"] if stubbed else []),
+            + ["--compose", compose],
             capture_output=True,
             text=True,
         )
@@ -279,7 +279,8 @@ def test_docker_unreachable_refuses(pinned: Guard, target: str) -> None:
 def test_missing_labels_file_is_unreachable(pinned: Guard) -> None:
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "check", "down", "--here", str(pinned.main)]
-        + ["--pin", str(pinned.pin), "--labels-from", str(pinned.tmp / "absent.txt"), "--stubbed"],
+        + ["--pin", str(pinned.pin), "--labels-from", str(pinned.tmp / "absent.txt")]
+        + ["--compose", "echo STUB"],
         capture_output=True,
         text=True,
     )
@@ -379,30 +380,59 @@ def test_lifeboard_spellings_are_guarded(pinned: Guard, name: str) -> None:
 def test_stubbed_with_default_pin_refuses(pinned: Guard, cmd: str) -> None:
     """Even for another project, confirmed: refused before the pin or labels are read."""
     project = ["--project", "lbtest"] if cmd.startswith("check") else []
-    flags = ["--confirm", "1", *project, "--stubbed", "--default-pin"]
+    flags = ["--confirm", "1", *project, "--default-pin"]
     result = pinned.run(cmd, pinned.main, None, *flags)
     assert result.returncode != 0
     assert "stubbing COMPOSE needs LIVE_PIN=<scratch file>" in result.stderr
     assert pinned.pin_is(pinned.main)
 
 
-# The test hooks (a scratch pin, a labels file) only with a stubbed compose.
+# The test hooks (a scratch pin, a labels file) only when COMPOSE is `echo` and plain words.
+
+HOOKS_NEED_ECHO = (
+    'LIVE_PIN and LIVE_LABELS_FROM are test hooks and work only with COMPOSE="echo ..."'
+)
+NOT_STUBS = [
+    "docker compose",
+    "docker-compose",
+    "podman compose",
+    "",
+    "/bin/echo STUB",
+    "echoSTUB",
+    "ECHO STUB",
+    "echo STUB && docker compose",
+    "echo STUB || docker compose",
+    "echo STUB; docker compose",
+    "echo STUB | docker compose",
+    "echo $(docker compose)",
+    "echo `docker compose`",
+    "echo STUB\ndocker compose",
+    'echo "STUB" docker',
+]
 
 
 @pytest.mark.parametrize("cmd", ["check down", "check up", "pin"])
 @pytest.mark.parametrize("hooks", ["scratch-pin", "scratch-pin-and-labels", "labels"])
-def test_test_hooks_need_stubbed_compose(pinned: Guard, cmd: str, hooks: str) -> None:
-    """F1: real compose with LIVE_PIN=<scratch> or LIVE_LABELS_FROM must refuse."""
+@pytest.mark.parametrize("compose", NOT_STUBS)
+def test_test_hooks_need_echo_compose(pinned: Guard, cmd: str, hooks: str, compose: str) -> None:
+    """F1: any COMPOSE but `echo` and plain words, with LIVE_PIN=<scratch> or LIVE_LABELS_FROM,
+    refuses, whatever its origin."""
     args = [sys.executable, str(SCRIPT), *cmd.split(), "--here", str(pinned.main)]
-    args += ["--pin", str(pinned.pin), "--confirm", "1"]
+    args += ["--pin", str(pinned.pin), "--confirm", "1", "--compose", compose]
     if hooks != "scratch-pin":
         args += ["--labels-from", pinned.labels([pinned.main])]
     if hooks == "labels":
         args += ["--default-pin"]
     result = subprocess.run(args, capture_output=True, text=True)
     assert result.returncode != 0
-    assert "they need a stubbed COMPOSE" in result.stderr
+    assert HOOKS_NEED_ECHO in result.stderr
+    assert "scratch" not in result.stderr
     assert pinned.pin_is(pinned.main)
+
+
+@pytest.mark.parametrize("compose", ["echo STUB", "echo", "  echo STUB -x a/b.c=d:e "])
+def test_echo_compose_is_a_stub(pinned: Guard, compose: str) -> None:
+    _ok(pinned.run("check down", pinned.main, None, compose=compose))
 
 
 # --- Through make. ---
@@ -663,7 +693,7 @@ def _bare_env(tmp: Path) -> dict[str, str]:
 @posix_only
 def test_make_with_only_make_and_python_on_path(tree: dict[str, Path], mpinned: Make) -> None:
     """S3: no coreutils on PATH; the round-2 guard (printf, tr) failed open here."""
-    stub = f"COMPOSE={sys.executable} -c \"print('STUB')\""
+    stub = "COMPOSE=echo STUB"
     labels = mpinned.tmp / "labels.txt"
     labels.write_text("")
     result = subprocess.run(
@@ -676,43 +706,62 @@ def test_make_with_only_make_and_python_on_path(tree: dict[str, Path], mpinned: 
     _assert_refused(result, "pinned in")
 
 
+def _no_docker_env(tmp: Path) -> dict[str, str]:
+    """`env -i HOME=<tmp> PATH=<make and python3 only>`: no docker binary can be found, so a
+    guard that lets real compose through fails with 127, never reaching the real stack."""
+    bin_dir = tmp / "bin-no-docker"
+    bin_dir.mkdir()
+    (bin_dir / "make").symlink_to(MAKE or "make")
+    (bin_dir / "python3").symlink_to(sys.executable)
+    return {"HOME": str(tmp), "PATH": str(bin_dir)}
+
+
 @needs_make
 @posix_only
+@pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("hooks", ["scratch-pin", "scratch-pin-and-labels", "labels"])
+@pytest.mark.parametrize("via", ["arg", "env"])
+@pytest.mark.parametrize(
+    "compose",
+    ["docker compose", "docker-compose", "podman compose", "echo STUB && docker compose"],
+)
 def test_make_real_compose_with_test_hooks_refuses(
-    tree: dict[str, Path], mpinned: Make, hooks: str
+    tree: dict[str, Path], mpinned: Make, target: str, hooks: str, via: str, compose: str
 ) -> None:
-    """F1: an unstubbed COMPOSE with a test hook refuses. No docker on PATH, so a regression
-    fails with 127 instead of reaching the real stack."""
+    """F1: COMPOSE other than `echo ...`, from the command line or the environment, with a test
+    hook refuses before compose runs."""
     labels = mpinned.tmp / "labels.txt"
-    labels.write_text(f"{_live(tree)}\n")
-    args = [MAKE or "make", "down"]
+    labels.write_text("")
+    env = _no_docker_env(mpinned.tmp)
+    args = [MAKE or "make", target]
+    if via == "arg":
+        args.append(f"COMPOSE={compose}")
+    else:
+        env["COMPOSE"] = compose
     if hooks != "labels":
         args.append(f"LIVE_PIN={mpinned.pin}")
     if hooks != "scratch-pin":
         args.append(f"LIVE_LABELS_FROM={labels}")
-    result = subprocess.run(
-        args, cwd=tree["main"], capture_output=True, text=True, env=_bare_env(mpinned.tmp)
-    )
-    assert result.returncode != 0
-    assert "they need a stubbed COMPOSE" in result.stderr, result.stdout + result.stderr
+    result = subprocess.run(args, cwd=tree["main"], capture_output=True, text=True, env=env)
+    out = result.stdout + result.stderr
+    assert result.returncode != 0, out
+    assert HOOKS_NEED_ECHO in result.stderr, out
+    assert "not found" not in out
 
 
 @needs_make
-def test_make_env_compose_counts_as_stubbed(tree: dict[str, Path], mpinned: Make) -> None:
-    """S2: `COMPOSE=... make` (env) is a stub too. The fake guard prints its args and fails,
-    so compose never runs whatever make decides."""
-    show = f'GUARD_PY={sys.executable} -c "import sys; print(sys.argv[1:]); sys.exit(3)"'
+def test_make_env_echo_compose_is_a_stub(tree: dict[str, Path], mpinned: Make) -> None:
+    """S2: `COMPOSE="echo ..." make` (env) is a stub too."""
+    labels = mpinned.tmp / "labels.txt"
+    labels.write_text("")
     result = subprocess.run(
-        [MAKE or "make", "down", show, f"LIVE_PIN={mpinned.pin}"],
+        [MAKE or "make", "down", f"LIVE_PIN={mpinned.pin}", f"LIVE_LABELS_FROM={labels}"],
         cwd=tree["main"],
         capture_output=True,
         text=True,
         env={**os.environ, "COMPOSE": "echo STUB"},
     )
-    assert result.returncode != 0
-    assert "'--stubbed'" in result.stdout, result.stdout + result.stderr
-    assert not re.search(r"^STUB", result.stdout, re.MULTILINE)
+    _runs(result)
 
 
 def _cmd_exe_env() -> dict[str, str]:
