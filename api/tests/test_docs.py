@@ -78,7 +78,12 @@ def test_named_paths_exist(doc: str) -> None:
 
 @pytest.mark.parametrize("doc", DOCS)
 def test_named_make_targets_exist(doc: str) -> None:
-    named = set(re.findall(r"\bmake ([a-z][\w-]*)", _text(doc)))
+    # Commands in backticks or at the start of a line in a code fence; prose ("make it a hook")
+    # and quotations are not targets.
+    text = _text(doc)
+    named = set(re.findall(r"`make ([a-z][\w-]*)", text))
+    for fence in re.findall(r"^```[^\n]*\n(.*?)^```", text, re.M | re.S):
+        named |= set(re.findall(r"^\s*make ([a-z][\w-]*)", fence, re.M))
     missing = sorted(named - _make_targets())
     assert not missing, f"{doc} names make targets not in the Makefile: {missing}"
 
