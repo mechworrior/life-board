@@ -5,7 +5,10 @@ import asyncio
 import hashlib
 import importlib.util
 import socket
+import subprocess
+import sys
 import traceback
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional, get_args, get_origin
 
@@ -103,8 +106,11 @@ def _api_routes() -> list[Any]:
 
 
 def _is_bare_dict(model: Any) -> bool:
-    """dict or Any anywhere in the annotation (list[dict], dict | None, ...)."""
-    if model is Any or model is dict or get_origin(model) is dict:
+    """dict, a Mapping, Any or object anywhere in the annotation (list[dict], dict | None, ...)."""
+    if model is Any or model is object:
+        return True
+    origin = get_origin(model) or model
+    if isinstance(origin, type) and issubclass(origin, Mapping):
         return True
     return any(_is_bare_dict(arg) for arg in get_args(model))
 
@@ -117,6 +123,9 @@ class _Item(BaseModel):
     ("annotation", "bare"),
     [
         (dict, True),
+        (Mapping[str, int], True),
+        (object, True),
+        (list[Mapping[str, Any]], True),
         (dict[str, int], True),
         (Any, True),
         (list[dict], True),
@@ -251,3 +260,11 @@ def test_release_write_uses_lf_newlines(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(release, "VERSIONS", versions)
     assert release.cmd_line(["--write"]) == 0
     assert b"\r" not in released.read_bytes()
+
+
+def test_release_check_refuses_an_unknown_ref() -> None:
+    script = API_DIR / "migrations" / "release.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "check", "no-such-ref-xyz"], capture_output=True, text=True
+    )
+    assert result.returncode == 2, result.stdout + result.stderr

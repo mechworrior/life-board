@@ -55,6 +55,13 @@ def cmd_line(args: list[str]) -> int:
 
 
 def cmd_check(ref: str) -> int:
+    known = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True, cwd=HERE,
+    )  # fmt: skip
+    if known.returncode != 0:
+        print(f"unknown git ref {ref!r}", file=sys.stderr)
+        return 2
     shown = subprocess.run(
         ["git", "show", f"{ref}:api/migrations/released.txt"],
         capture_output=True, text=True, cwd=HERE,
