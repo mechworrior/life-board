@@ -24,9 +24,9 @@ The coordinator runs this. The rules are in `docs/WORKFLOW.md` (adversarial revi
    Run make e2e with E2E_PORT=<8301 | 8302> (parallel runs both default to :8300).
    No make dev unless this brief gives you ports.
    Every test of the Makefile guard passes all three as arguments of the `make` invocation:
-   COMPOSE="echo STUB", LIVE_PIN=<scratch>/pin, LIVE_DIRS_CMD=<stub>. Never the real pin path
+   COMPOSE="echo STUB", LIVE_PIN=<scratch>/pin, LIVE_LABELS_FROM=<stub file>. Never the real pin path
    (~/.config/lifeboard/live-dir), never a PATH shim (the native `make` binary ignored a shim and real
-   compose ran). The Makefile also refuses a stubbed COMPOSE without a scratch LIVE_PIN.
+   compose ran). `scripts/live_guard.py` also refuses a stubbed COMPOSE without a scratch LIVE_PIN.
    Severity: blocker / should-fix / nit as defined in docs/WORKFLOW.md.
    Threat model: plugins are trusted first-party code (ADR 0005); hostile-plugin findings are at most nits.
    Every finding needs executed evidence (command and output) or it is dropped.

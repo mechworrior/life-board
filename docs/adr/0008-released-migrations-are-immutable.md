@@ -15,7 +15,7 @@
 - `api/migrations/released.txt` lists a hash per released revision; the architecture test fails when a listed file changes.
 - `released.txt` must list every migration file (a test fails otherwise). CI rejects changed or removed rows compared with `origin/main`; rows may only be added.
 - The PR that adds a migration runs `make release-migrations` and commits the new line in the same PR.
-- `.github/CODEOWNERS` names the owner for `api/migrations/released.txt`; this is advisory (no branch protection on this plan), the real gate is CI and Tony's merge.
+- `.github/CODEOWNERS` names the owner for `api/migrations/released.txt`; this is advisory (no branch protection on this plan), the real gate is CI and Tony's merge (decided by Tony, 2026-11-07).
 
 ## Rejected
 - Editing in place and telling the owner to delete the dev database: it broke dev databases twice, and a deployed database could not be recreated.

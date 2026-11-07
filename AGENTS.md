@@ -79,7 +79,7 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 
 ## Safety
 
-- Never run `make up`, `make down`, `make logs` or `docker compose` against project `lifeboard`: it holds live data. The Makefile guard fails closed: they run only from the directory pinned in `~/.config/lifeboard/live-dir`, only if no container label names another directory, and only if docker is reachable (no pin: refused; `make pin-live CONFIRM_LIVE=1` pins once from the live checkout). `CONFIRM_LIVE=1` overrides a refusal, `COMPOSE_PROJECT_NAME=<other>` runs an isolated stack. Never run `pin-live` or touch the pin file. `.claude/settings.json` asks before `docker compose` (ADR 0009). Reviewers never run compose.
+- Never run `make up`, `make down`, `make logs` or `docker compose` against project `lifeboard`: it holds live data. The guard `scripts/live_guard.py` (any shell) fails closed: they run only from the directory pinned in `~/.config/lifeboard/live-dir`, only if no container label names another directory, and only if docker is reachable (no pin: refused; only `make pin-live CONFIRM_LIVE=1` writes the pin, once, from the live checkout). `CONFIRM_LIVE=1` overrides a refusal, `COMPOSE_PROJECT_NAME=<other>` runs an isolated stack. Never run `pin-live` or touch the pin file. `.claude/settings.json` asks before `docker compose` (ADR 0009). Reviewers never run compose.
 <!-- failure: 2026-11-05 a reviewer's `make up` from a scratch copy replaced the live stack -->
 - Plugins are trusted first-party code. Calibrate severity to that (ADR 0005); don't harden against hostile plugins.
 <!-- failure: PR #1 review rounds 3-5 chased hostile-plugin "blockers" -->
@@ -101,6 +101,7 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 - `docs/OPERATIONS.md`: database files, backups, Windows notes, live-stack guard.
 - `docs/WORKFLOW.md`: definition of done, review loop, session report.
 - `docs/adr/README.md`: decision index (ADRs 0001 onward).
+- `docs/research/agent-first/`: research snapshot (ADR 0013).
 - `.env.example`: every env var.
 - `.claude/agents/reviewer.md`: read-only adversarial reviewer brief.
 
