@@ -7,7 +7,7 @@ GEN_SECRET = head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=[:space:]
 # --env-file .env: compose interpolation (PUBLIC_URL for app and caddy) reads the root .env,
 # not deploy/docker/.env.
 # COMPOSE_PROJECT_NAME=<name> (env or command line) runs an isolated stack, unguarded; the
-# guard normalises it as compose does, so "LifeBoard " is still guarded.
+# guard lowercases it and drops other characters, so "LifeBoard" is still guarded (compose rejects it).
 PROJECT := $(or $(strip $(COMPOSE_PROJECT_NAME)),lifeboard)
 COMPOSE ?= docker compose
 COMPOSE_ARGS = -p $(PROJECT) $(if $(wildcard .env),--env-file .env )-f deploy/docker/compose.yml
