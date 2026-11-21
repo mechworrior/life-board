@@ -412,6 +412,28 @@ def test_stubbed_with_default_pin_refuses(pinned: Guard, cmd: str) -> None:
     assert pinned.pin_is(pinned.main)
 
 
+@pytest.mark.parametrize("cmd", ["check down", "pin"])
+def test_stub_with_explicit_default_pin_path_refuses(tmp_path: Path, cmd: str) -> None:
+    """The real pin path given explicitly (no --default-pin) is still the real pin."""
+    home = tmp_path / "home"
+    real = home / ".config/lifeboard/live-dir"
+    here = tmp_path / "main" / "deploy" / "docker"
+    args = [sys.executable, str(SCRIPT), *cmd.split(), "--here", str(here), "--pin", str(real)]
+    args += ["--confirm", "1", "--compose", "echo STUB", "--labels-from", UNREACHABLE]
+    result = subprocess.run(
+        args, capture_output=True, text=True, env={**os.environ, "HOME": str(home)}
+    )
+    assert result.returncode != 0
+    assert "stubbing COMPOSE needs LIVE_PIN=<scratch file>" in result.stderr
+    assert not real.exists()
+
+
+def test_refusal_hint_is_owner_only(pinned: Guard) -> None:
+    result = pinned.run("check down", pinned.copy)
+    assert "Owner only" in result.stderr
+    assert "Agents: stop and report this refusal" in result.stderr
+
+
 # The test hooks (a scratch pin, a labels file) only when COMPOSE is `echo` and plain words.
 
 HOOKS_NEED_ECHO = (
@@ -659,22 +681,31 @@ def test_make_python_missing_refuses(tree: dict[str, Path], mpinned: Make) -> No
 
 
 @needs_make
-@pytest.mark.skipif(
-    any(p.exists() for p in REAL_PINS), reason="a real pin exists; never run near it"
-)
+@posix_only
+@pytest.mark.parametrize("fake_pin", [False, True])
 @pytest.mark.parametrize("target", ["down", "logs", "pin-live"])
-def test_make_stubbed_compose_needs_scratch_pin(tree: dict[str, Path], target: str) -> None:
-    """A stubbed COMPOSE with the default LIVE_PIN would read or write Tony's real pin."""
+def test_make_stubbed_compose_needs_scratch_pin(
+    tree: dict[str, Path], tmp_path: Path, target: str, fake_pin: bool
+) -> None:
+    """A stubbed COMPOSE with the default LIVE_PIN would read or write the owner's real pin; HOME
+    is a scratch dir and docker is off PATH, so nothing real is reachable."""
+    env = _no_docker_env(tmp_path)
+    pin = tmp_path / ".config/lifeboard/live-dir"
+    if fake_pin:
+        pin.parent.mkdir(parents=True)
+        pin.write_text(f"{tree['main'] / 'deploy/docker'}\n")
     result = subprocess.run(
         [MAKE or "make", target, "COMPOSE=echo STUB", f"LIVE_LABELS_FROM={UNREACHABLE}"]
         + ["CONFIRM_LIVE=1"],
         cwd=tree["main"],
         capture_output=True,
         text=True,
+        env=env,
     )
     assert result.returncode != 0
     assert "stubbing COMPOSE needs LIVE_PIN=<scratch file>" in result.stderr
     assert "STUB" not in result.stdout
+    assert pin.exists() == fake_pin
 
 
 @needs_make

@@ -26,7 +26,10 @@ DOCKER_PS = [
     "--format",
     '{{.Label "com.docker.compose.project.working_dir"}}',
 ]
-HINT = "Set COMPOSE_PROJECT_NAME for an isolated stack, or CONFIRM_LIVE=1 if you mean it"
+HINT = (
+    "Owner only: CONFIRM_LIVE=1 overrides, COMPOSE_PROJECT_NAME starts a separate unguarded "
+    "stack. Agents: stop and report this refusal."
+)
 PIN_ONCE = "Run `make pin-live CONFIRM_LIVE=1` from the live checkout once"
 # A test stub: `echo` and plain words, nothing a shell would act on (`&&`, `;`, `$(...)`, quotes).
 STUB = re.compile(r"[ \t]*echo([ \t]+[\w.,:=/+@%-]+)*[ \t]*")
@@ -67,6 +70,12 @@ def native(path: str) -> str:
     if os.name == "nt":
         return re.sub(r"^/([a-zA-Z])/", r"\1:/", path)
     return path
+
+
+def is_default_pin(pin: str) -> bool:
+    """The real pin, by the Makefile's formula: $HOME (or $USERPROFILE)/.config/lifeboard/live-dir."""
+    base = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    return bool(base) and same(pin, f"{base}/.config/lifeboard/live-dir")
 
 
 def project(name: str) -> str:
@@ -194,13 +203,15 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         stub = is_stub(args.compose)
+        # An explicit LIVE_PIN equal to the real pin is still the real pin.
+        real_pin = args.default_pin or is_default_pin(args.pin)
         # A stubbed compose (tests) must never read or write the real pin.
-        if stub and args.default_pin:
+        if stub and real_pin:
             raise Refused(
                 "refusing: stubbing COMPOSE needs LIVE_PIN=<scratch file>; never touch the real pin"
             )
         # The test hooks only with an `echo` stub: real compose needs the real pin and docker.
-        if not stub and (not args.default_pin or args.labels_from is not None):
+        if not stub and (not real_pin or args.labels_from is not None):
             raise Refused(
                 "refusing: LIVE_PIN and LIVE_LABELS_FROM are test hooks and work only with "
                 'COMPOSE="echo ..."'
