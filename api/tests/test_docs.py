@@ -65,9 +65,8 @@ def _paths(doc: str) -> set[str]:
 def _links(doc: str) -> set[str]:
     """Every markdown link target that is not a URL or a bare anchor; relative to the doc."""
     targets = (t.split()[0] for t in re.findall(r"\]\(([^)\s][^)]*)\)", _text(doc)))
-    return {
-        _clean(t) for t in targets if "://" not in t and not t.startswith(("mailto:", "#"))
-    } - {""}
+    local = [t for t in targets if "://" not in t and not t.startswith(("mailto:", "#"))]
+    return {c for t in local if (c := _clean(t))}
 
 
 def _bases(doc: str) -> list[Path]:
@@ -100,7 +99,7 @@ def test_markdown_links_resolve(doc: str) -> None:
 
 @pytest.mark.parametrize("doc", DOCS)
 def test_named_make_targets_exist(doc: str) -> None:
-    # Commands in backticks or anywhere in a (possibly indented) code fence; prose ("make it a hook")
+    # Commands in backticks or anywhere in an (indented) code fence; prose ("make it a hook")
     # and quotations are not targets.
     text = _text(doc)
     named: set[str] = set()
