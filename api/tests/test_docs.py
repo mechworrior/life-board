@@ -30,7 +30,7 @@ def _text(doc: str) -> str:
 def _looks_like_path(token: str) -> bool:
     """A backticked token worth checking: a root file, or a relative path with an extension,
     a trailing slash, or an existing top-level directory as its first segment."""
-    if ROOT_FILE_RE.match(token):
+    if ROOT_FILE_RE.match(token) or re.fullmatch(r"[\w.-]+\.md", token):
         return True
     if "/" not in token or token.startswith("/") or ":" in token or re.search(r"[<>*{}$=]", token):
         return False
@@ -43,16 +43,31 @@ def _looks_like_path(token: str) -> bool:
     )
 
 
+def _clean(raw: str) -> str:
+    return re.sub(r"#.*$|:\d+$", "", raw)
+
+
 def _paths(doc: str) -> set[str]:
+    """Backticked path-like tokens, and the first token of each line of the Layout fence."""
     text = _text(doc)
-    found = set(re.findall(r"`([^`\s]+)`", text))
-    found |= {t.split()[0] for t in re.findall(r"\]\(([^)]+)\)", text) if "://" not in t}
     out = set()
-    for raw in found:
-        path = re.sub(r"#.*$|:\d+$", "", raw)
-        if path and _looks_like_path(path):
+    for raw in re.findall(r"`([^`\s]+)`", text):
+        if (path := _clean(raw)) and _looks_like_path(path):
             out.add(path)
+    for fence in re.findall(r"^## Layout\n+```[^\n]*\n(.*?)^```", text, re.M | re.S):
+        for line in fence.splitlines():
+            token = _clean(line.split()[0].split("<")[0]) if line.split() else ""
+            if token and _looks_like_path(token):
+                out.add(token)
     return out
+
+
+def _links(doc: str) -> set[str]:
+    """Every markdown link target that is not a URL or a bare anchor; relative to the doc."""
+    targets = (t.split()[0] for t in re.findall(r"\]\(([^)\s][^)]*)\)", _text(doc)))
+    return {
+        _clean(t) for t in targets if "://" not in t and not t.startswith(("mailto:", "#"))
+    } - {""}
 
 
 def _bases(doc: str) -> list[Path]:
@@ -77,15 +92,22 @@ def test_named_paths_exist(doc: str) -> None:
 
 
 @pytest.mark.parametrize("doc", DOCS)
+def test_markdown_links_resolve(doc: str) -> None:
+    base = ROOT / Path(doc).parent
+    missing = [t for t in sorted(_links(doc)) if not (base / t).exists()]
+    assert not missing, f"{doc} links to files that do not exist: {missing}"
+
+
+@pytest.mark.parametrize("doc", DOCS)
 def test_named_make_targets_exist(doc: str) -> None:
-    # Commands in backticks or at the start of a line in a code fence; prose ("make it a hook")
+    # Commands in backticks or anywhere in a (possibly indented) code fence; prose ("make it a hook")
     # and quotations are not targets.
     text = _text(doc)
     named: set[str] = set()
     for chain in re.findall(r"`make ([a-z][\w-]*(?:/[a-z][\w-]*)*)", text):
         named |= set(chain.split("/"))
-    for fence in re.findall(r"^```[^\n]*\n(.*?)^```", text, re.M | re.S):
-        for chain in re.findall(r"^\s*make ([a-z][\w-]*(?:/[a-z][\w-]*)*)", fence, re.M):
+    for fence in re.findall(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", text, re.M | re.S):
+        for chain in re.findall(r"\bmake ([a-z][\w-]*(?:/[a-z][\w-]*)*)", fence):
             named |= set(chain.split("/"))
     missing = sorted(named - _make_targets())
     assert not missing, f"{doc} names make targets not in the Makefile: {missing}"
