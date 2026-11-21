@@ -298,3 +298,85 @@ def test_release_check_refuses_an_unknown_ref() -> None:
         [sys.executable, str(script), "check", "no-such-ref-xyz"], capture_output=True, text=True
     )
     assert result.returncode == 2, result.stdout + result.stderr
+
+
+# --- release.py `check` and `line`, with `git show` faked. ---
+
+ROW_A = "aaa111 " + "a" * 64 + "  20260101_aaa111_a.py"
+ROW_B = "bbb222 " + "b" * 64 + "  20260102_bbb222_b.py"
+
+
+def _release() -> Any:
+    spec = importlib.util.spec_from_file_location("release", API_DIR / "migrations" / "release.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _check(
+    release: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, at_ref: str | None, now: str
+) -> int:
+    """`check` with released.txt = `now` here and `at_ref` at the ref (None: no such file)."""
+    released = tmp_path / "released.txt"
+    released.write_text(now, "utf-8")
+    monkeypatch.setattr(release, "RELEASED", released)
+
+    def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[1] == "show" and at_ref is None:
+            return subprocess.CompletedProcess(cmd, 128, "", "fatal: path does not exist")
+        return subprocess.CompletedProcess(cmd, 0, at_ref or "", "")
+
+    monkeypatch.setattr(release.subprocess, "run", fake_run)
+    return release.cmd_check("main")
+
+
+@pytest.mark.parametrize(
+    ("at_ref", "now", "code"),
+    [
+        (f"# c\n{ROW_A}\n{ROW_B}\n", f"{ROW_A}\n", 1),
+        (f"{ROW_A}\n", ROW_A.replace("a" * 64, "c" * 64) + "\n", 1),
+        (f"{ROW_A}\n", f"{ROW_A}\n{ROW_B}\n", 0),
+        (f"{ROW_A}\n", f"# c\n{ROW_A.replace(' ', '   ')}\n", 0),
+    ],
+    ids=["removed", "changed", "added", "whitespace-only"],
+)
+def test_release_check_rows(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    at_ref: str,
+    now: str,
+    code: int,
+) -> None:
+    assert _check(_release(), monkeypatch, tmp_path, at_ref, now) == code
+    out = capsys.readouterr().out
+    assert ("may only gain lines" in out) == (code == 1)
+
+
+def test_release_check_without_released_txt_at_ref_has_nothing_to_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _check(_release(), monkeypatch, tmp_path, None, f"{ROW_A}\n") == 0
+    assert "nothing to check" in capsys.readouterr().out
+
+
+def test_release_line_skips_listed_files_and_hashes_crlf_like_lf(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    release = _release()
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    (versions / "20260101_aaa111_a.py").write_bytes(b'revision = "aaa111"\nx = 1\n')
+    (versions / "20260102_bbb222_b.py").write_bytes(b'revision = "bbb222"\r\nx = 1\r\n')
+    (versions / "20260103_ccc333_c.py").write_bytes(b'revision = "ccc333"\nx = 1\n')
+    released = tmp_path / "released.txt"
+    released.write_text("ccc333 " + "0" * 64 + "  20260103_ccc333_c.py\n", "utf-8")
+    monkeypatch.setattr(release, "RELEASED", released)
+    monkeypatch.setattr(release, "VERSIONS", versions)
+    assert release.cmd_line([]) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert [ln.split()[2] for ln in printed] == ["20260101_aaa111_a.py", "20260102_bbb222_b.py"]
+    lf = tmp_path / "lf.py"
+    lf.write_bytes(b'revision = "bbb222"\nx = 1\n')
+    assert printed[1].split()[1] == release.line_for(lf).split()[1]
