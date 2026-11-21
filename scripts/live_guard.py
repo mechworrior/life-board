@@ -73,7 +73,7 @@ def native(path: str) -> str:
 
 
 def is_default_pin(pin: str) -> bool:
-    """The real pin, by the Makefile's formula: $HOME (or $USERPROFILE)/.config/lifeboard/live-dir."""
+    """The real pin, by the Makefile's formula: $HOME (or $USERPROFILE)/.config/lifeboard/..."""
     base = os.environ.get("HOME") or os.environ.get("USERPROFILE")
     return bool(base) and same(pin, f"{base}/.config/lifeboard/live-dir")
 
