@@ -69,7 +69,9 @@ non-default `LIVE_PIN` and `LIVE_LABELS_FROM=<file>` (or `UNREACHABLE`) are test
 `COMPOSE="echo ..."`: `echo` followed by plain words, with no `&&`, `;`, `$(...)` or quotes.
 With any other `COMPOSE` (`docker compose`, `docker-compose`, `podman compose`; on the
 command line or in the environment) they are refused, and a stub without a scratch
-`LIVE_PIN` is refused too, so a stubbed run never touches the real pin.
+`LIVE_PIN` is refused too (the real pin path is refused even when given explicitly), so a
+stubbed run never touches the real pin. The stub check covers only what reaches the guard
+script: `$(...)` and backticks in `COMPOSE` are expanded by the shell before the guard runs.
 
 ## Repository gates
 
