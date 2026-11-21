@@ -23,6 +23,11 @@ make issue-setup-token           # one-time passkey token; ARGS=--reset-passkeys
 make build        # build the SPA to web/shell/dist
 ```
 
+Small, testable steps; commit after each working step.
+<!-- source: the former root CLAUDE.md working rules -->
+
+In Docker the setup token comes from a `docker compose ... exec app` command (README, "Running in Docker"). It is Tony's (owner-only) command; agents never run it.
+
 Windows: use Git Bash and `UV="python -m uv"` (e.g. `make test UV="python -m uv"`); see `docs/OPERATIONS.md`.
 <!-- failure: cmd.exe/PowerShell break the recipes; an old `uv` on PATH rejects the lockfile (commit 9690daf) -->
 

@@ -63,7 +63,7 @@ pin; `up`, `down` and `logs` never do. A `COMPOSE_PROJECT_NAME` that lowercases 
 `lifeboard` once stripped of other characters (`LifeBoard`, `life.board`) is guarded too,
 although compose itself rejects such names rather than normalising them. To run a separate
 stack from a worktree, give it its own project: `make up COMPOSE_PROJECT_NAME=lbtest` (no
-guard; it also gets its own volumes). To move the live stack, `make down` from the old
+guard; it also gets its own volumes). Agents: never run these; see `AGENTS.md` Safety. To move the live stack, `make down` from the old
 directory, then `make pin-live CONFIRM_LIVE=1` and `make up` from the new one. A
 non-default `LIVE_PIN` and `LIVE_LABELS_FROM=<file>` (or `UNREACHABLE`) are test hooks and work only with
 `COMPOSE="echo ..."`: `echo` followed by plain words, with no `&&`, `;`, `$(...)` or quotes.
@@ -72,6 +72,14 @@ command line or in the environment) they are refused, and a stub without a scrat
 `LIVE_PIN` is refused too (the real pin path is refused even when given explicitly), so a
 stubbed run never touches the real pin. The stub check covers only what reaches the guard
 script: `$(...)` and backticks in `COMPOSE` are expanded by the shell before the guard runs.
+
+Setup token for a passkey in the running stack (Tony's command, not for agents; `--reset-passkeys` if a device may be stolen):
+
+```sh
+docker compose -p lifeboard -f deploy/docker/compose.yml exec app python -m lifeboard.cli issue-setup-token [--reset-passkeys]
+```
+
+Agents: never run these; see `AGENTS.md` Safety.
 
 ## Repository gates
 

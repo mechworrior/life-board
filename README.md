@@ -21,8 +21,16 @@ secrets when `SESSION_SECRET` and `MCP_TOKEN` are unset, so restarting signs you
 
 The guard `scripts/live_guard.py` fails closed (same in Git Bash, PowerShell and cmd.exe): `make up/down/logs` run only from the checkout pinned in
 `~/.config/lifeboard/live-dir`. `make up` never writes the pin. The first time, run `make pin-live CONFIRM_LIVE=1` from the main checkout,
-then `make up` and open https://localhost. With the stack down, `CONFIRM_LIVE=1` is the only gate on `pin-live`, so pin only from the live checkout. It serves the API and the built SPA behind Caddy and holds your live data. Configure through `.env`
+then `make up` and open https://localhost. With the stack down, `CONFIRM_LIVE=1` is the only gate on `pin-live`, so pin only from the live checkout. The stack serves the API and the built SPA behind Caddy and holds your live data. Configure through `.env`
 (see `.env.example`). Backups, WAL and Windows notes: `docs/OPERATIONS.md`.
+
+Setup token for a passkey in the running stack (Tony's command; `--reset-passkeys` if a device may be stolen):
+
+```sh
+docker compose -p lifeboard -f deploy/docker/compose.yml exec app python -m lifeboard.cli issue-setup-token [--reset-passkeys]
+```
+
+Agents: never run these; see `AGENTS.md` Safety.
 
 ## Checking your work
 
