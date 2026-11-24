@@ -50,14 +50,26 @@ def norm(path: str) -> str:
     return p.casefold() if os.name == "nt" else p
 
 
-def same(a: str, b: str) -> bool:
-    """One directory: the same normalised spelling, or (both existing) the same file.
-
-    A relative path never matches: `deploy/docker` would resolve against any checkout.
+def canon(path: str) -> str | None:
+    """The one key every path comparison uses; None for a relative path (it would resolve
+    against any checkout). Symlinks, `.`, `..` and `//` are resolved even when the file is
+    missing, so a spelling of a path that does not exist yet still matches.
     """
-    if not all(os.path.isabs(native(p.strip())) for p in (a, b)):
+    raw = native(path.strip())
+    if not raw or not os.path.isabs(raw):
+        return None
+    try:
+        return norm(os.path.realpath(raw))
+    except (OSError, ValueError):
+        return None
+
+
+def same(a: str, b: str) -> bool:
+    """One directory or file: the same canonical key, or (both existing) the same file."""
+    ka, kb = canon(a), canon(b)
+    if ka is None or kb is None:
         return False
-    if norm(a) == norm(b):
+    if ka == kb:
         return True
     try:
         return os.path.samefile(native(a.strip()), native(b.strip()))
@@ -74,8 +86,8 @@ def native(path: str) -> str:
 
 def is_default_pin(pin: str) -> bool:
     """The real pin, by the Makefile's formula: $HOME (or $USERPROFILE)/.config/lifeboard/..."""
-    base = os.environ.get("HOME") or os.environ.get("USERPROFILE")
-    return bool(base) and same(pin, f"{base}/.config/lifeboard/live-dir")
+    bases = {os.environ.get(v) for v in ("HOME", "USERPROFILE")} - {None, ""}
+    return any(same(pin, f"{base}/.config/lifeboard/live-dir") for base in bases)
 
 
 def project(name: str) -> str:
@@ -202,6 +214,8 @@ def main(argv: list[str]) -> int:
         p.add_argument("--default-pin", action="store_true", help="LIVE_PIN is the real pin")
     args = parser.parse_args(argv)
     try:
+        if canon(args.pin) is None:
+            raise Refused(f"refusing: LIVE_PIN {args.pin!r} must be an absolute path")
         stub = is_stub(args.compose)
         # An explicit LIVE_PIN equal to the real pin is still the real pin.
         real_pin = args.default_pin or is_default_pin(args.pin)

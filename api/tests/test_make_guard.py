@@ -482,6 +482,51 @@ def test_echo_compose_is_a_stub(pinned: Guard, compose: str) -> None:
     _ok(pinned.run("check down", pinned.main, None, compose=compose))
 
 
+SPELLINGS = {
+    "exact": lambda home, link: f"{home}/.config/lifeboard/live-dir",
+    "dot": lambda home, link: f"{home}/.config/lifeboard/./live-dir",
+    "double-slash": lambda home, link: f"{home}/.config//lifeboard/live-dir",
+    "dotdot": lambda home, link: f"{home}/.config/lifeboard/../lifeboard/live-dir",
+    "trailing-slash-dir": lambda home, link: f"{home}/.config/lifeboard//live-dir",
+    "symlinked-home": lambda home, link: f"{link}/.config/lifeboard/live-dir",
+    "relative": lambda home, link: f"{home.name}/.config/lifeboard/live-dir",
+}
+
+
+@posix_only
+@pytest.mark.parametrize("exists", [False, True])
+@pytest.mark.parametrize("cmd", ["check down", "check up", "pin"])
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_every_spelling_of_the_real_pin_refuses(
+    tmp_path: Path, spelling: str, cmd: str, exists: bool
+) -> None:
+    """A stub never reads or writes the real pin, however its path is spelled (HOME is scratch)."""
+    home = tmp_path / "home"
+    real = home / ".config/lifeboard/live-dir"
+    real.parent.mkdir(parents=True)
+    link = tmp_path / "homelink"
+    link.symlink_to(home)
+    here = tmp_path / "main" / "deploy" / "docker"
+    if exists:
+        real.write_text(f"{here}\n")
+    before = real.read_bytes() if exists else None
+    pin = SPELLINGS[spelling](home, link)
+    args = [sys.executable, str(SCRIPT), *cmd.split(), "--here", str(here), "--pin", pin]
+    labels = tmp_path / "no-containers.txt"
+    labels.write_text("")  # docker reachable, no containers: `pin` would succeed
+    args += ["--confirm", "1", "--compose", "echo STUB", "--labels-from", str(labels)]
+    result = subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, "HOME": str(home), "USERPROFILE": ""},
+    )
+    assert result.returncode != 0, (pin, result.stdout)
+    assert "STUB" not in result.stdout
+    assert (real.read_bytes() if real.exists() else None) == before
+
+
 # --- Through make. ---
 
 
