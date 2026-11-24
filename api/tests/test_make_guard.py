@@ -334,6 +334,28 @@ def test_real_lookup_reads_labels(monkeypatch: pytest.MonkeyPatch) -> None:
     assert guard.read_labels(None) == ["/a", "/b"]
 
 
+def test_real_lookup_asks_docker_for_all_lifeboard_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stopped container still owns the volumes: `-a`, the project filter and the label key."""
+    guard = _load_guard()
+    seen: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="/x/a\n/x/a\n/x/b\n", stderr="")
+
+    monkeypatch.setattr(guard.subprocess, "run", run)
+    assert guard.read_labels(None) == ["/x/a", "/x/b"]
+    (argv,) = seen
+    assert argv[:2] == ["docker", "ps"]
+    assert "-a" in argv
+    assert argv[argv.index("--filter") + 1] == "label=com.docker.compose.project=lifeboard"
+    assert argv[argv.index("--format") + 1] == (
+        '{{.Label "com.docker.compose.project.working_dir"}}'
+    )
+
+
 # pin.
 
 
