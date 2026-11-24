@@ -42,7 +42,7 @@ No source recommends keeping two parallel sets of prose, because they drift apar
 | Decisions | `docs/adr/NNNN-*.md` | On demand | The reason behind each choice, and what was rejected |
 | Workflow | `docs/WORKFLOW.md`, `.github/pull_request_template.md` | On demand | Definition of done, the review loop, the session-report template |
 | Human docs | `README.md`, `docs/OPERATIONS.md`, `docs/ROADMAP.md` | On demand | Running it, the roadmap |
-| Contracts | OpenAPI + the generated client, `core/plugin.py`, `shell/src/plugin.ts` | Code | Already machine-checked |
+| Contracts | OpenAPI + the generated client, `api/lifeboard/core/plugin.py`, `web/shell/src/plugin.ts` | Code | Already machine-checked |
 
 AGENTS.md is the source because you also use opencode, which reads AGENTS.md. CLAUDE.md just imports it. Use the import, not a symlink, since symlinks are awkward on Windows.
 
@@ -55,7 +55,7 @@ AGENTS.md is the source because you also use opencode, which reads AGENTS.md. CL
 5. **There's no single gate command and no definition of done.** The real gate, `make lint test api-client-check build e2e`, exists only as habit.
 6. **Roadmap status is stale** ("M1 in progress"). CLAUDE.md lists a `core/sync` that doesn't exist.
 7. **Hardening work had no stopping rule.** Secret validation took about 8 fix commits across review rounds, with no definition of when it was done.
-8. **Windows tooling quirks** (`python -m uv`, Git Bash) are only in an untracked `.claude/launch.json`.
+8. **Windows tooling quirks** (`python -m uv`, Git Bash) are only in an untracked launch config under `.claude/`.
 
 ## The plan, in phases
 
@@ -72,7 +72,7 @@ These are ordered for value and to avoid conflicts with PR #2 and M3. Phases 1 o
   - deny `docker compose down -v` and `docker volume rm`;
   - ask before `git push`;
   - a PreToolUse hook that blocks hand edits to `web/api-client/{openapi.json,src/schema.d.ts}`.
-- Guard `make up/down/logs` so they refuse to run outside the main checkout unless `CONFIRM_LIVE=1` is set.
+- Guard `make up/down/logs` so they refuse to run outside the main checkout unless `CONFIRM_LIVE=1` is set. (Superseded by the fail-closed pin in ADR 0009: the guard now needs the pinned checkout, and `CONFIRM_LIVE=1` is owner-only.)
 - Commit the Windows tooling notes (`UV="python -m uv"`, Git Bash) to `docs/OPERATIONS.md`.
 
 **Phase 2, rules enforced by machine (one PR):**
@@ -142,4 +142,4 @@ These are ordered for value and to avoid conflicts with PR #2 and M3. Phases 1 o
 1. **AGENTS.md as the single source, with CLAUDE.md importing it?** Recommended, because it lets opencode and other tools share the same file.
 2. **Architecture tests in Python (AST) or `import-linter`?** `import-linter` is a new dependency. Recommended: AST tests, with no new dependency.
 3. **Timing.** Recommended: Phase 0 now, Phases 1–4 right after PR #2 merges and before more plugins, and Phase 5 after M3.
-4. **Who approves changes to the contract files and `.claude/`?** Recommended: CODEOWNERS on `core/plugin.py`, `shell/src/plugin.ts`, `AGENTS.md` and `.claude/`, so they always need you.
+4. **Who approves changes to the contract files and `.claude/`?** Recommended: CODEOWNERS on `api/lifeboard/core/plugin.py`, `web/shell/src/plugin.ts`, `AGENTS.md` and `.claude/`, so they always need you.
