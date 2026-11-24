@@ -705,6 +705,17 @@ def test_make_lifeboard_spelling_is_guarded(tree: dict[str, Path], mpinned: Make
 
 
 @needs_make
+@posix_only
+def test_make_project_with_shell_metacharacter_stays_one_word(
+    tree: dict[str, Path], make: Make
+) -> None:
+    """The guard accepts `x;echo`; unquoted, the shell would run `echo` as a second command."""
+    result = make(tree["main"], "down", UNREACHABLE, "COMPOSE_PROJECT_NAME=x;echo")
+    _runs(result)
+    assert "STUB -p x;echo -f" in result.stdout
+
+
+@needs_make
 def test_make_project_is_stripped_for_compose(tree: dict[str, Path], mpinned: Make) -> None:
     """`-p "$(PROJECT)"` is quoted, so echo shows the tab and space unless make strips them."""
     result = mpinned(tree["main"], "down", env={"COMPOSE_PROJECT_NAME": "\tlifeboard "})
