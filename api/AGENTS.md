@@ -11,7 +11,7 @@ Python 3.12+, FastAPI, SQLModel on SQLite, Alembic, pytest, ruff. Root rules: `.
   `is_api` (`core/api_http.py`) also counts `/API/...` and `//api/...`.
 - POST/PUT/PATCH/DELETE under `/api` need header `X-Lifeboard-CSRF: 1`. Websockets under `/api` need
   `Origin` equal to the site origin (from `PUBLIC_URL`).
-- Every app response forbids framing (`core/framing.py`); WebAuthn ceremonies with `crossOrigin: true` are rejected.
+- Every app response (not Starlette's bare 500 error page) forbids framing (`core/framing.py`); WebAuthn ceremonies with `crossOrigin: true` are rejected.
 - Passkeys only. Every registration needs a one-time setup token (`make issue-setup-token`), even when
   signed in. A plain token recovers a lost passkey; `ARGS=--reset-passkeys` also deletes all others
   (use when a device may be stolen). Signing in replaces the caller's previous session; registering signs out all others (ADR 0003).
