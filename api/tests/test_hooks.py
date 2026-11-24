@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -49,3 +50,16 @@ def test_generated_paths_are_blocked(tool: str, target: str, form: str) -> None:
 )
 def test_other_paths_are_allowed(path: str) -> None:
     assert _run("Edit", path).returncode == 0
+
+
+@pytest.mark.parametrize("tool", ["Edit", "Write", "MultiEdit"])
+def test_settings_wire_the_hook_to_every_edit_tool(tool: str) -> None:
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
+    wired = [
+        entry
+        for entry in settings["hooks"]["PreToolUse"]
+        if re.fullmatch(entry["matcher"], tool)
+        and any(".claude/hooks/protect-generated.mjs" in h["command"] for h in entry["hooks"])
+    ]
+    assert wired, f"no PreToolUse hook runs protect-generated.mjs for {tool}"
+    assert HOOK.is_file()
