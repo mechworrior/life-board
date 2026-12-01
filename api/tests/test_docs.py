@@ -13,6 +13,12 @@ ROOT = Path(__file__).resolve().parents[2]
 def _tracked_files() -> list[str] | None:
     """Tracked files (posix, repo-relative), or None when version control cannot say."""
     try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        if Path(top.stdout.strip()).resolve() != ROOT:
+            return None
         done = subprocess.run(
             ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
         )
@@ -78,13 +84,45 @@ SNAPSHOT_ALLOW = {
     },  # fmt: skip
     "docs/research/agent-first/plan.md": {"docs/plugins/authoring.md", "new-plugin"},
 }
+# One target, `a/b` for alternatives; not the left side of a `VAR=value` argument.
+_TARGET = r"(?![a-z][\w-]*=)[a-z][\w-]*(?:/[a-z][\w-]*)*"
+_CHAIN = rf"{_TARGET}(?:[ \t]+{_TARGET})*"
+_ENV = r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)[ \t]+)*"
 # `make` as a command: at the start of a line (after `$ ` or a list marker, env assignments
-# allowed) or after `&&`, `;`, `|` or `(`. "Then make sure ..." is prose.
+# allowed) or after `&&`, `;`, `|` or `(`; in a backtick span; or in prose after "run", "never",
+# "no" or a colon (first target only). A PROSE word ("make sure ...", "make e2e with ...") is
+# not a target.
 FENCE_MAKE_RE = re.compile(
     r"(?:^[ \t]*(?:(?:[-*]|\d+\.)[ \t]+)?(?:\$[ \t]+)?|(?:&&|;|\||\()[ \t]*)"
-    r"(?:\w+=\S*[ \t]+)*make ([a-z][\w-]*(?:/[a-z][\w-]*)*)",
+    rf"{_ENV}make ({_CHAIN})",
     re.M,
 )
+SPAN_MAKE_RE = re.compile(rf"`{_ENV}make ({_CHAIN})")
+PROSE_MAKE_RE = re.compile(
+    rf"(?:\b(?:[Rr]uns?|[Rr]unning|[Nn]ever|[Nn]o)\b|:)[ \t]+{_ENV}make ({_TARGET})"
+)
+PROSE = {
+    "a", "after", "again", "an", "and", "as", "at", "before", "but", "by", "for", "from", "if",
+    "in", "instead", "is", "it", "no", "not", "of", "on", "once", "only", "or", "so", "sure",
+    "that", "the", "them", "then", "this", "to", "twice", "unless", "until", "when", "which",
+    "while", "with", "your",
+}  # fmt: skip
+
+
+def _named_targets(text: str) -> set[str]:
+    """Make targets named as commands in `text` (backticks, fences, `run make X` prose)."""
+    named: set[str] = set()
+    fences = re.findall(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", text, re.M | re.S)
+    found = SPAN_MAKE_RE.findall(text) + PROSE_MAKE_RE.findall(text)
+    found += [c for fence in fences for c in FENCE_MAKE_RE.findall(fence)]
+    for chain in found:
+        for word in chain.split():
+            if word in PROSE:
+                break
+            named |= set(word.split("/"))
+    return named
+
+
 ROOT_FILE_RE = re.compile(r"^(?:Makefile|\.env\.example|[A-Z]+\.md)$")
 
 
@@ -176,17 +214,32 @@ def test_markdown_links_resolve(doc: str) -> None:
     assert not missing, f"{doc} links to files that do not exist: {missing}"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Run make e2ex with E2E_PORT=1", {"e2ex"}),
+        ("a note: make e2ex", {"e2ex"}),
+        ("`UV=x make e2ex`", {"e2ex"}),
+        ('`UV="python -m uv" make test-api`', {"test-api"}),
+        ("`make test e2ex`", {"test", "e2ex"}),
+        ("Never run make up/down/zzz now", {"up", "down", "zzz"}),
+        ("```\nmake test lint\n```", {"test", "lint"}),
+        ("```\nmake sure the stack is up\n```", set()),
+        ("```\n$ make sure\n```", set()),
+        ("Run make sure the stack is up", set()),
+        ("Make sure the stack is up", set()),
+        ("Run make e2e with E2E_PORT=8301", {"e2e"}),
+        ('`make migration m="x tables"`', {"migration"}),
+        ("then make it a hook", set()),
+    ],
+)
+def test_make_scanner(text: str, expected: set[str]) -> None:
+    assert _named_targets(text) == expected
+
+
 @pytest.mark.parametrize("doc", DOCS)
 def test_named_make_targets_exist(doc: str) -> None:
-    # Commands in backticks or anywhere in an (indented) code fence; prose ("make it a hook")
-    # and quotations are not targets.
-    text = _text(doc)
-    named: set[str] = set()
-    for chain in re.findall(r"`make ([a-z][\w-]*(?:/[a-z][\w-]*)*)", text):
-        named |= set(chain.split("/"))
-    for fence in re.findall(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", text, re.M | re.S):
-        for chain in FENCE_MAKE_RE.findall(fence):
-            named |= set(chain.split("/"))
+    named = _named_targets(_text(doc))
     missing = sorted(named - _make_targets() - SNAPSHOT_ALLOW.get(doc, set()))
     assert not missing, f"{doc} names make targets not in the Makefile: {missing}"
 

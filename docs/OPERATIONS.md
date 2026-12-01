@@ -62,8 +62,8 @@ from another directory or docker is unreachable, even confirmed). Only `pin-live
 pin; `up`, `down` and `logs` never do. A `COMPOSE_PROJECT_NAME` that lowercases to
 `lifeboard` once stripped of other characters (`LifeBoard`, `life.board`) is guarded too,
 although compose itself rejects such names rather than normalising them. To run a separate
-stack from a worktree, give it its own project: `make up COMPOSE_PROJECT_NAME=lbtest` (no
-guard; it also gets its own volumes). Agents: never run these; see `AGENTS.md` Safety. To move the live stack, `make down` from the old
+stack from a worktree, give it its own project: `make up COMPOSE_PROJECT_NAME=lbtest` (Tony only,
+unguarded; it also gets its own volumes). Agents: never run these; see `AGENTS.md` Safety. To move the live stack, `make down` from the old
 directory, then `make pin-live CONFIRM_LIVE=1` and `make up` from the new one. A
 non-default `LIVE_PIN` and `LIVE_LABELS_FROM=<file>` (or `UNREACHABLE`) are test hooks and work only with
 `COMPOSE="echo ..."`: `echo` followed by plain words, with no `&&`, `;`, `$(...)` or quotes.
