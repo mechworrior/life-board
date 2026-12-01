@@ -292,6 +292,27 @@ def test_release_write_uses_lf_newlines(tmp_path: Path, monkeypatch: pytest.Monk
     assert b"\r" not in released.read_bytes()
 
 
+def test_release_write_appends_exactly_the_new_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = _release()
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    old, new = versions / "20260101_abc123_x.py", versions / "20260102_def456_y.py"
+    old.write_bytes(b'revision = "abc123"\n')
+    new.write_bytes(b'revision = "def456"\n')
+    old_row = f"abc123 {hashlib.sha256(old.read_bytes()).hexdigest()}  {old.name}"
+    new_row = f"def456 {hashlib.sha256(new.read_bytes()).hexdigest()}  {new.name}"
+    released = tmp_path / "released.txt"
+    released.write_bytes(f"# header\n{old_row}\n".encode())
+    monkeypatch.setattr(release, "RELEASED", released)
+    monkeypatch.setattr(release, "VERSIONS", versions)
+    assert release.cmd_line(["--write"]) == 0
+    assert released.read_bytes() == f"# header\n{old_row}\n{new_row}\n".encode()
+    assert release.cmd_line(["--write"]) == 0  # nothing left to add
+    assert released.read_bytes() == f"# header\n{old_row}\n{new_row}\n".encode()
+
+
 def test_release_check_refuses_an_unknown_ref() -> None:
     script = API_DIR / "migrations" / "release.py"
     result = subprocess.run(

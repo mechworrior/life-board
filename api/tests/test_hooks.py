@@ -63,3 +63,26 @@ def test_settings_wire_the_hook_to_every_edit_tool(tool: str) -> None:
     ]
     assert wired, f"no PreToolUse hook runs protect-generated.mjs for {tool}"
     assert HOOK.is_file()
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize("tool", ["Edit", "Write", "MultiEdit"])
+@pytest.mark.parametrize(("path", "code"), [(GENERATED[1], 2), ("api/Makefile", 0)])
+def test_configured_hook_command_runs_and_decides(tool: str, path: str, code: int) -> None:
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
+    [command] = [
+        h["command"]
+        for entry in settings["hooks"]["PreToolUse"]
+        if re.fullmatch(entry["matcher"], tool)
+        for h in entry["hooks"]
+    ]
+    payload = {"tool_name": tool, "tool_input": {"file_path": path}, "cwd": str(ROOT)}
+    result = subprocess.run(
+        ["bash", "-c", command],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(ROOT)},
+    )
+    assert result.returncode == code, (command, result.stderr)

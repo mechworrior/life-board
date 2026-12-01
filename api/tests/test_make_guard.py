@@ -549,6 +549,28 @@ def test_every_spelling_of_the_real_pin_refuses(
     assert (real.read_bytes() if real.exists() else None) == before
 
 
+@posix_only
+@pytest.mark.parametrize("home", ["other", "unset"])
+@pytest.mark.parametrize("cmd", ["check down", "pin"])
+def test_userprofile_pin_refuses_when_home_differs(tmp_path: Path, home: str, cmd: str) -> None:
+    """The real pin may sit under $USERPROFILE; HOME is a different scratch dir, or unset."""
+    profile = tmp_path / "profile"
+    real = profile / ".config/lifeboard/live-dir"
+    here = tmp_path / "main" / "deploy" / "docker"
+    labels = tmp_path / "no-containers.txt"
+    labels.write_text("")
+    env = {k: v for k, v in os.environ.items() if k not in ("HOME", "USERPROFILE")}
+    env["USERPROFILE"] = str(profile)
+    if home == "other":
+        env["HOME"] = str(tmp_path / "otherhome")
+    args = [sys.executable, str(SCRIPT), *cmd.split(), "--here", str(here), "--pin", str(real)]
+    args += ["--confirm", "1", "--compose", "echo STUB", "--labels-from", str(labels)]
+    result = subprocess.run(args, capture_output=True, text=True, cwd=tmp_path, env=env)
+    assert result.returncode != 0, result.stdout
+    assert "stubbing COMPOSE needs LIVE_PIN=<scratch file>" in result.stderr
+    assert not real.exists()
+
+
 # --- Through make. ---
 
 
@@ -634,6 +656,45 @@ def _runs(result: subprocess.CompletedProcess[str]) -> None:
 @pytest.mark.parametrize("target", [pytest.param("up", marks=needs_sh), "down", "logs"])
 def test_make_pinned_runs(tree: dict[str, Path], mpinned: Make, target: str) -> None:
     _runs(mpinned(tree["main"], target))
+
+
+COMPOSE_LINES = {
+    "up": "STUB -p lifeboard -f deploy/docker/compose.yml up --build -d",
+    "down": "STUB -p lifeboard -f deploy/docker/compose.yml down",
+    "logs": "STUB -p lifeboard -f deploy/docker/compose.yml logs -f",
+}
+
+
+def _stub_lines(result: subprocess.CompletedProcess[str]) -> list[str]:
+    return [line for line in result.stdout.splitlines() if line.startswith("STUB")]
+
+
+@needs_make
+@pytest.mark.parametrize("target", [pytest.param("up", marks=needs_sh), "down", "logs"])
+def test_make_runs_the_exact_compose_command(
+    tree: dict[str, Path], mpinned: Make, target: str
+) -> None:
+    result = mpinned(tree["main"], target)
+    _runs(result)
+    assert _stub_lines(result) == [COMPOSE_LINES[target]]
+
+
+@needs_make
+@needs_sh
+@pytest.mark.parametrize("has_env", [True, False])
+def test_make_up_passes_env_file_only_when_dotenv_exists(
+    tree: dict[str, Path], make: Make, tmp_path: Path, has_env: bool
+) -> None:
+    work = tmp_path / "work"
+    shutil.copytree(tree["main"], work, ignore=shutil.ignore_patterns("nested", ".env*"))
+    if has_env:
+        (work / ".env").write_text("PUBLIC_URL=https://localhost\n")
+    make.set_pin(work / "deploy" / "docker")
+    result = make(work, "up")
+    _runs(result)
+    line = COMPOSE_LINES["up"]
+    expected = line.replace("-f deploy", "--env-file .env -f deploy") if has_env else line
+    assert _stub_lines(result) == [expected]
 
 
 @needs_make
