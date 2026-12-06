@@ -4,6 +4,7 @@ import ast
 import asyncio
 import hashlib
 import importlib.util
+import os
 import socket
 import subprocess
 import sys
@@ -336,7 +337,12 @@ def _release() -> Any:
 
 
 def _check(
-    release: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, at_ref: str | None, now: str
+    release: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    at_ref: str | None,
+    now: str,
+    seen: list[list[str]] | None = None,
 ) -> int:
     """`check` with released.txt = `now` here and `at_ref` at the ref (None: no such file)."""
     released = tmp_path / "released.txt"
@@ -344,6 +350,8 @@ def _check(
     monkeypatch.setattr(release, "RELEASED", released)
 
     def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        if seen is not None:
+            seen.append(cmd)
         if cmd[1] == "show" and at_ref is None:
             return subprocess.CompletedProcess(cmd, 128, "", "fatal: path does not exist")
         return subprocess.CompletedProcess(cmd, 0, at_ref or "", "")
@@ -373,6 +381,71 @@ def test_release_check_rows(
     assert _check(_release(), monkeypatch, tmp_path, at_ref, now) == code
     out = capsys.readouterr().out
     assert ("may only gain lines" in out) == (code == 1)
+
+
+@pytest.mark.parametrize(
+    "wanted", ["bbb222", "20260102_bbb222_b.py", "VERSIONS/20260102_bbb222_b.py"]
+)
+def test_release_line_filters_by_revision_or_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], wanted: str
+) -> None:
+    release = _release()
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    (versions / "20260101_aaa111_a.py").write_bytes(b'revision = "aaa111"\n')
+    (versions / "20260102_bbb222_b.py").write_bytes(b'revision = "bbb222"\n')
+    released = tmp_path / "released.txt"
+    released.write_text("", "utf-8")
+    monkeypatch.setattr(release, "RELEASED", released)
+    monkeypatch.setattr(release, "VERSIONS", versions)
+    if wanted.startswith("VERSIONS/"):
+        wanted = str(versions / wanted.removeprefix("VERSIONS/"))
+    assert release.cmd_line([wanted]) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert [ln.split()[2] for ln in printed] == ["20260102_bbb222_b.py"]
+
+
+def test_release_check_shows_released_txt_by_its_repo_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[list[str]] = []
+    assert _check(_release(), monkeypatch, tmp_path, f"{ROW_A}\n", f"{ROW_A}\n", seen) == 0
+    assert ["git", "show", "main:api/migrations/released.txt"] in seen
+
+
+def _git_repo(tmp_path: Path, released: str) -> Path:
+    """A real repo with api/migrations/released.txt committed; returns that directory."""
+    repo = tmp_path / "repo"
+    migrations = repo / "api" / "migrations"
+    migrations.mkdir(parents=True)
+    (migrations / "released.txt").write_text(released, "utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t"}
+    env |= {"GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull}
+    for cmd in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "x"]):
+        subprocess.run(["git", *cmd], cwd=repo, env=env, check=True)
+    return migrations
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_release_check_against_real_git(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    removed: bool,
+) -> None:
+    release = _release()
+    here = _git_repo(tmp_path, f"# c\n{ROW_A}\n{ROW_B}\n")
+    monkeypatch.setattr(release, "HERE", here)
+    monkeypatch.setattr(release, "RELEASED", here / "released.txt")
+    if removed:
+        (here / "released.txt").write_text(f"# c\n{ROW_A}\n", "utf-8")
+    assert release.cmd_check("HEAD") == (1 if removed else 0)
+    out = capsys.readouterr().out
+    if removed:
+        assert " ".join(ROW_B.split()) in out
+    else:
+        assert "keeps every row from HEAD" in out
 
 
 def test_release_check_without_released_txt_at_ref_has_nothing_to_check(

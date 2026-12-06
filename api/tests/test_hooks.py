@@ -68,7 +68,9 @@ def test_settings_wire_the_hook_to_every_edit_tool(tool: str) -> None:
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 @pytest.mark.parametrize("tool", ["Edit", "Write", "MultiEdit"])
 @pytest.mark.parametrize(("path", "code"), [(GENERATED[1], 2), ("api/Makefile", 0)])
-def test_configured_hook_command_runs_and_decides(tool: str, path: str, code: int) -> None:
+def test_configured_hook_command_runs_and_decides(
+    tool: str, path: str, code: int, tmp_path: Path
+) -> None:
     settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
     [command] = [
         h["command"]
@@ -82,7 +84,26 @@ def test_configured_hook_command_runs_and_decides(tool: str, path: str, code: in
         input=json.dumps(payload),
         capture_output=True,
         text=True,
-        cwd=ROOT,
+        cwd=tmp_path,
         env={**os.environ, "CLAUDE_PROJECT_DIR": str(ROOT)},
     )
     assert result.returncode == code, (command, result.stderr)
+
+
+DENY_VOLUME_LOSS = [
+    "Bash(docker compose*down*-v*)",
+    "Bash(docker compose*down*--volumes*)",
+    "Bash(docker-compose*down*-v*)",
+    "Bash(docker-compose*down*--volumes*)",
+    "Bash(docker volume rm*)",
+    "Bash(docker volume remove*)",
+    "Bash(docker system prune*--volumes*)",
+    "Bash(docker volume prune*)",
+]
+ASK = ["Bash(git push*)", "Bash(docker compose*)", "Bash(docker-compose*)"]
+
+
+def test_settings_keep_the_volume_destroying_rules() -> None:
+    perms = json.loads((ROOT / ".claude" / "settings.json").read_text())["permissions"]
+    assert [d for d in perms["deny"] if d.startswith("Bash(")] == DENY_VOLUME_LOSS
+    assert perms["ask"] == ASK

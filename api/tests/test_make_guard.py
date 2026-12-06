@@ -6,6 +6,7 @@ on the make command line, so no test can reach the real `lifeboard` project or p
 """
 
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -356,6 +357,45 @@ def test_real_lookup_asks_docker_for_all_lifeboard_containers(
     )
 
 
+# The owner's real path: real compose, the default pin, docker's answer (stubbed here).
+
+
+def _owner_args(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> list[str]:
+    """A scratch HOME whose default pin names this checkout; argv as the Makefile passes it."""
+    here = str(ROOT / "deploy" / "docker")
+    pin = tmp_path / ".config" / "lifeboard" / "live-dir"
+    pin.parent.mkdir(parents=True)
+    pin.write_text(f"{here}\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    argv = ["check", target, "--here", here, "--pin", str(pin), "--default-pin"]
+    return [*argv, "--compose", "docker compose"]
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("seen", [[], ["here"]], ids=["no-containers", "only-here"])
+def test_owner_real_path_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, seen: list[str]
+) -> None:
+    """Real compose + default pin + docker's own answer: the pinned checkout is allowed."""
+    guard = _load_guard()
+    argv = _owner_args(tmp_path, monkeypatch, target)
+    labels = [argv[argv.index("--here") + 1]] * len(seen)
+    monkeypatch.setattr(guard, "read_labels", lambda source: labels)
+    assert guard.main(argv) == 0
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_owner_real_path_refuses_labels_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """Control: the same real path with a container from another dir is refused."""
+    guard = _load_guard()
+    argv = _owner_args(tmp_path, monkeypatch, target)
+    monkeypatch.setattr(guard, "read_labels", lambda source: [str(tmp_path / "other")])
+    assert guard.main(argv) == 1
+
+
 # pin.
 
 
@@ -580,6 +620,12 @@ needs_make = pytest.mark.skipif(MAKE is None, reason="needs make")
 needs_sh = pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX sh (Git Bash)")
 
 
+def _inherited_env() -> dict[str, str]:
+    """The caller's env minus what would change make's project or flags (a test sets its own)."""
+    drop = {"COMPOSE_PROJECT_NAME", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES"}
+    return {k: v for k, v in os.environ.items() if k not in drop}
+
+
 class Make:
     def __init__(self, tmp: Path) -> None:
         self.tmp = tmp
@@ -609,7 +655,7 @@ class Make:
             cwd=cwd,
             capture_output=True,
             text=True,
-            env={**os.environ, **(env or {})},
+            env={**_inherited_env(), **(env or {})},
         )
 
 
@@ -909,7 +955,17 @@ def _bare_env(tmp: Path) -> dict[str, str]:
     bin_dir.mkdir()
     (bin_dir / "make").symlink_to(MAKE or "make")
     (bin_dir / "python3").symlink_to(sys.executable)
-    drop = {"PATH", "SHELL", "MAKEFLAGS", "COMPOSE", "LIVE_PIN", "LIVE_LABELS_FROM"}
+    drop = {
+        "PATH",
+        "SHELL",
+        "MAKEFLAGS",
+        "MFLAGS",
+        "MAKEOVERRIDES",
+        "COMPOSE_PROJECT_NAME",
+        "COMPOSE",
+        "LIVE_PIN",
+        "LIVE_LABELS_FROM",
+    }
     env = {k: v for k, v in os.environ.items() if k not in drop}
     return {**env, "PATH": str(bin_dir)}
 
@@ -984,7 +1040,7 @@ def test_make_env_echo_compose_is_a_stub(tree: dict[str, Path], mpinned: Make) -
         cwd=tree["main"],
         capture_output=True,
         text=True,
-        env={**os.environ, "COMPOSE": "echo STUB"},
+        env={**_inherited_env(), "COMPOSE": "echo STUB"},
     )
     _runs(result)
 
@@ -995,7 +1051,12 @@ def _cmd_exe_env() -> dict[str, str]:
     windir = os.environ.get("SYSTEMROOT", r"C:\Windows")
     path = os.pathsep.join([*keep, rf"{windir}\System32", windir])
     assert shutil.which("sh", path=path) is None, path
-    env = {k: v for k, v in os.environ.items() if k.upper() not in {"PATH", "SHELL", "MAKEFLAGS"}}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper()
+        not in {"PATH", "SHELL", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "COMPOSE_PROJECT_NAME"}
+    }
     return {**env, "PATH": path}
 
 
@@ -1016,3 +1077,52 @@ def test_make_ignore_errors_cannot_run_past_a_refusal(tree: dict[str, Path], mak
     for target in ("up", "down", "logs"):
         result = make(tree["copy"], target, None, "-i")
         assert "STUB" not in result.stdout, result.stdout
+
+
+RECORDER = f"""#!{sys.executable}
+import json, sys
+with open(sys.argv[0] + ".json", "a") as out:
+    out.write(json.dumps(sys.argv[1:]) + "\\n")
+"""
+
+
+@needs_make
+@needs_sh
+@posix_only
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("who", ["home", "userprofile", "empty-home"])
+def test_make_wires_the_real_pin_into_the_guard(
+    tree: dict[str, Path], tmp_path: Path, target: str, who: str
+) -> None:
+    """The Makefile hands the guard the owner's pin and compose, with no test hooks."""
+    recorder, compose = tmp_path / "recorder.py", tmp_path / "compose.sh"
+    recorder.write_text(RECORDER)
+    compose.write_text('#!/bin/sh\necho "COMPOSE-RAN $*"\n')
+    recorder.chmod(0o755)
+    compose.chmod(0o755)
+    env = _no_docker_env(tmp_path)  # HOME is the scratch dir
+    base = tmp_path
+    if who != "home":
+        base = tmp_path / "profile"
+        env["USERPROFILE"] = str(base)
+        if who == "userprofile":
+            del env["HOME"]
+        else:
+            env["HOME"] = ""
+    result = subprocess.run(
+        [MAKE or "make", target, f"GUARD={recorder}", f"COMPOSE={compose}"],
+        cwd=tree["main"],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = (tmp_path / "recorder.py.json").read_text().splitlines()
+    (argv,) = [json.loads(line) for line in lines]
+    assert argv[:2] == ["check", target]
+    assert argv[argv.index("--pin") + 1] == f"{base}/.config/lifeboard/live-dir"
+    assert "--default-pin" in argv
+    assert "--labels-from" not in argv
+    assert argv[argv.index("--compose") + 1] == str(compose)
+    ran = [x for x in result.stdout.splitlines() if x.startswith("COMPOSE-RAN")]
+    assert ran == ["COMPOSE-RAN " + COMPOSE_LINES[target].removeprefix("STUB ")]
