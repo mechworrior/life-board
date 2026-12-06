@@ -24,8 +24,8 @@
      its hash): set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision (without it the app
      refuses to start and the migration and architecture tests fail), then run `make release-migrations`
      (`api/migrations/released.txt` must list every migration).
-5. `make check` passes only once the regenerated `web/api-client` and `web/pnpm-lock.yaml` are
-   committed: `api-client-check` diffs git.
+5. `make check` passes only once the regenerated `web/api-client` is committed: `api-client-check`
+   diffs git. An uncommitted `web/pnpm-lock.yaml` is caught by CI's frozen install, not by `make check`.
 
 Startup fails if an id is reserved, duplicated or not a slug, or if any table in the metadata
 is not listed in the `tables` of the plugin its `<id>_` prefix names.
