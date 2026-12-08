@@ -384,10 +384,22 @@ def test_release_check_rows(
 
 
 @pytest.mark.parametrize(
-    "wanted", ["bbb222", "20260102_bbb222_b.py", "VERSIONS/20260102_bbb222_b.py"]
+    ("wanted", "expect"),
+    [
+        ("bbb222", "20260102_bbb222_b.py"),
+        ("20260102_bbb222_b.py", "20260102_bbb222_b.py"),
+        ("VERSIONS/20260102_bbb222_b.py", "20260102_bbb222_b.py"),
+        ("aaa111", "20260101_aaa111_a.py"),
+        ("20260101_aaa111_a.py", "20260101_aaa111_a.py"),
+        ("bb", None),
+    ],
 )
 def test_release_line_filters_by_revision_or_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], wanted: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    wanted: str,
+    expect: str | None,
 ) -> None:
     release = _release()
     versions = tmp_path / "versions"
@@ -400,9 +412,13 @@ def test_release_line_filters_by_revision_or_file(
     monkeypatch.setattr(release, "VERSIONS", versions)
     if wanted.startswith("VERSIONS/"):
         wanted = str(versions / wanted.removeprefix("VERSIONS/"))
+    if expect is None:
+        with pytest.raises(SystemExit, match="no migration matches"):
+            release.cmd_line([wanted])
+        return
     assert release.cmd_line([wanted]) == 0
     printed = capsys.readouterr().out.splitlines()
-    assert [ln.split()[2] for ln in printed] == ["20260102_bbb222_b.py"]
+    assert [ln.split()[2] for ln in printed] == [expect]
 
 
 def test_release_check_shows_released_txt_by_its_repo_path(
@@ -434,6 +450,8 @@ def test_release_check_against_real_git(
     capsys: pytest.CaptureFixture[str],
     removed: bool,
 ) -> None:
+    for var in [k for k in os.environ if k.startswith("GIT_")]:
+        monkeypatch.delenv(var)
     release = _release()
     here = _git_repo(tmp_path, f"# c\n{ROW_A}\n{ROW_B}\n")
     monkeypatch.setattr(release, "HERE", here)

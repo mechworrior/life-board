@@ -33,6 +33,51 @@ const serverIds = dirs(path.join(api, "plugins")).filter((p) =>
   fs.existsSync(path.join(api, "plugins", p, "__init__.py")),
 );
 
+// True when a plugin file's import specifier reaches outside its own package.
+const escapesPlugin = (
+  s: string,
+  id: string,
+  root: string,
+  file: string,
+): boolean => {
+  const escapes =
+    s.startsWith(".") &&
+    path.relative(root, path.resolve(path.dirname(file), s)).startsWith("..");
+  const other =
+    s.startsWith("@lifeboard/plugin-") &&
+    s !== `@lifeboard/plugin-${id}` &&
+    !s.startsWith(`@lifeboard/plugin-${id}/`);
+  return (
+    s.startsWith("@lifeboard/shell") || s.startsWith("@/") || other || escapes
+  );
+};
+
+describe("the import checker itself", () => {
+  const root = path.join(web, "plugins", "dummy");
+  const file = path.join(root, "src", "x.ts");
+  it.each([
+    "../../../shell/src/plugin",
+    "../../other/src/Page",
+    "@/x",
+    "@lifeboard/shell",
+    "@lifeboard/shell/src/plugin",
+    "@lifeboard/plugin-other",
+    "@lifeboard/plugin-other/src/x",
+  ])("refuses %s", (s) => {
+    expect(escapesPlugin(s, "dummy", root, file)).toBe(true);
+  });
+  it.each([
+    "./Page",
+    "../src/Page",
+    "@lifeboard/plugin-dummy",
+    "@lifeboard/plugin-dummy/src/x",
+    "@lifeboard/api-client",
+    "react",
+  ])("allows %s", (s) => {
+    expect(escapesPlugin(s, "dummy", root, file)).toBe(false);
+  });
+});
+
 describe("plugins never import the shell or each other", () => {
   // Known gaps: require() and computed dynamic import(expr) are not seen.
   const spec = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
@@ -45,21 +90,7 @@ describe("plugins never import the shell or each other", () => {
       for (const file of files(path.join(root, "src"))) {
         if (!/\.tsx?$/.test(file)) continue;
         for (const [, s] of read(file).matchAll(spec)) {
-          const escapes =
-            s.startsWith(".") &&
-            path
-              .relative(root, path.resolve(path.dirname(file), s))
-              .startsWith("..");
-          const other =
-            s.startsWith("@lifeboard/plugin-") &&
-            s !== `@lifeboard/plugin-${id}` &&
-            !s.startsWith(`@lifeboard/plugin-${id}/`);
-          if (
-            s.startsWith("@lifeboard/shell") ||
-            s.startsWith("@/") ||
-            other ||
-            escapes
-          ) {
+          if (escapesPlugin(s, id, root, file)) {
             bad.push(`${path.relative(web, file)} imports ${s}`);
           }
         }

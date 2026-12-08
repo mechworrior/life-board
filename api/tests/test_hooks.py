@@ -90,7 +90,11 @@ def test_configured_hook_command_runs_and_decides(
     assert result.returncode == code, (command, result.stderr)
 
 
-DENY_VOLUME_LOSS = [
+DENY = [
+    "Read(/.env)",
+    "Read(/deploy/docker/.env.dev-secrets)",
+    "Read(/data/**)",
+    "Read(//var/lib/docker/volumes/**)",
     "Bash(docker compose*down*-v*)",
     "Bash(docker compose*down*--volumes*)",
     "Bash(docker-compose*down*-v*)",
@@ -103,7 +107,7 @@ DENY_VOLUME_LOSS = [
 ASK = ["Bash(git push*)", "Bash(docker compose*)", "Bash(docker-compose*)"]
 
 
-def test_settings_keep_the_volume_destroying_rules() -> None:
+def test_settings_keep_the_deny_and_ask_rules() -> None:
     perms = json.loads((ROOT / ".claude" / "settings.json").read_text())["permissions"]
-    assert [d for d in perms["deny"] if d.startswith("Bash(")] == DENY_VOLUME_LOSS
+    assert perms["deny"] == DENY
     assert perms["ask"] == ASK

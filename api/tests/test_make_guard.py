@@ -622,7 +622,14 @@ needs_sh = pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX 
 
 def _inherited_env() -> dict[str, str]:
     """The caller's env minus what would change make's project or flags (a test sets its own)."""
-    drop = {"COMPOSE_PROJECT_NAME", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES"}
+    drop = {
+        "COMPOSE_PROJECT_NAME",
+        "MAKEFLAGS",
+        "MFLAGS",
+        "MAKEOVERRIDES",
+        "CONFIRM_LIVE",
+        "GUARD_PY",
+    }
     return {k: v for k, v in os.environ.items() if k not in drop}
 
 
@@ -894,6 +901,43 @@ def test_make_stubbed_compose_needs_scratch_pin(
 
 
 @needs_make
+def test_make_confirm_live_only_from_the_command_line(tree: dict[str, Path], mpinned: Make) -> None:
+    """An exported CONFIRM_LIVE=1 must not silently unguard later up/down/logs."""
+    _runs(mpinned(tree["copy"], "down", None, "CONFIRM_LIVE=1"))
+    _assert_refused(mpinned(tree["copy"], "down", None, env={"CONFIRM_LIVE": "1"}), "pinned in")
+
+
+def _dry_run(tmp_path: Path, target: str) -> str:
+    """`make -n <target>` in the repo root with a scratch HOME (no guarded target is reachable)."""
+    env = {**_inherited_env(), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    result = subprocess.run(
+        [MAKE or "make", "-n", target], cwd=ROOT, capture_output=True, text=True, env=env
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+@needs_make
+def test_make_check_runs_every_gate(tmp_path: Path) -> None:
+    out = _dry_run(tmp_path, "check")
+    steps = [
+        ln
+        for ln in out.splitlines()
+        if re.match(r"(\S*/)?make (lint|test|api-client-check|build|e2e)$", ln)
+    ]
+    gates = ["lint", "test", "api-client-check", "build", "e2e"]
+    assert [ln.rsplit(" ", 1)[1] for ln in steps] == gates
+    assert "@lifeboard/e2e test" in out
+
+
+@needs_make
+def test_make_lint_api_checks_scripts(tmp_path: Path) -> None:
+    out = _dry_run(tmp_path, "lint-api")
+    assert "ruff format --check . ../scripts" in out
+    assert "ruff check . ../scripts" in out
+
+
+@needs_make
 @posix_only
 def test_make_case_different_checkout_refuses(tree: dict[str, Path], mpinned: Make) -> None:
     """B1: a checkout at `.../Main` is not the pinned `.../main`."""
@@ -965,6 +1009,8 @@ def _bare_env(tmp: Path) -> dict[str, str]:
         "COMPOSE",
         "LIVE_PIN",
         "LIVE_LABELS_FROM",
+        "CONFIRM_LIVE",
+        "GUARD_PY",
     }
     env = {k: v for k, v in os.environ.items() if k not in drop}
     return {**env, "PATH": str(bin_dir)}
