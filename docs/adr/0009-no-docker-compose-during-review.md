@@ -15,7 +15,7 @@
 ## Decision
 - `scripts/live_guard.py` fails closed. `make up`, `make down` and `make logs` for project `lifeboard` (the guard lowercases and strips the name, and refuses one with whitespace or a leading `-`; compose itself rejects uppercase and other characters) run only from the directory in the pin file `~/.config/lifeboard/live-dir`, only if no container's `com.docker.compose.project.working_dir` label (read-only `docker ps`) names another directory, and only if docker is reachable. No pin, another directory, or an unreachable docker: refuse.
 - Only `make pin-live CONFIRM_LIVE=1` writes the pin; `up` never does. Tony pins once after merge, from the main checkout in any shell, then runs `make up`.
-- `CONFIRM_LIVE=1` overrides a refusal. `pin-live` still refuses while the stack runs from elsewhere, even with `CONFIRM_LIVE=1`. `COMPOSE_PROJECT_NAME=<other>` isolates a run into a different project.
+- `CONFIRM_LIVE=1` overrides a refusal, but only as a make argument (`make up CONFIRM_LIVE=1`); an exported or prefixed value is ignored. `pin-live` still refuses while the stack runs from elsewhere, even with `CONFIRM_LIVE=1`. `COMPOSE_PROJECT_NAME=<other>` isolates a run into a different project.
 - A stubbed `COMPOSE` without a scratch `LIVE_PIN` is refused, so tests never touch the real pin. The test hooks (`LIVE_PIN`, `LIVE_LABELS_FROM`) work only with a stubbed `COMPOSE` that starts with `echo`; the real compose with a test hook is refused. A passing stubbed `make up` writes the gitignored deploy/docker/.env.dev-secrets. Tests stub the container lookup with `LIVE_LABELS_FROM=<stub file>` (or `UNREACHABLE`). `GUARD_PY` picks the interpreter (default `python` on Windows, `python3` elsewhere).
 - Reviewer and agent briefs forbid `make up/down/logs/pin-live` and any docker compose, except stubbed guard tests that pass all three stub arguments (`COMPOSE`, `LIVE_PIN`, `LIVE_LABELS_FROM`) as make arguments. Never `make -n`/`-t` on `up` against a real pin.
 - Verify with `make e2e` (temp `DATA_DIR`, own `E2E_PORT`) and `make dev` only with ports the brief gives, never against the live stack.
@@ -24,5 +24,5 @@
 - Prose rule only: the incident happened under a brief that did not mention it (review-loop note).
 
 ## Consequences
-- The owner runs `make pin-live CONFIRM_LIVE=1` once, and sets `CONFIRM_LIVE=1` deliberately when a refusal is wrong.
+- The owner runs `make pin-live CONFIRM_LIVE=1` once, and passes `CONFIRM_LIVE=1` as a make argument deliberately when a refusal is wrong.
 - `.claude/` changes are routed to the owner by `.github/CODEOWNERS`, which is advisory (no branch protection on this plan; the real gate is CI and Tony's merge; decided by Tony, 2026-11-07); a `Makefile` change goes through a normal reviewed PR.

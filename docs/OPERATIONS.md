@@ -53,10 +53,12 @@ the live data in its volumes, even when no containers exist. The guard,
 run only from the directory named in the pin file `~/.config/lifeboard/live-dir`, and only
 when no `lifeboard` container's `com.docker.compose.project.working_dir` label names another
 directory. With no pin, a pin naming another directory (a worktree, a `cp -r` copy, a nested
-copy), disagreeing labels, or docker unreachable, they refuse unless you set
-`CONFIRM_LIVE=1`. The guard refuses the same way from Git Bash, PowerShell or cmd.exe, and if
+copy), disagreeing labels, or docker unreachable, they refuse unless you pass
+`CONFIRM_LIVE=1` as a make argument (`make up CONFIRM_LIVE=1`; an exported or prefixed value
+is ignored). The guard refuses the same way from Git Bash, PowerShell or cmd.exe, and if
 Python is missing or the script fails, make stops. (`make up` also needs a POSIX `sh` on PATH:
-without one it stops on a syntax error.) It runs `python` on Windows and `python3` elsewhere; set `GUARD_PY=<interpreter>` to change that. After merging this guard, pin the
+without one it stops on a syntax error.) It runs `python` on Windows and `python3` elsewhere;
+set `GUARD_PY=<interpreter>` to change that. After merging this guard, pin the
 main checkout once: `make pin-live CONFIRM_LIVE=1` from it (it refuses while containers run
 from another directory or docker is unreachable, even confirmed). Only `pin-live` writes the
 pin; `up`, `down` and `logs` never do. A `COMPOSE_PROJECT_NAME` that lowercases to

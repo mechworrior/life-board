@@ -13,8 +13,12 @@ Run `make check` FIRST and before every push; report its real output, not a summ
 make check        # definition of done: lint, test, api-client-check, build, e2e (CI runs the same)
 make install      # api (uv sync) + web (pnpm install)
 make dev          # API :8000 + Vite :5173; open http://localhost:5173 (passkeys bind to that origin)
-make test         # pytest + pnpm test (unit only); test-api / test-web for one side
-make lint         # ruff, biome, tsc; lint-api / lint-web for one side
+make test         # pytest + pnpm test (unit only)
+make test-api     # pytest only
+make test-web     # pnpm test only
+make lint         # ruff, biome, tsc
+make lint-api     # ruff only
+make lint-web     # biome + tsc only
 make e2e          # Playwright (Chromium) on :8300 against a temp DATA_DIR
 make api-client   # regenerate web/api-client from the OpenAPI schema
 make migrate      # alembic upgrade head against $DATA_DIR/lifeboard.db
@@ -79,7 +83,7 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 <!-- failure: autogenerate dropped FTS tables and their shadow tables (commits cf6389c, 5745d5f) -->
 8. With a new migration, after reviewing it: set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision, then `make release-migrations`.
 <!-- failure: without the bump the app refuses to start and the migration and architecture tests fail; released.txt must list every migration -->
-9. Run `make check`. It passes only once the regenerated `web/api-client` is committed (`api-client-check`
+9. Run `make check`. It passes only once the regenerated `web/api-client` is committed (`make api-client-check`
    diffs git). An uncommitted `web/pnpm-lock.yaml` is caught by CI's frozen install, not by `make check`.
 
 ## Safety
@@ -95,6 +99,7 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 - Ask Tony before adding a dependency beyond the stack, changing the plugin contract, or touching secrets, auth or hosting.
 <!-- source: Tony's standing rule (docs/ROADMAP.md escalation) -->
 - Never hand-edit `web/api-client/openapi.json` or `web/api-client/src/schema.d.ts`; run `make api-client`. A hook blocks edits and CI fails when stale.
+<!-- source: CLAUDE.md "API types" rule; the generated files are overwritten by `make api-client` -->
 - Fix the class, not the input: when reviews keep finding new bad inputs of one kind, fix it structurally and add the case to a regression corpus (`api/tests/test_no_5xx.py`, ADR 0011). Hardening stop rule: ADR 0012 (accepted).
 <!-- failure: secret validation took ~8 fix commits and PUBLIC_URL ~7, with no stopping rule -->
 

@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -10,17 +11,17 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _tracked_files() -> list[str] | None:
+def _tracked_files(root: Path = ROOT) -> list[str] | None:
     """Tracked files (posix, repo-relative), or None when version control cannot say."""
     try:
         top = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
-            cwd=ROOT, capture_output=True, text=True, check=True,
+            cwd=root, capture_output=True, text=True, check=True,
         )  # fmt: skip
-        if Path(top.stdout.strip()).resolve() != ROOT:
+        if Path(top.stdout.strip()).resolve() != root.resolve():
             return None
         done = subprocess.run(
-            ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+            ["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -52,6 +53,7 @@ CLAUDE_MDS = _find("CLAUDE.md")
 DOCS = [
     *_find("AGENTS.md"),
     "README.md",
+    "web/api-client/README.md",
     "docs/ROADMAP.md",
     "docs/OPERATIONS.md",
     "docs/WORKFLOW.md",
@@ -104,6 +106,7 @@ _ARG_OPTS = {
 }  # fmt: skip
 _NUM_OPTS = {"-j", "-l", "--jobs", "--load-average"}
 _ASSIGN_RE = re.compile(r"\w+=")
+_WRAPPERS = {"env", "time"}  # may stand before `make` in a command
 _LINE_START_RE = re.compile(r"\$|[-*]|\d+\.")
 # A word that ends the target chain of a command that starts with `make` ("make sure ...").
 PROSE = {
@@ -126,7 +129,12 @@ def _command_targets(command: str, *, line: bool = False) -> list[str]:
         i += 1
         if tok in _OPS:
             at_start = True
-        elif not at_start or _ASSIGN_RE.match(tok) or (line and _LINE_START_RE.fullmatch(tok)):
+        elif (
+            not at_start
+            or _ASSIGN_RE.match(tok)
+            or tok in _WRAPPERS
+            or (line and _LINE_START_RE.fullmatch(tok))
+        ):
             continue
         elif tok != "make":
             at_start = False
@@ -287,6 +295,8 @@ def test_markdown_links_resolve(doc: str) -> None:
     ("text", "expected"),
     [
         ("`UV=x make e2ex`", {"e2ex"}),
+        ("`env UV=x make chekx`", {"chekx"}),
+        ("```\ntime make chekx\n```", {"chekx"}),
         ('`UV="python -m uv" make test-api`', {"test-api"}),
         ("`make test e2ex`", {"test", "e2ex"}),
         ("`make up/down/zzz`", {"up", "down", "zzz"}),
@@ -351,6 +361,32 @@ def test_named_make_targets_exist(doc: str) -> None:
     named = _named_targets(_text(doc))
     missing = sorted(named - _make_targets() - SNAPSHOT_ALLOW.get(doc, set()))
     assert not missing, f"{doc} names make targets not in the Makefile: {missing}"
+
+
+def _agents_without_claude(files: list[str]) -> list[str]:
+    """Each AGENTS.md needs a sibling CLAUDE.md, which Claude Code reads instead."""
+    have = set(files)
+    return [
+        f for f in files if f.rsplit("/", 1)[-1] == "AGENTS.md" and f[:-9] + "CLAUDE.md" not in have
+    ]
+
+
+def test_every_agents_md_has_a_claude_md() -> None:
+    assert not _agents_without_claude(_find("AGENTS.md") + _find("CLAUDE.md"))
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("with_claude", [False, True])
+def test_tracked_agents_md_without_claude_md_is_found(tmp_path: Path, with_claude: bool) -> None:
+    (tmp_path / "deploy").mkdir()
+    names = ["AGENTS.md", "CLAUDE.md", "deploy/AGENTS.md"]
+    for name in names + (["deploy/CLAUDE.md"] if with_claude else []):
+        (tmp_path / name).write_text("@AGENTS.md\n")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    files = _tracked_files(tmp_path)
+    assert files is not None
+    assert _agents_without_claude(files) == ([] if with_claude else ["deploy/AGENTS.md"])
 
 
 @pytest.mark.parametrize("claude_md", CLAUDE_MDS)

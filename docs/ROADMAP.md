@@ -105,7 +105,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Design:** the plan's "Library plugin design (M3)" section.
 - **Needs:** M1 for registration and all web work. The backend slice doesn't need it and is in progress on `m3-library-api`.
 - **Done when:** an item added on the phone shows up on the desktop, and search finds it.
-- **Before merge:** resolve the conflict in `api/tests/test_migrations.py` (around line 398) by taking #5's `{SCHEMA_HEAD}` form (M3 already sets `SCHEMA_HEAD` to `1bf00b6d6409`), then run `make release-migrations` for `1bf00b6d6409`. Until then M3 fails `test_every_migration_file_is_listed_in_released_txt`; that is intended.
+- **Before merge:** resolve the conflict in `api/tests/test_migrations.py` (around line 398) by taking #6's `{SCHEMA_HEAD}` form (M3 already sets `SCHEMA_HEAD` to `1bf00b6d6409`), then run `make release-migrations` for `1bf00b6d6409`. Until then M3 fails `test_every_migration_file_is_listed_in_released_txt`; that is intended.
 
 ### M4 — Offline queue + sync
 - **Goal:** logging works with no signal.
