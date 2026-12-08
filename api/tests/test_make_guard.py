@@ -430,6 +430,12 @@ def test_pin_refuses_while_stack_runs_elsewhere(g: Guard) -> None:
     assert not g.pin.exists()
 
 
+def test_pin_creates_missing_parent_dirs(g: Guard) -> None:
+    g.pin = g.tmp / "no" / "such" / "live-dir"
+    _ok(g.run("pin", g.main, None, "--confirm", "1"))
+    assert g.pin_is(g.main)
+
+
 def test_pin_refuses_when_docker_unreachable(g: Guard) -> None:
     result = g.run("pin", g.main, UNREACHABLE, "--confirm", "1")
     _assert_refused(result, "is docker running")
@@ -493,6 +499,9 @@ def test_stub_with_explicit_default_pin_path_refuses(tmp_path: Path, cmd: str) -
 def test_refusal_hint_is_owner_only(pinned: Guard) -> None:
     result = pinned.run("check down", pinned.copy)
     assert "Owner only" in result.stderr
+    assert "`make <target> CONFIRM_LIVE=1` (a make argument; an exported value is ignored)" in (
+        result.stderr
+    )
     assert "Agents: stop and report this refusal" in result.stderr
 
 
@@ -802,10 +811,21 @@ def test_make_pin_live_refuses_while_stack_runs_elsewhere(
 
 
 @needs_make
-def test_make_other_project_is_isolated(tree: dict[str, Path], make: Make) -> None:
-    result = make(tree["copy"], "down", UNREACHABLE, "COMPOSE_PROJECT_NAME=lbtest")
+@needs_sh
+@posix_only
+@pytest.mark.parametrize("target", TARGETS)
+def test_make_other_project_is_isolated(
+    tree: dict[str, Path], make: Make, tmp_path: Path, target: str
+) -> None:
+    """The project name reaches both the guard and compose, for every guarded target."""
+    spy, seen = tmp_path / "spy-python", tmp_path / "guard-args.txt"
+    spy.write_text(f'#!/bin/sh\necho "$@" >> "{seen}"\nexec "{sys.executable}" "$@"\n')
+    spy.chmod(0o755)
+    extra = ("COMPOSE_PROJECT_NAME=lbtest", f"GUARD_PY={spy}")
+    result = make(tree["copy"], target, UNREACHABLE, *extra)
     _runs(result)
-    assert "STUB -p lbtest " in result.stdout
+    assert _stub_lines(result) == [COMPOSE_LINES[target].replace("-p lifeboard", "-p lbtest")]
+    assert f"check {target} --project=lbtest " in seen.read_text()
 
 
 @needs_make
@@ -928,6 +948,32 @@ def test_make_check_runs_every_gate(tmp_path: Path) -> None:
     gates = ["lint", "test", "api-client-check", "build", "e2e"]
     assert [ln.rsplit(" ", 1)[1] for ln in steps] == gates
     assert "@lifeboard/e2e test" in out
+
+
+@needs_make
+@posix_only
+@pytest.mark.parametrize("gate", ["lint", "test", "api-client-check", "build", "e2e"])
+def test_make_check_stops_at_the_first_failing_gate(tmp_path: Path, gate: str) -> None:
+    """MAKE is a recorder that fails on `gate`: `check` must exit non-zero and run no later gate."""
+    recorder, log = tmp_path / "recorder", tmp_path / "gates.txt"
+    recorder.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n[ "$*" = "{gate}" ] && exit 1\nexit 0\n')
+    recorder.chmod(0o755)
+    env = {**_inherited_env(), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    result = subprocess.run(
+        [MAKE or "make", "check", f"MAKE={recorder}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    gates = ["lint", "test", "api-client-check", "build", "e2e"]
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert log.read_text().split() == gates[: gates.index(gate) + 1]
+
+
+@needs_make
+def test_make_release_migrations_writes(tmp_path: Path) -> None:
+    assert "release.py line --write" in _dry_run(tmp_path, "release-migrations")
 
 
 @needs_make

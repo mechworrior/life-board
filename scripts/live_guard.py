@@ -27,8 +27,9 @@ DOCKER_PS = [
     '{{.Label "com.docker.compose.project.working_dir"}}',
 ]
 HINT = (
-    "Owner only: CONFIRM_LIVE=1 overrides, COMPOSE_PROJECT_NAME starts a separate unguarded "
-    "stack. Agents: stop and report this refusal."
+    "Owner only: `make <target> CONFIRM_LIVE=1` (a make argument; an exported value is ignored) "
+    "overrides, COMPOSE_PROJECT_NAME starts a separate unguarded stack. "
+    "Agents: stop and report this refusal."
 )
 PIN_ONCE = "Run `make pin-live CONFIRM_LIVE=1` from the live checkout once"
 # A test stub: `echo` and plain words, nothing a shell would act on (`&&`, `;`, `$(...)`, quotes).

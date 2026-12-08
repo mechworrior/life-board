@@ -314,6 +314,29 @@ def test_release_write_appends_exactly_the_new_row(
     assert released.read_bytes() == f"# header\n{old_row}\n{new_row}\n".encode()
 
 
+def test_release_write_adds_a_newline_before_the_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = _release()
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    new = versions / "20260102_def456_y.py"
+    new.write_bytes(b'revision = "def456"\n')
+    row = f"def456 {hashlib.sha256(new.read_bytes()).hexdigest()}  {new.name}"
+    released = tmp_path / "released.txt"
+    released.write_bytes(b"# header")  # no trailing newline
+    monkeypatch.setattr(release, "RELEASED", released)
+    monkeypatch.setattr(release, "VERSIONS", versions)
+    assert release.cmd_line(["--write"]) == 0
+    assert released.read_bytes() == f"# header\n{row}\n".encode()
+
+
+def test_release_main_usage_error_returns_2(capsys: pytest.CaptureFixture[str]) -> None:
+    release = _release()
+    assert release.main(["chek", "x"]) == 2
+    assert "release.py" in capsys.readouterr().out
+
+
 def test_release_check_refuses_an_unknown_ref() -> None:
     script = API_DIR / "migrations" / "release.py"
     result = subprocess.run(

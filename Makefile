@@ -20,7 +20,8 @@ COMPOSE_ARGS = -p "$(PROJECT)" $(if $(wildcard .env),--env-file .env )-f deploy/
 # containers). scripts/live_guard.py decides, as each recipe's first line, so it works from any
 # shell (cmd.exe too) and anything failing (python missing, a crash) stops make. It refuses
 # unless this dir is the one in the pin file and no container label disagrees;
-# CONFIRM_LIVE=1 on the command line overrides (an exported one is ignored). Only `make pin-live CONFIRM_LIVE=1` writes the pin.
+# CONFIRM_LIVE=1 on the command line overrides (an exported one is ignored; known limit: one
+# passed through an exported MAKEFLAGS/GNUMAKEFLAGS counts as command line). Only `make pin-live CONFIRM_LIVE=1` writes the pin.
 ifeq ($(OS),Windows_NT)
 GUARD_PY ?= python
 else
