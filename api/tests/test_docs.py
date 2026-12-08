@@ -1,4 +1,4 @@
-"""Doc freshness: paths and make targets named in the agent docs must exist."""
+"""Doc freshness: file paths, markdown links and make targets named in the docs must exist."""
 
 import os
 import re
@@ -86,74 +86,79 @@ SNAPSHOT_ALLOW = {
         "docs/plugins.md",
         "docs/runbook.md",
     },  # fmt: skip
-    "docs/research/agent-first/plan.md": {"docs/plugins/authoring.md", "new-plugin"},
+    "docs/research/agent-first/plan.md": {
+        "docs/plugins/authoring.md",
+        "new-plugin",
+        "api/lifeboard/plugins/dummy/router.py",  # example path; `<id>` is read as dummy
+    },
 }
-# One target, `a/b` for alternatives; not the left side of a `VAR=value` argument.
-_TARGET = r"(?![a-z][\w-]*=)[a-z][\w-]*(?:/[a-z][\w-]*)*"
-_CHAIN = rf"{_TARGET}(?:[ \t]+{_TARGET})*"
-_ENV = r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)[ \t]+)*"
-# make options before the target: `-n`, `-j2`, `-j 2`, `-C dir`, `--directory dir`.
-_OPTS = (
-    r"(?:(?:(?:-[CfIoW]|--(?:directory|file|makefile|include-dir|old-file|what-if))[ \t]+\S+"
-    r"|-j[ \t]+\d+|-{1,2}[A-Za-z][\w=./-]*)[ \t]+)*"
-)
-# `make` as a command: at the start of a line (after `$ ` or a list marker, env assignments
-# allowed) or after `&&`, `;`, `|` or `(`; in a backtick span; or in prose after "run", "never",
-# "no" or a colon (first target only; see WEAK_MAKE_RE). A PROSE word ("make sure ...",
-# "make e2e with ...") is not a target.
-FENCE_MAKE_RE = re.compile(
-    r"(?:^[ \t]*(?:(?:[-*]|\d+\.)[ \t]+)?(?:\$[ \t]+)?|(?:&&|;|\||\()[ \t]*)"
-    rf"{_ENV}make {_OPTS}({_CHAIN})",
-    re.M,
-)
-SPAN_MAKE_RE = re.compile(rf"`{_ENV}make {_OPTS}({_CHAIN})")
-RUN_MAKE_RE = re.compile(rf"\b(?:[Rr]uns?|[Rr]unning)\b[ \t]+{_ENV}make {_OPTS}({_TARGET})")
-# After "never", "no" or a colon "make" is often a verb ("Never make changes"): the word counts
-# only when it is a target or a near miss of one (see _near).
-WEAK_MAKE_RE = re.compile(rf"(?:\b(?:[Nn]ever|[Nn]o)\b|:)[ \t]+{_ENV}make {_OPTS}({_TARGET})")
+# Only backtick spans and fenced command lines are scanned for `make`; a target mentioned in
+# prose must be in backticks. A target is `a` or `a/b` (alternatives); `VAR=value` arguments and
+# options (`-n`, `-j2`, `-j 2`, `-C dir`) are skipped; `&&`, `||`, `;`, `|`, `(`, `)` end a command.
+_TARGET_RE = re.compile(r"[a-z][\w-]*(?:/[a-z][\w-]*)*")
+_TOKEN_RE = re.compile(r"(?:[^\s;|()&\"']|\"[^\"]*\"|'[^']*')+|&&|\|\||[;|()]")
+_OPS = {"&&", "||", ";", "|", "(", ")"}
+_ARG_OPTS = {
+    "-C", "-f", "-I", "-o", "-W", "--directory", "--file", "--makefile", "--include-dir",
+    "--old-file", "--what-if",
+}  # fmt: skip
+_NUM_OPTS = {"-j", "-l", "--jobs", "--load-average"}
+_ASSIGN_RE = re.compile(r"\w+=")
+_LINE_START_RE = re.compile(r"\$|[-*]|\d+\.")
+# A word that ends the target chain of a command that starts with `make` ("make sure ...").
 PROSE = {
     "a", "after", "again", "an", "and", "as", "at", "before", "but", "by", "for", "from", "if",
     "in", "instead", "is", "it", "no", "not", "of", "on", "once", "only", "or", "so", "sure",
     "that", "the", "them", "then", "this", "to", "twice", "unless", "until", "when", "which",
     "while", "with", "your",
 }  # fmt: skip
+_FENCE_RE = re.compile(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", re.M | re.S)
+_SPAN_RE = re.compile(r"`((?:[^`\n]|\n(?![ \t]*\n))+)`")
 
 
-def _lev(a: str, b: str) -> int:
-    row = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        prev, row[0] = row[0], i
-        for j, cb in enumerate(b, 1):
-            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
-    return row[-1]
-
-
-def _near(word: str, targets: set[str]) -> bool:
-    """A target, a target plus up to two characters, or a long word two edits from one."""
-    return any(
-        word == t
-        or (word.startswith(t) and len(word) - len(t) <= 2)
-        or (len(word) >= 5 and _lev(word, t) <= 2)
-        for t in targets
-    )
+def _command_targets(command: str, *, line: bool = False) -> list[str]:
+    """Target words of each `make` command in a span or fenced line (`line`: skip `$ `, `- `)."""
+    chains: list[str] = []
+    tokens = _TOKEN_RE.findall(command)
+    i, at_start = 0, True
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if tok in _OPS:
+            at_start = True
+        elif not at_start or _ASSIGN_RE.match(tok) or (line and _LINE_START_RE.fullmatch(tok)):
+            continue
+        elif tok != "make":
+            at_start = False
+        else:
+            at_start = False
+            while i < len(tokens) and tokens[i] not in _OPS:
+                tok = tokens[i]
+                if tok in _ARG_OPTS or (
+                    tok in _NUM_OPTS and i + 1 < len(tokens) and tokens[i + 1].isdecimal()
+                ):
+                    i += 1
+                elif tok.startswith("-") or _ASSIGN_RE.match(tok):
+                    pass
+                elif _TARGET_RE.fullmatch(tok) and tok not in PROSE:
+                    chains.append(tok)
+                else:
+                    break
+                i += 1
+    return chains
 
 
 def _named_targets(text: str) -> set[str]:
-    """Make targets named as commands in `text` (backticks, fences, `run make X` prose)."""
-    named: set[str] = set()
-    targets = _make_targets()
-    for word in WEAK_MAKE_RE.findall(text):
-        if word not in PROSE and any(_near(part, targets) for part in word.split("/")):
-            named |= set(word.split("/"))
-    fences = re.findall(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", text, re.M | re.S)
-    found = SPAN_MAKE_RE.findall(text) + RUN_MAKE_RE.findall(text)
-    found += [c for fence in fences for c in FENCE_MAKE_RE.findall(fence)]
-    for chain in found:
-        for word in chain.split():
-            if word in PROSE:
-                break
-            named |= set(word.split("/"))
-    return named
+    """Make targets named in backtick spans and in the lines of fenced blocks."""
+    body = re.sub(r"^[ \t]*```.*$", "", text, flags=re.M)
+    commands = [(span, False) for span in _SPAN_RE.findall(body)]
+    commands += [(ln, True) for fence in _FENCE_RE.findall(text) for ln in fence.splitlines()]
+    return {
+        part
+        for command, line in commands
+        for word in _command_targets(command, line=line)
+        for part in word.split("/")
+    }
 
 
 ROOT_FILE_RE = re.compile(r"^(?:Makefile|\.env\.example|[A-Z]+\.md)$")
@@ -164,8 +169,10 @@ def _text(doc: str) -> str:
 
 
 BARE_RE = re.compile(
+    r"Dockerfile|Caddyfile|"
     r"[\w.-]+\.(?:py|ts|tsx|js|mjs|json|jsonc|ya?ml|toml|md|txt|css|html|sh|lock|ini|cfg)"
 )
+PLACEHOLDER = ("<id>", "dummy")  # a plugin path with `<id>` is checked as the `dummy` plugin
 
 
 def _looks_like_path(token: str, bases: list[Path]) -> bool:
@@ -189,39 +196,55 @@ def _clean(raw: str) -> str:
 
 
 def _paths(doc: str) -> set[str]:
-    """Backticked path-like tokens, and the first token of each line of the Layout fence."""
+    """Backticked path-like tokens, plus in the Layout fence the first token of each line and
+    every file name in its description column (`<id>` read as `dummy`)."""
     text = _text(doc)
     bases = _bases(doc)
     out = set()
-    for raw in re.findall(r"`([^`\s]+)`", text):
-        if (path := _clean(raw)) and _looks_like_path(path, bases):
+
+    def add(raw: str) -> None:
+        if (path := _clean(raw.replace(*PLACEHOLDER))) and _looks_like_path(path, bases):
             out.add(path)
+
+    for raw in re.findall(r"`([^`\s]+)`", text):
+        add(raw)
     for fence in re.findall(r"^## Layout\n+```[^\n]*\n(.*?)^```", text, re.M | re.S):
         for line in fence.splitlines():
-            token = _clean(line.split()[0].split("<")[0]) if line.split() else ""
-            if token and _looks_like_path(token, bases):
-                out.add(token)
+            first, _, rest = line.strip().partition(" ")
+            add(first)
+            for word in rest.replace(",", " ").split():
+                if BARE_RE.fullmatch(word := word.strip(";()")):
+                    add(word)
     return out
 
 
 def _links(doc: str) -> set[str]:
-    """Every markdown link target that is not a URL or a bare anchor; relative to the doc."""
+    """Every markdown link target that is not a URL or a bare anchor (see _link_exists)."""
     targets = (t.split()[0] for t in re.findall(r"\]\(([^)\s][^)]*)\)", _text(doc)))
     local = [t for t in targets if "://" not in t and not t.startswith(("mailto:", "#"))]
     return {c for t in local if (c := _clean(t))}
 
 
 def _exists(base: Path, rel: str) -> bool:
-    """In version control when it is available (a gitignored file is absent in CI);
-    a directory counts when any tracked file is under it."""
+    """On disk and, when git can say, tracked (a gitignored file is absent in CI, a `mv` not yet
+    staged leaves the old name tracked); a directory needs a tracked file under it."""
     target = Path(os.path.normpath(base / rel))
+    if not target.exists():
+        return False
     if TRACKED is None:
-        return target.exists()
+        return True
     try:
         key = target.relative_to(ROOT).as_posix()
     except ValueError:
         return False
     return key in TRACKED_SET or any(f.startswith(key + "/") for f in TRACKED_SET)
+
+
+def _link_exists(doc_dir: Path, target: str) -> bool:
+    """A link starting with `/` is relative to the repo root (as on GitHub), else to the doc."""
+    if target.startswith("/"):
+        return _exists(ROOT, target.lstrip("/"))
+    return _exists(doc_dir, target)
 
 
 def _bases(doc: str) -> list[Path]:
@@ -234,8 +257,10 @@ def _bases(doc: str) -> list[Path]:
 
 
 def _resolves(bases: list[Path], path: str) -> bool:
-    """Exists under a base; a bare file name (no slash) may be tracked anywhere."""
-    return any(_exists(b, path) for b in bases) or ("/" not in path and bool(_find(path)))
+    """Exists under a base; a bare file name (no slash) may exist anywhere tracked."""
+    return any(_exists(b, path) for b in bases) or (
+        "/" not in path and any(_exists(ROOT, f) for f in _find(path))
+    )
 
 
 def _make_targets() -> set[str]:
@@ -254,42 +279,44 @@ def test_named_paths_exist(doc: str) -> None:
 @pytest.mark.parametrize("doc", DOCS)
 def test_markdown_links_resolve(doc: str) -> None:
     base = ROOT / Path(doc).parent
-    missing = [t for t in sorted(_links(doc)) if not _exists(base, t)]
+    missing = [t for t in sorted(_links(doc)) if not _link_exists(base, t)]
     assert not missing, f"{doc} links to files that do not exist: {missing}"
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("Run make e2ex with E2E_PORT=1", {"e2ex"}),
-        ("a note: make e2ex", {"e2ex"}),
         ("`UV=x make e2ex`", {"e2ex"}),
         ('`UV="python -m uv" make test-api`', {"test-api"}),
         ("`make test e2ex`", {"test", "e2ex"}),
-        ("Never run make up/down/zzz now", {"up", "down", "zzz"}),
+        ("`make up/down/zzz`", {"up", "down", "zzz"}),
         ("```\nmake test lint\n```", {"test", "lint"}),
         ("```\nmake sure the stack is up\n```", set()),
         ("```\n$ make sure\n```", set()),
-        ("Run make sure the stack is up", set()),
-        ("Make sure the stack is up", set()),
-        ("Run make e2e with E2E_PORT=8301", {"e2e"}),
         ('`make migration m="x tables"`', {"migration"}),
-        ("then make it a hook", set()),
-        ("Never make changes to the live stack", set()),
-        ("There is no make target for it", set()),
-        ("Note: make backups first", set()),
-        ("Note: make e2ex", {"e2ex"}),
         ("`make -n bogus`", {"bogus"}),
         ("`make -j2 bogus`", {"bogus"}),
         ("`make -j 2 bogus`", {"bogus"}),
         ("`make -C dir bogus`", {"bogus"}),
         ("`make --directory=x bogus`", {"bogus"}),
+        ("`make UV=x bogus`", {"bogus"}),
+        ("`make E2E_PORT=8323 bogus`", {"bogus"}),
+        ("`cd api && make bogus`", {"bogus"}),
+        ("`a; make b | make c`", {"b", "c"}),
         ("```\nmake -n bogus\n```", {"bogus"}),
+        ("```\nmake -l 2 bogus\n```", {"bogus"}),
         ("```\nmake -C dir -j2 bogus\n```", {"bogus"}),
-        ("Run make -n bogus", {"bogus"}),
+        ("```sh\n$ make bogus  # comment\n```", {"bogus"}),
+        ("Never make tests depend on the network.", set()),
+        ("No make builds", set()),
+        ("Note: make backups", set()),
+        ("Never make changes", set()),
+        ("Run make e2ex with E2E_PORT=1", set()),
+        ("Run `make e2ex` with E2E_PORT=1", {"e2ex"}),
+        ("Never run `make up` or `make down`.", {"up", "down"}),
     ],
 )
-def test_make_scanner(text: str, expected: set[str]) -> None:
+def test_make_scanner_reads_only_spans_and_fences(text: str, expected: set[str]) -> None:
     assert _named_targets(text) == expected
 
 
@@ -353,18 +380,55 @@ def test_agents_md_stays_short() -> None:
         ("- make logs", ["logs"]),
         ("1. make test", ["test"]),
         ("cd x && make lint", ["lint"]),
-        ("make a; make b", ["a", "b"]),
+        ("make x; make y", ["x", "y"]),
         ("x | make c", ["c"]),
         ("(make d)", ["d"]),
         ("E2E_PORT=1 make e2e", ["e2e"]),
         ("make up/down/logs", ["up/down/logs"]),
+        ("make e2e   # then make zzz", ["e2e"]),
         ("Then make sure you are on the head.", []),
         ("Reviewers make notes first.", []),
         ("to make upx work", []),
     ],
 )
-def test_fence_make_targets_are_commands_not_prose(line: str, targets: list[str]) -> None:
-    assert FENCE_MAKE_RE.findall(line) == targets
+def test_fenced_line_make_targets_are_commands_not_prose(line: str, targets: list[str]) -> None:
+    assert _command_targets(line, line=True) == targets
+
+
+@pytest.mark.parametrize(
+    ("token", "ok"),
+    [
+        ("Dockerfile", True),
+        ("Caddyfile", True),
+        ("Nofile", False),
+        ("deploy/docker/Caddyfile", False),
+    ],
+)
+def test_extensionless_names_are_bare_file_names(token: str, ok: bool) -> None:
+    assert bool(BARE_RE.fullmatch(token)) == ok
+
+
+def test_layout_description_names_are_checked() -> None:
+    doc = "AGENTS.md"
+    assert {"Dockerfile", "compose.yml", "Caddyfile"} <= _paths(doc)
+
+
+@pytest.mark.parametrize(
+    ("target", "ok"),
+    [
+        ("/Makefile", True),
+        ("/docs/ROADMAP.md", True),
+        ("/no/such/file.md", False),
+        ("ROADMAP.md", True),
+        ("Makefile", False),
+    ],
+)
+def test_link_starting_with_slash_resolves_from_the_repo_root(target: str, ok: bool) -> None:
+    assert _link_exists(ROOT / "docs", target) == ok
+
+
+def test_id_placeholder_paths_are_checked_as_dummy() -> None:
+    assert "web/plugins/dummy/src/Page.tsx" in _paths("web/plugins/README.md")
 
 
 @pytest.mark.skipif(TRACKED is None, reason="needs git")
@@ -376,3 +440,12 @@ def test_untracked_file_does_not_count_as_existing() -> None:
         assert not _exists(ROOT, probe.name)
     finally:
         probe.unlink()
+
+
+@pytest.mark.skipif(TRACKED is None, reason="needs version control")
+def test_tracked_but_missing_file_does_not_count_as_existing() -> None:
+    TRACKED_SET.add("docs/moved-away-probe.md")  # what an unstaged `mv` leaves in the index
+    try:
+        assert not _exists(ROOT, "docs/moved-away-probe.md")
+    finally:
+        TRACKED_SET.discard("docs/moved-away-probe.md")

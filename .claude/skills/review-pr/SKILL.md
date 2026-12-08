@@ -20,16 +20,16 @@ The coordinator runs this. The rules are in `docs/WORKFLOW.md` (adversarial revi
    You are read-only: no edits to tracked files, no commits or pushes. `make api-client-check`
    regenerating web/api-client in your worktree is expected; never commit it.
    No GitHub comments or reviews. Do not delete your worktree; report its path in your result.
-   Never run make up/down/logs/pin-live or docker compose (ADR 0009). Never touch lifeboard_* docker volumes.
-   Run make e2e with E2E_PORT=<8301 | 8302> (parallel runs both default to :8300).
-   No make dev unless this brief gives you ports.
-   The guard test is one command: make up COMPOSE="echo STUB" LIVE_PIN=<tmp>/pin LIVE_LABELS_FROM=<tmp>/labels
+   Never run `make up/down/logs/pin-live` or docker compose (ADR 0009). Never touch lifeboard_* docker volumes.
+   Run `make e2e` with E2E_PORT=<8301 | 8302> (parallel runs both default to :8300).
+   No `make dev` unless this brief gives you ports.
+   The guard test is one command: `make up COMPOSE="echo STUB" LIVE_PIN=<tmp>/pin LIVE_LABELS_FROM=<tmp>/labels`
    Create both scratch files first (an empty labels file means no containers; a missing one refuses
    with "is docker running?"). A passing stubbed up writes the gitignored deploy/docker/.env.dev-secrets.
    The scratch pin file must contain <worktree>/deploy/docker to test the passing path;
    an empty or other pin tests refusals.
-   Always pass all three as arguments to make, never as an env prefix (COMPOSE=... make up): older
-   Makefiles ignore the env form and real compose runs. Never make -n/-t on up against a real pin.
+   Always pass all three as arguments to make, never as an env prefix (`COMPOSE=... make up`): older
+   Makefiles ignore the env form and real compose runs. Never `make -n up` or `make -t up` against a real pin.
    Never the real pin path
    (~/.config/lifeboard/live-dir), never a PATH shim (the native `make` binary ignored a shim and real
    compose ran). `scripts/live_guard.py` also refuses a stubbed COMPOSE without a scratch LIVE_PIN.

@@ -18,7 +18,7 @@
    only the dependencies the plugin needs.
    Also set `id: "<id>"` in `web/plugins/<id>/src/index.ts` (the copy still says `dummy`, and
    a duplicate id is skipped with a warning); it must equal the folder name
-   and the server plugin id. Rename the dummy-specific route in `useHello.ts`
+   and the server plugin id. Rename the dummy-specific route in `web/plugins/<id>/src/useHello.ts`
    (`/api/dummy/...`) too, and the hard-coded "Dummy" heading in
    `web/plugins/<id>/src/Page.tsx`.
 3. Run `pnpm install` in `web/` to link the plugin's dependencies, and commit

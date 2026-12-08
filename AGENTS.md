@@ -68,7 +68,7 @@ Isolation, registration and response-model rules are enforced by `api/tests/test
 Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library (M3) will become the template (Phase 5).
 
 1. Copy `dummy` to `<id>` on both sides (web: without `node_modules`).
-2. Set the ids (`index.ts`, `package.json` name, plugin class) and the dummy-specific route and heading.
+2. Set the ids (`web/plugins/<id>/src/index.ts`, `web/plugins/<id>/package.json` name, plugin class) and the dummy-specific route and heading.
 3. Rename the copied response models (`DummyHello` -> `<Id>Hello`).
 <!-- failure: same-named models are silently renamed to module-qualified names in OpenAPI, renaming types in web/api-client -->
 4. Add one registry line each side: `api/lifeboard/core/registry.py`, `web/shell/src/registry.ts`.
