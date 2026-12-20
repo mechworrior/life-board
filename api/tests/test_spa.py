@@ -194,6 +194,10 @@ def test_hashed_assets_are_kept_and_everything_else_is_checked_again(pwa: TestCl
     for path, cache in expected.items():
         response = pwa.get(path, headers=BROWSER if "." not in path else {})
         assert response.headers.get_list("cache-control") == [cache], path
+    # A page in place of a missing asset must not be kept under the asset's name.
+    page = pwa.get("/assets/old-9f9f.js", headers=BROWSER)
+    if page.status_code == 200:
+        assert page.headers["cache-control"] == "no-cache"
 
 
 def test_worker_and_manifest_have_the_types_browsers_require(pwa: TestClient) -> None:

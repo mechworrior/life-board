@@ -7,12 +7,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlmodel import Session
 
 from lifeboard.core.db import get_engine
 from lifeboard.main import create_app
 from lifeboard.plugins.library import db
-from lifeboard.plugins.library.models import LibraryItemIn
+from lifeboard.plugins.library.models import LibraryItem, LibraryItemIn
 from lifeboard.plugins.library.ndl import retry_pending
 from lifeboard.plugins.library.routes import put_item
 from tests.clients import auth_client
@@ -96,6 +97,8 @@ def test_a_collection_syncs_too(client: TestClient) -> None:
         assert _sync(client, _op(body, kind="collections")) == [("applied", None)]
     listed = client.get("/api/library/collections").json()["collections"]
     assert [c["name"] for c in listed] == ["Manga"]
+    older = body | {"name": "Older", "updated_at": (T0 - timedelta(minutes=1)).isoformat()}
+    assert _sync(client, _op(older, kind="collections")) == [("kept", None)]
 
 
 @pytest.mark.parametrize(("queued", "direct"), [(5, 10), (10, 5)], ids=["older", "newer"])
@@ -133,10 +136,31 @@ def _after(item: dict[str, Any]) -> dict[str, Any]:
     return {"after": item["received_at"], "after_id": item["id"]}
 
 
+def test_a_microsecond_newer_wins(client: TestClient) -> None:
+    # What an edit of a waiting row relies on (docs/adr/0017).
+    id = str(uuid.uuid4())
+    first = _body() | {"updated_at": "2026-01-01T00:00:00.000Z", "title": "First"}
+    second = first | {"updated_at": "2026-01-01T00:00:00.000001Z", "title": "Second"}
+    assert _sync(client, _op(first, id)) == [("applied", None)]
+    assert _sync(client, _op(second, id)) == [("applied", None)]
+    assert _sync(client, _op(first, id)) == [("kept", None)]
+    assert client.get(f"/api/library/items/{id}").json()["title"] == "Second"
+
+
 @pytest.mark.parametrize("limit", [1, 2, 3, 100])
 def test_changes_pages_through_everything_once(client: TestClient, limit: int) -> None:
     ids = [str(uuid.uuid4()) for _ in range(5)]
     _sync(client, *[_op(_body(), id) for id in ids])
+    assert [i["id"] for i in _pull(client, limit)] == ids
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 100])
+def test_changes_pages_through_rows_with_one_received_at(client: TestClient, limit: int) -> None:
+    # Rows from before received_at was strictly increasing can share one.
+    ids = sorted(str(uuid.uuid4()) for _ in range(5))
+    _sync(client, *[_op(_body(), id) for id in ids])
+    with get_engine().begin() as connection:
+        connection.execute(update(LibraryItem).values(received_at=T0))
     assert [i["id"] for i in _pull(client, limit)] == ids
 
 

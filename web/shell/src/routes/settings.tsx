@@ -5,7 +5,7 @@ import {
 } from "@lifeboard/api-client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { endSession, logout } from "@/auth/session";
+import { checkSession, endSession, logout } from "@/auth/session";
 import { Button } from "@/components/ui/button";
 
 const confirmLoss = (n: number) =>
@@ -22,7 +22,11 @@ function Settings() {
     mutationFn: () =>
       withSyncLock(async () => {
         const unsent = (await listQueue().catch(() => [])).length;
-        if (unsent > 0 && !confirmLoss(unsent)) return false;
+        if (unsent > 0) {
+          // Don't ask about a loss when the sign-out can't go through anyway.
+          await checkSession();
+          if (!confirmLoss(unsent)) return false;
+        }
         await logout();
         await clearOfflineData().catch(() => {}); // no IndexedDB: nothing to clear
         return true;

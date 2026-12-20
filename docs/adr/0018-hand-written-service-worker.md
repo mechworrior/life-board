@@ -21,5 +21,6 @@
 - Waiting for all tabs to close before updating: an installed app may never close.
 
 ## Consequences
+- The first open after a deploy can be blank if the connection dies right after the page itself has loaded: that page names new files this device does not have yet. Opening it again without a connection shows the saved version.
 - Every device downloads the whole app at install, about 1.5 MB, most of it the barcode reader.
 - A broken worker is replaced by the next deploy, because browsers always revalidate `sw.js`. To remove the worker for good, ship a `sw.js` that unregisters itself; deleting the file leaves the old one running.

@@ -11,12 +11,24 @@ export const secondaryBtn =
   "rounded-md border px-4 py-2 text-sm disabled:opacity-50";
 
 export function UnsentChip({ item }: { item: LocalItem }) {
-  if (!item.unsent) return null;
+  if (!item.unsent || item.unsent === "sending") return null;
   return (
     <span className="inline-flex rounded-full border border-amber-500 px-2 py-0.5 text-xs">
       {item.unsent === "waiting" ? "Waiting to send" : "Not saved"}
     </span>
   );
+}
+
+// Nothing else renders an open page again, so the age keeps its own clock.
+const TICK_MS = 30_000;
+
+function Ago({ iso }: { iso: string }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return timeAgo(iso);
 }
 
 // Where an offline answer comes from, or nothing for the server's.
@@ -25,9 +37,13 @@ export function CopyNote({ offline }: { offline?: { copiedAt?: string } }) {
   return (
     <p className="text-sm">
       Offline answer from the copy on this device,{" "}
-      {offline.copiedAt
-        ? `last updated ${timeAgo(offline.copiedAt)}.`
-        : "which is incomplete."}
+      {offline.copiedAt ? (
+        <>
+          last updated <Ago iso={offline.copiedAt} />.
+        </>
+      ) : (
+        "which is incomplete."
+      )}
     </p>
   );
 }

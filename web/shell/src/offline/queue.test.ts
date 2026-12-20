@@ -5,7 +5,9 @@ import {
   clearOfflineData,
   copyCursor,
   discardQueued,
+  editQueued,
   enqueue,
+  isHeld,
   isUnreachable,
   listQueue,
   QUEUE_EVENT,
@@ -16,6 +18,7 @@ import {
   sendQueue,
   UNAUTHORIZED_EVENT,
   updateCopy,
+  waitForServer,
   withSyncLock,
 } from "@lifeboard/api-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -62,6 +65,39 @@ const queued = async () => (await listQueue()).map((e) => e.id);
 
 beforeEach(() => clearOfflineData());
 afterEach(() => vi.restoreAllMocks());
+
+it("after a request that timed out the next ones wait less, for a while", async () => {
+  let now = Date.now() + 3_600_000; // long after any failure of an earlier test
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const waits = () => {
+    waitForServer(8_000);
+    return timeout.mock.lastCall?.[0];
+  };
+  await enqueue(write("a"));
+  // Refused at once: waiting costs nothing, so nothing changes.
+  server(offline);
+  await sendQueue();
+  expect(waits()).toBe(8_000);
+  server(() => {
+    throw new DOMException("", "TimeoutError");
+  });
+  await sendQueue();
+  expect(waits()).toBe(2_000);
+  // A slow server keeps failing the short wait. That must not prolong it.
+  for (let i = 0; i < 8; i++) {
+    now += 2_000;
+    await sendQueue();
+  }
+  expect(waits()).toBe(8_000);
+  // It starts again only with a failure well after that.
+  now += 60_000;
+  await sendQueue();
+  expect(waits()).toBe(2_000);
+  server(all("applied"));
+  await sendQueue();
+  expect(waits()).toBe(8_000);
+});
 
 it("keeps a write with its id and body, and sends it once", async () => {
   await enqueue(write("a"));
@@ -128,6 +164,46 @@ it("an edit made while its older version is being sent is not lost", async () =>
   expect(await sendQueue()).toBe("done");
   expect(sent.map((b) => b[0].body)).toEqual([at(0), at(5)]);
   expect(await listQueue()).toEqual([]);
+});
+
+it.each(["refused", "kept"])(
+  "an edit made while its older version is being %s leaves no ghost entry",
+  async (status) => {
+    await enqueue(write("a"));
+    const sent = server(async (operations, call) => {
+      if (call === 1) await enqueue(write("a", { body: at(5) }));
+      return operations.map(() => (call === 1 ? status : "applied"));
+    });
+    expect(await sendQueue()).toBe("done");
+    expect(sent.map((b) => b[0].body)).toEqual([at(0), at(5)]);
+    expect(await listQueue()).toEqual([]);
+  },
+);
+
+it("an edit in the queue stays older than any edit made on another device", async () => {
+  await enqueue(write("a"));
+  const times: string[] = [];
+  for (let i = 0; i < 2; i++)
+    await editQueued(write("a"), (entry, updated_at) => {
+      times.push(updated_at);
+      return { ...entry, body: { updated_at } };
+    });
+  // Another device moves updated_at by a millisecond at least.
+  expect(times).toEqual([
+    "2026-01-01T00:00:00.000001Z",
+    "2026-01-01T00:00:00.000002Z",
+  ]);
+  expect(await listQueue()).toMatchObject([{ body: { updated_at: times[1] } }]);
+});
+
+it("an entry that lost to a newer row is no base for an edit", async () => {
+  await enqueue(write("a"));
+  server(all("kept"));
+  await sendQueue();
+  const edit = vi.fn();
+  expect(await editQueued(write("a"), edit)).toBe(false);
+  expect(await editQueued(write("none"), edit)).toBe(false);
+  expect(edit).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -224,8 +300,99 @@ it("sendOrQueue: sends when it can, queues when the server can't be reached", as
   expect(await queued()).toEqual(["net", "slow", "proxy"]);
 });
 
-it("sendOrQueue: an answer from the server is never queued", async () => {
-  for (const status of [400, 401, 403, 422, 500]) {
+it("sendOrQueue: the write is on disk while it is being sent, but not sent twice or announced", async () => {
+  const seen: unknown[] = [];
+  const listen = (e: Event) => seen.push(e);
+  window.addEventListener(QUEUE_EVENT, listen);
+  const sent = server(all("applied"));
+  await sendOrQueue(write("a"), async () => {
+    const [entry] = await listQueue();
+    expect(entry).toMatchObject(write("a"));
+    expect(isHeld(entry)).toBe(true);
+    expect(await sendQueue()).toBe("retry"); // someone else's round leaves it alone
+  });
+  window.removeEventListener(QUEUE_EVENT, listen);
+  expect(sent).toEqual([]);
+  expect(seen).toEqual([]);
+  expect(await listQueue()).toEqual([]);
+});
+
+it("sendOrQueue: an entry left by an app that was closed is sent once its time is over", async () => {
+  void sendOrQueue(write("a"), () => new Promise(() => {}));
+  await vi.waitFor(async () => expect(await queued()).toEqual(["a"]));
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
+  const sent = server(all("applied"));
+  expect(await sendQueue()).toBe("done");
+  expect(ids(sent)).toEqual([["a"]]);
+});
+
+it("sendOrQueue: a clock set back does not hold an entry for longer", async () => {
+  void sendOrQueue(write("a"), () => new Promise(() => {}));
+  await vi.waitFor(async () => expect(await queued()).toEqual(["a"]));
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now - 3_600_000);
+  expect((await listQueue()).map(isHeld)).toEqual([false]);
+});
+
+it("sendOrQueue: no answer, but a sync sent it meanwhile: not a failed save", async () => {
+  server(all("applied"));
+  const saved = await sendOrQueue(write("a"), async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11_000);
+    expect(await sendQueue()).toBe("done");
+    clock.mockRestore();
+    return offline();
+  });
+  expect(saved).toEqual({ queued: true });
+  expect(await listQueue()).toEqual([]);
+});
+
+it("sendOrQueue: no answer, and signed out meanwhile: the save failed", async () => {
+  await expect(
+    sendOrQueue(write("a"), async () => {
+      await clearOfflineData();
+      return offline();
+    }),
+  ).rejects.toThrow("Failed to fetch");
+  expect(await listQueue()).toEqual([]);
+});
+
+it("sendOrQueue: other tabs hear when the entry is gone", async () => {
+  const otherTab = new BroadcastChannel(QUEUE_EVENT);
+  const heard = new Promise((resolve) => {
+    otherTab.onmessage = resolve;
+  });
+  await sendOrQueue(write("a"), async () => "ok");
+  await heard;
+  otherTab.close();
+});
+
+it("an entry that replaces another says so: the server may never have had it", async () => {
+  await enqueue(write("a"));
+  expect((await listQueue())[0].edited).toBeUndefined();
+  await enqueue(write("a", { body: at(1) }));
+  expect((await listQueue())[0].edited).toBe(true);
+  // Also after the server refused it and the user tries again.
+  server(all("refused"));
+  await sendQueue();
+  const [{ seq }] = await listQueue();
+  await retryQueued(seq);
+  const [entry] = await listQueue();
+  expect(entry.error).toBeUndefined();
+  expect(entry.edited).toBe(true);
+});
+
+it("sendOrQueue: a 401 keeps the write for after the sign-in", async () => {
+  const error = Object.assign(new Error(), { status: 401 });
+  expect(await sendOrQueue(write("a"), () => Promise.reject(error))).toEqual({
+    queued: true,
+  });
+  expect((await listQueue()).map(isHeld)).toEqual([false]);
+});
+
+it("sendOrQueue: any other answer from the server is never queued", async () => {
+  for (const status of [400, 403, 422, 500]) {
     const error = Object.assign(new Error(), { status });
     expect(isUnreachable(error)).toBe(false);
     await expect(
@@ -347,5 +514,27 @@ it("the end of a session forgets the copies, signing out forgets everything", as
   await updateCopy("library/items", page);
   await clearOfflineData();
   expect(await readCopy("library/items")).toEqual({ rows: [] });
+  expect(await listQueue()).toEqual([]);
+});
+
+// Last: the second tab's copy of the module keeps listening.
+it("sendOrQueue: no answer, and signed out in another tab meanwhile: the save failed", async () => {
+  vi.resetModules();
+  const otherTab = await import("@lifeboard/api-client");
+  expect(otherTab.clearOfflineData).not.toBe(clearOfflineData);
+  let events = 0;
+  const count = () => {
+    events++;
+  };
+  window.addEventListener(QUEUE_EVENT, count);
+  await expect(
+    sendOrQueue(write("a"), async () => {
+      await otherTab.clearOfflineData();
+      // Its own, and this tab's on hearing of it.
+      await vi.waitFor(() => expect(events).toBe(2));
+      return offline();
+    }),
+  ).rejects.toThrow("Failed to fetch");
+  window.removeEventListener(QUEUE_EVENT, count);
   expect(await listQueue()).toEqual([]);
 });

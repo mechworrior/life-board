@@ -24,27 +24,38 @@ export const meQueryOptions = queryOptions({
   // A 401 resolves to null, so only real failures (5xx, network) retry.
   retry: 3,
   networkMode: "always", // offline: open with the remembered session, don't wait
-  queryFn: async (): Promise<Session | null> => {
-    const last = remembered<Me>(ME);
-    const known =
-      last && Date.parse(last.expiresAt) > Date.now() ? last : undefined;
-    try {
-      const { data, response } = await api.GET("/api/auth/me", {
-        signal: known && AbortSignal.timeout(OPEN_OFFLINE_MS),
-      });
-      if (response.status === 401) {
-        forgetAll();
-        return null;
-      }
-      if (!data) throw new Error(`session check failed (${response.status})`);
-      remember(ME, data);
-      return data;
-    } catch (error) {
-      if (known) return { ...known, offline: true };
-      throw error;
-    }
-  },
+  queryFn: () => askSession(OPEN_OFFLINE_MS),
 });
+
+// The same question while the app is open offline, where nobody waits for the answer: as patient
+// as sending the queue, which a slow server would otherwise never get.
+export const recheckSessionOptions = {
+  ...meQueryOptions,
+  retry: 0,
+  staleTime: 0,
+  queryFn: () => askSession(20_000),
+};
+
+async function askSession(patience: number): Promise<Session | null> {
+  const last = remembered<Me>(ME);
+  const known =
+    last && Date.parse(last.expiresAt) > Date.now() ? last : undefined;
+  try {
+    const { data, response } = await api.GET("/api/auth/me", {
+      signal: known && AbortSignal.timeout(patience),
+    });
+    if (response.status === 401) {
+      forgetAll();
+      return null;
+    }
+    if (!data) throw new Error(`session check failed (${response.status})`);
+    remember(ME, data);
+    return data;
+  } catch (error) {
+    if (known) return { ...known, offline: true };
+    throw error;
+  }
+}
 
 // Signed in per the cached session. Never fetches: the route guards do.
 export function useSignedIn() {
@@ -149,6 +160,15 @@ export function useRegister() {
     // ensureQueryData in the route guard ignores staleness, so set, not invalidate.
     onSuccess: (me) => signedIn(queryClient, me),
   });
+}
+
+// Throws unless the server can take a sign-out. It also takes one of a session that is over.
+export async function checkSession() {
+  const { response } = await api.GET("/api/auth/me", {
+    signal: AbortSignal.timeout(OPEN_OFFLINE_MS),
+  });
+  if (!response.ok && response.status !== 401)
+    throw new Error(`session check failed (${response.status})`);
 }
 
 // Throws on a network error or non-2xx so the caller keeps the session.
