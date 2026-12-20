@@ -4,6 +4,7 @@ rclone is replaced by tests/fake_rclone.py. CI's `backup` job runs the real imag
 against a MinIO server, with the app running.
 """
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -225,6 +226,14 @@ def test_an_upload_that_does_not_read_back_is_removed(
     assert "backup failed" in caplog.text
 
 
+def test_an_upload_that_is_not_listed_does_not_count(
+    store: Path, db: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(backup.Bucket, "names", lambda _self: [])
+    assert backup.main(["backup"]) == 1
+    assert "not listed" in caplog.text
+
+
 @pytest.mark.parametrize("broken", ["secret", "bucket", "rclone"])
 def test_a_failed_upload_is_loud_and_leaks_no_secret(
     store: Path,
@@ -294,6 +303,9 @@ def test_without_keys_aws_credentials_come_from_the_machine(
         ({"BACKUP_S3_BUCKET": "bucket/folder"}, "BACKUP_S3_BUCKET"),
         ({"BACKUP_KEEP": "many"}, "BACKUP_KEEP"),
         ({"BACKUP_KEEP": "-1"}, "BACKUP_KEEP"),
+        ({"BACKUP_KEEP": "100000"}, "BACKUP_KEEP"),
+        # As compose passes unset variables: opted in (the container runs), but left blank.
+        (dict.fromkeys(backup.SETTINGS, ""), "not set up"),
     ],
 )
 @pytest.mark.parametrize("command", ["backup", "run"])
@@ -308,6 +320,7 @@ def test_a_half_filled_setup_is_refused_by_name(
 ) -> None:
     for name, value in change.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setattr(backup, "sleep", Clock(datetime(2026, 1, 1, tzinfo=UTC), naps=0).sleep)
     assert backup.main([command]) == 2
     assert named in caplog.text
     assert not (store / "calls.jsonl").exists()
@@ -361,6 +374,19 @@ def test_prune_touches_only_its_own_objects(
     assert (store / "bucket" / own).exists()
 
 
+def test_prune_does_not_count_names_from_the_future(
+    store: Path, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else a few of them take the places of the newest real backups."""
+    monkeypatch.setenv("BACKUP_KEEP", "2")
+    future = [_put(store, datetime(y, 1, 1, tzinfo=UTC)) for y in (2100, 2101)]
+    old = [_put(store, datetime(2020, 1, d, tzinfo=UTC)) for d in (1, 2)]
+    assert backup.main(["backup"]) == 0
+    names = {p.name for p in _objects(store)}
+    assert names >= {*future, old[1]}
+    assert old[0] not in names
+
+
 def test_keep_zero_never_deletes(store: Path, db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BACKUP_KEEP", "0")
     _put(store, datetime(2020, 1, 1, tzinfo=UTC))
@@ -386,6 +412,8 @@ def test_a_refused_delete_is_reported_and_keeps_the_new_backup(
     _put(store, datetime(2020, 1, 1, tzinfo=UTC))
     assert backup.main(["backup"]) == 1
     assert "AccessDenied" in caplog.text
+    assert "the backup is stored, but deleting old ones failed" in caplog.text
+    assert "backup failed" not in caplog.text
     assert len(_objects(store)) == 2
 
 
@@ -466,16 +494,124 @@ def test_the_loop_retries_and_shows_a_failure_until_it_succeeds(
     assert hashlib.sha256(newest.read_bytes()).hexdigest() in newest.name
 
 
-def test_with_nothing_set_the_loop_idles(
+def test_the_loop_survives_a_clock_that_jumps_ahead(
+    store: Path, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Half an hour in, the clock is wrong for two minutes; every later night still counts."""
+    for ahead in (timedelta(days=7), timedelta(days=14 * 365)):
+        for path in _objects(store):
+            path.unlink()
+        clock = Clock(datetime(2026, 1, 1, 12, tzinfo=UTC), naps=4 * 24 * 60)
+        naps = iter(range(clock.naps))
+
+        def jump(clock: Clock = clock, naps: Iterator[int] = naps, by: timedelta = ahead) -> None:
+            nap = next(naps)
+            clock.time += by if nap == 30 else -by if nap == 32 else timedelta(0)
+
+        clock.on_sleep = jump
+        clock.run(monkeypatch)
+        taken = [backup.taken_at(p.name) for p in _objects(store)]
+        nights = [t.strftime("%d %H") for t in taken if t < clock.time]
+        assert nights == ["01 12", "01 18", "02 18", "03 18", "04 18"]
+        assert not backup.FAILED.exists()
+
+
+def _break_database(kind: str, db: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """Make the next snapshots fail; returns what repairs it."""
+    if kind == "missing":
+        away = db.with_name("away.db")
+        db.rename(away)
+        return lambda: away.rename(db)
+    if kind == "locked":
+        monkeypatch.setattr(backup, "LOCK_WAIT_S", 0.1)
+        holder = sqlite3.connect(db, check_same_thread=False)
+        holder.execute("PRAGMA journal_mode=DELETE")
+        holder.execute("BEGIN EXCLUSIVE")
+        return holder.close
+    real = backup.take_snapshot
+
+    def full(*_args: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(backup, "take_snapshot", full)
+    return lambda: monkeypatch.setattr(backup, "take_snapshot", real)
+
+
+@pytest.mark.parametrize("kind", ["missing", "locked", "full disk"])
+def test_a_database_in_trouble_fails_loudly_and_is_retried_in_ten_minutes(
+    store: Path,
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kind: str,
+) -> None:
+    repair = _break_database(kind, db, monkeypatch)
+    seen: list[tuple[str, bool]] = []
+
+    def watch() -> None:
+        seen.append((clock.time.strftime("%H:%M"), backup.FAILED.exists()))
+        if len(seen) == 3:
+            repair()
+
+    clock = Clock(datetime(2026, 1, 1, 20, tzinfo=UTC), 4, watch)
+    clock.run(monkeypatch)
+    assert seen == [("20:01", False), ("20:11", True), ("20:21", True), ("20:22", False)]
+    assert caplog.text.count("backup failed") == 2
+    assert len(_objects(store)) == 1
+
+
+def test_a_locked_database_is_an_error_and_not_a_hang(
     store: Path, db: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level("INFO")
-    for name in backup.SETTINGS:
-        monkeypatch.setenv(name, "")  # as compose passes unset variables
-    Clock(datetime(2026, 1, 1, 20, tzinfo=UTC), naps=100).run(monkeypatch)
-    assert "not set up" in caplog.text
-    assert not (store / "calls.jsonl").exists()
-    assert not backup.FAILED.exists()
+    repair = _break_database("locked", db, monkeypatch)
+    codes: list[int] = []
+    thread = threading.Thread(target=lambda: codes.append(backup.main(["backup"])), daemon=True)
+    thread.start()
+    thread.join(5)
+    hung = thread.is_alive()
+    repair()
+    thread.join()
+    assert not hung
+    assert codes == [1]
+    assert "locked" in caplog.text
+
+
+def test_the_loop_prunes_after_a_good_backup_only(
+    store: Path, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BACKUP_KEEP", "1")
+    old = _put(store, datetime(2020, 1, 1, tzinfo=UTC))
+    repair = _break_database("missing", db, monkeypatch)
+    left: list[bool] = []
+
+    def watch() -> None:
+        left.append((store / "bucket" / "lifeboard" / old).exists())
+        if len(left) == 3:
+            repair()
+
+    Clock(datetime(2026, 1, 1, 20, tzinfo=UTC), 4, watch).run(monkeypatch)
+    assert left == [True, True, True, False]
+    assert len(_objects(store)) == 1
+
+
+def test_a_refused_delete_stays_visible_until_it_works(
+    store: Path, db: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("BACKUP_KEEP", "1")
+    monkeypatch.setenv("FAKE_FAIL", "deletefile")
+    _put(store, datetime(2020, 1, 1, tzinfo=UTC))
+    marks: list[bool] = []
+
+    def watch() -> None:
+        marks.append(backup.FAILED.exists())
+        if len(marks) == 4:
+            monkeypatch.delenv("FAKE_FAIL")
+
+    Clock(datetime(2026, 1, 1, 20, tzinfo=UTC), 5, watch).run(monkeypatch)
+    assert marks == [False, True, True, True, False]
+    assert len(_objects(store)) == 1  # tonight's, uploaded once
+    assert "backup failed" not in caplog.text
+    assert caplog.text.count("the backup is stored, but deleting old ones failed") == 3
 
 
 # --- Restore. ---
@@ -520,7 +656,10 @@ def _refused(data_dir: Path, argv: list[str]) -> None:
     assert _leftovers(data_dir) == []
 
 
-@pytest.mark.parametrize("left", ["lifeboard.db", "lifeboard.db-wal"])
+SIDE_FILES = ["lifeboard.db-journal", "lifeboard.db-shm", "lifeboard.db-wal"]
+
+
+@pytest.mark.parametrize("left", ["lifeboard.db", *SIDE_FILES])
 def test_restore_needs_replace_when_any_database_file_exists(
     store: Path, db: Path, data_dir: Path, caplog: pytest.LogCaptureFixture, left: str
 ) -> None:
@@ -532,20 +671,93 @@ def test_restore_needs_replace_when_any_database_file_exists(
     assert "--replace" in caplog.text
 
 
-def test_an_unreadable_database_can_be_replaced_and_is_kept(
+def test_files_left_without_a_database_are_moved_away_too(
     store: Path, db: Path, data_dir: Path
 ) -> None:
+    """SQLite would apply a leftover -wal or -journal to the restored database."""
     assert backup.main(["backup"]) == 0
     for path in data_dir.glob("lifeboard.db*"):
         path.unlink()
-    db.write_bytes(b"not a database" * 1000)
-    db.with_name("lifeboard.db-wal").write_bytes(b"old wal")
+    for name in SIDE_FILES:
+        (data_dir / name).write_bytes(name.encode())
+    assert backup.main(["restore", "latest", "--replace"]) == 0
+    kept = _leftovers(data_dir)
+    assert [re.sub(r".*Z", "lifeboard.db", name) for name in kept] == SIDE_FILES
+    assert [(data_dir / name).read_bytes().decode() for name in kept] == SIDE_FILES
+    assert sorted(p.name for p in data_dir.glob("lifeboard.db*") if p.name not in kept) == [
+        "lifeboard.db"
+    ]
+    assert _rows(db) == ["first"]
+
+
+@pytest.mark.parametrize("content", [b"not a database" * 1000, b""])
+def test_an_unreadable_database_can_be_replaced_and_is_kept(
+    store: Path, db: Path, data_dir: Path, content: bytes
+) -> None:
+    """SQLite deletes the WAL of such a file, which may hold the only good rows."""
+    assert backup.main(["backup"]) == 0
+    with closing(sqlite3.connect(db)) as app:
+        app.execute("PRAGMA wal_autocheckpoint=0")
+        app.execute("INSERT INTO books VALUES ('in the wal')")
+        app.commit()
+        wal = db.with_name("lifeboard.db-wal").read_bytes()
+    for path in data_dir.glob("lifeboard.db*"):
+        path.unlink()
+    db.write_bytes(content)
+    db.with_name("lifeboard.db-wal").write_bytes(wal)
     assert backup.main(["restore", "latest", "--replace"]) == 0
     assert _rows(db) == ["first"]
-    kept = _leftovers(data_dir)
-    assert [re.sub(r".*Z", "", name) for name in kept] == ["", "-wal"]
-    assert (data_dir / kept[0]).read_bytes().startswith(b"not a database")
-    assert (data_dir / kept[1]).read_bytes() == b"old wal"
+    [main, kept_wal] = _leftovers(data_dir)
+    assert main + "-wal" == kept_wal
+    assert (data_dir / kept_wal).read_bytes() == wal
+
+
+def test_other_sqlite_errors_stop_a_restore(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Broken:
+        def execute(self, _sql: str) -> None:
+            exc = sqlite3.OperationalError("disk I/O error")
+            exc.sqlite_errorcode = sqlite3.SQLITE_IOERR
+            raise exc
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(backup.sqlite3, "connect", lambda *_args, **_kwargs: Broken())
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        backup.close_database(db, db.parent)
+
+
+def _restorable(store: Path, tmp_path: Path, taken: datetime, row: str) -> str:
+    path = tmp_path / "one.db"
+    path.unlink(missing_ok=True)
+    _write_db(path, [row])
+    with closing(sqlite3.connect(path)) as one:
+        one.execute("PRAGMA journal_mode=DELETE")
+    return _put(store, taken, path.read_bytes())
+
+
+def test_latest_is_the_newest_that_is_not_from_the_future(
+    store: Path, db: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = datetime.now(UTC)
+    _restorable(store, tmp_path, now - timedelta(days=2), "older")
+    # The clock of the machine that restores may be a little behind.
+    _restorable(store, tmp_path, now + timedelta(minutes=2), "newest")
+    wrong = _restorable(store, tmp_path, now + timedelta(days=1), "wrong clock")
+    assert backup.main(["restore", "latest", "--replace"]) == 0
+    assert _rows(db) == ["newest"]
+    assert wrong in caplog.text
+
+
+def test_a_backup_from_the_future_is_restored_only_by_name(
+    store: Path, db: Path, data_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    name = _restorable(store, tmp_path, datetime.now(UTC) + timedelta(days=1), "wrong clock")
+    _refused(data_dir, ["restore", "latest", "--replace"])
+    assert name in caplog.text
+    assert "by its name" in caplog.text
+    assert backup.main(["restore", name, "--replace"]) == 0
+    assert _rows(db) == ["wrong clock"]
 
 
 def test_a_stored_file_that_changed_is_refused(
@@ -634,8 +846,43 @@ def test_restore_refuses_while_the_app_answers(
 ) -> None:
     assert backup.main(["backup"]) == 0
     monkeypatch.setenv("BACKUP_APP_ADDR", f"127.0.0.1:{app_port}")
+    calls = (store / "calls.jsonl").read_bytes()
+    _refused(data_dir, ["restore", "latest", "--replace"])
+    assert (store / "calls.jsonl").read_bytes() == calls  # before any download
+    assert "running" in caplog.text
+
+
+@pytest.mark.parametrize("error", [ConnectionRefusedError, TimeoutError])
+def test_an_app_that_exists_but_does_not_answer_counts_as_running(
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: type[OSError],
+) -> None:
+    def silent(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    assert backup.main(["backup"]) == 0
+    monkeypatch.setenv("BACKUP_APP_ADDR", "app:8000")
+    monkeypatch.setattr(backup.socket, "create_connection", silent)
     _refused(data_dir, ["restore", "latest", "--replace"])
     assert "running" in caplog.text
+
+
+def test_an_app_that_starts_during_the_download_is_noticed(
+    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = iter([socket.gaierror(), ConnectionRefusedError()])
+
+    def starting(*_args: object, **_kwargs: object) -> None:
+        raise next(answers)
+
+    assert backup.main(["backup"]) == 0
+    monkeypatch.setenv("BACKUP_APP_ADDR", "app:8000")
+    monkeypatch.setattr(backup.socket, "create_connection", starting)
+    _refused(data_dir, ["restore", "latest", "--replace"])
 
 
 def test_restore_goes_on_when_the_app_has_no_address(
@@ -664,8 +911,13 @@ def test_restore_latest_with_no_backups(
     assert "no backups" in caplog.text
 
 
+@pytest.mark.parametrize("error", [PermissionError, KeyboardInterrupt])
 def test_a_failed_swap_puts_the_old_database_back(
-    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: type[BaseException],
 ) -> None:
     assert backup.main(["backup"]) == 0
     with closing(sqlite3.connect(db)) as app:
@@ -673,12 +925,39 @@ def test_a_failed_swap_puts_the_old_database_back(
         app.commit()
 
     def no(*_args: object) -> None:
-        raise PermissionError("no")
+        raise error
 
     monkeypatch.setattr(backup.os, "replace", no)
-    assert backup.main(["restore", "latest", "--replace"]) == 1
+    if error is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt):
+            backup.main(["restore", "latest", "--replace"])
+    else:
+        assert backup.main(["restore", "latest", "--replace"]) == 1
     assert _rows(db) == ["first", "newer"]
     assert _leftovers(data_dir) == []
+
+
+def test_a_kept_database_is_never_overwritten(
+    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two restores in one second would give both replaced files the same name."""
+    assert backup.main(["backup"]) == 0
+    now = datetime.now(UTC)
+    monkeypatch.setattr(backup, "utc_now", lambda: now)
+    kept = data_dir / f"lifeboard.db.before-restore-{now:%Y%m%dT%H%M%SZ}"
+    kept.write_bytes(b"from a moment ago")
+    assert backup.main(["restore", "latest", "--replace"]) == 1
+    assert kept.read_bytes() == b"from a moment ago"
+    assert _rows(db) == ["first"]
+
+
+def test_restore_clears_what_a_killed_restore_left(store: Path, db: Path, data_dir: Path) -> None:
+    assert backup.main(["backup"]) == 0
+    stale = data_dir / ".restore-abc"
+    stale.mkdir()
+    (stale / "download.db").write_bytes(b"half")
+    assert backup.main(["restore", "latest", "--replace"]) == 0
+    assert not stale.exists()
 
 
 def test_list_prints_names_oldest_first(

@@ -9,6 +9,6 @@ COPY scripts/backup.py api/migrations/released.txt /app/
 ENV DATA_DIR=/data HOME=/tmp PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER lifeboard
 # `docker ps` shows "unhealthy" from a failed nightly backup until the next good one.
-HEALTHCHECK --interval=60s --timeout=3s CMD ["test", "!", "-e", "/tmp/backup-failed"]
+HEALTHCHECK --interval=60s --timeout=3s --retries=1 CMD ["test", "!", "-e", "/tmp/backup-failed"]
 ENTRYPOINT ["python", "/app/backup.py"]
 CMD ["run"]

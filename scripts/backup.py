@@ -27,12 +27,14 @@ from time import sleep
 
 RCLONE = ["rclone"]
 REVISIONS = Path(__file__).with_name("released.txt")  # copied in from api/migrations
-FAILED = Path(tempfile.gettempdir()) / "backup-failed"  # the image's health check looks for it
+FAILED = Path("/tmp/backup-failed")  # the image's health check looks for it
 
 NIGHTLY = timedelta(hours=18)  # 18:00 UTC is 03:00 in Japan
 POLL_S = 60.0  # short naps and the wall clock: a computer that slept still notices the time
 RETRY_S = 600.0
 RCLONE_LIMIT_S = 3600
+LOCK_WAIT_S = 30.0
+CLOCK_SLACK = timedelta(minutes=5)  # between the machine that backed up and this one
 KEEP = 30
 
 # The first five say whether backups are set up at all.
@@ -53,6 +55,10 @@ log = logging.getLogger("backup")
 
 class BackupError(Exception):
     """Something failed or was refused; the message is for the operator."""
+
+
+class PruneError(BackupError):
+    """The backup itself succeeded, but old ones could not be deleted."""
 
 
 class SetupError(BackupError):
@@ -120,11 +126,11 @@ class Bucket:
         return sorted(name for name in listed if is_backup(name))
 
 
-def load_bucket() -> Bucket | None:
-    """The bucket from the environment, or None when nothing is set. Empty counts as unset."""
+def load_bucket() -> Bucket:
+    """The bucket from the environment. Empty counts as unset."""
     values = [os.environ.get(name, "").strip() for name in SETTINGS]
     if not any(values[:5]):
-        return None
+        raise SetupError("backups are not set up: no BACKUP_S3_* variable is set")
     endpoint, region, bucket, key_id, secret, prefix, keep = values
     if not bucket or "/" in bucket:
         raise SetupError("set BACKUP_S3_BUCKET to the name of the bucket, without a folder")
@@ -134,8 +140,8 @@ def load_bucket() -> Bucket | None:
         raise SetupError("set BACKUP_S3_ENDPOINT, or only BACKUP_S3_REGION for Amazon S3")
     if bool(key_id) != bool(secret) or (endpoint and not key_id):
         raise SetupError("set both BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY")
-    if not re.fullmatch(r"[0-9]{0,6}", keep):
-        raise SetupError("BACKUP_KEEP must be a whole number, 0 to never delete")
+    if not re.fullmatch(r"[0-9]{0,5}", keep):
+        raise SetupError("BACKUP_KEEP must be a whole number up to 99999, 0 to never delete")
     if endpoint.startswith("http://"):
         log.warning("BACKUP_S3_ENDPOINT is http: the data is not encrypted on the way")
     return Bucket(
@@ -169,6 +175,13 @@ def is_backup(name: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def split_by_clock(names: list[str]) -> tuple[list[str], list[str]]:
+    """The names up to now, and those from the future: made while some clock was wrong."""
+    limit = utc_now() + CLOCK_SLACK
+    past = [name for name in names if taken_at(name) <= limit]
+    return past, [name for name in names if name not in past]
 
 
 def file_hash(path: Path) -> str:
@@ -206,11 +219,18 @@ def take_snapshot(source: Path, target: Path) -> None:
     Read-only, so a missing database is an error and not a new empty file. The backup API copies
     in one read transaction, which writers don't wait for in WAL mode.
     """
+
+    def stop_if_locked(status: int, _remaining: int, _total: int) -> None:
+        # SQLite has waited LOCK_WAIT_S by now; `backup` would go on for ever.
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise BackupError("the database stayed locked by another program")
+
+    uri = f"{source.as_uri()}?mode=ro"
     with (
-        closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True, timeout=30)) as live,
+        closing(sqlite3.connect(uri, uri=True, timeout=LOCK_WAIT_S)) as live,
         closing(sqlite3.connect(target)) as copy,
     ):
-        live.backup(copy)
+        live.backup(copy, progress=stop_if_locked)
         copy.execute("PRAGMA journal_mode=DELETE")
 
 
@@ -246,40 +266,41 @@ def prune(bucket: Bucket) -> None:
     if not bucket.keep:
         return
     limit = utc_now() - timedelta(days=bucket.keep)
-    for name in bucket.names()[: -bucket.keep]:
-        if taken_at(name) < limit:
-            bucket.rclone("deletefile", bucket.path(name))
-            log.info("old backup deleted: %s", name)
+    try:
+        past, _ = split_by_clock(bucket.names())
+        for name in past[: -bucket.keep]:
+            if taken_at(name) < limit:
+                bucket.rclone("deletefile", bucket.path(name))
+                log.info("old backup deleted: %s", name)
+    except BackupError as exc:
+        raise PruneError(f"the backup is stored, but deleting old ones failed: {exc}") from None
 
 
-def run_nightly(bucket: Bucket | None, database: Path) -> None:
+def run_nightly(bucket: Bucket, database: Path) -> None:
     """Back up whenever the bucket has nothing since the last 18:00 UTC. Never returns."""
-    if bucket is None:
-        log.info("backups are not set up (no BACKUP_S3_* variable is set); nothing to do")
-    done = datetime.min.replace(tzinfo=UTC)
+    done = None
     unfinished = False  # the last try failed, and may have left a bad object with a new name
     nap = POLL_S  # first let the app create or upgrade the database
     while True:
         sleep(nap)
         nap = POLL_S
-        if bucket is None:
-            continue
         now = utc_now()
         due = now.replace(hour=0, minute=0, second=0, microsecond=0) + NIGHTLY
         if due > now:
             due -= timedelta(days=1)
-        if done >= due:
+        if done == due:  # not `>=`: a clock that was ahead for a while would stop all backups
             continue
         try:
             if unfinished or not any(due <= taken_at(n) <= now for n in bucket.names()):
                 unfinished = True
                 backup(bucket, database)
                 unfinished = False
-                prune(bucket)
+            prune(bucket)  # also when the backup was there already: the last prune may have failed
             done = due
             FAILED.unlink(missing_ok=True)
         except (BackupError, OSError, sqlite3.Error) as exc:
-            log.error("backup failed: %s; next try in %d minutes", exc, RETRY_S // 60)
+            what = exc if isinstance(exc, PruneError) else f"backup failed: {exc}"
+            log.error("%s; next try in %d minutes", what, RETRY_S // 60)
             FAILED.touch()
             nap = RETRY_S
 
@@ -303,9 +324,11 @@ def refuse_running_app() -> None:
 
 def close_database(database: Path, folder: Path) -> None:
     """Merge the WAL into the old database, which SQLite allows only if nothing has it open."""
-    wal, saved = database.with_name(database.name + "-wal"), folder / "old-wal"
-    if wal.exists():
-        shutil.copyfile(wal, saved)
+    sides = [database.with_name(database.name + suffix) for suffix in ("-wal", "-journal")]
+    for side in sides:
+        if side.exists():
+            shutil.copyfile(side, folder / side.name)
+    empty = database.stat().st_size == 0
     with closing(sqlite3.connect(database, timeout=0)) as db:
         try:
             db.execute("PRAGMA journal_mode=DELETE").fetchone()
@@ -317,24 +340,35 @@ def close_database(database: Path, folder: Path) -> None:
                 raise
             log.warning("the old database is unreadable (%s); keeping its files as they are", exc)
         else:
-            return
-    if saved.exists() and not wal.exists():  # SQLite deletes it on closing such a database
-        os.rename(saved, wal)
+            if not empty:
+                return
+    for side in sides:  # SQLite deletes them when it closes an unreadable or empty database
+        if (folder / side.name).exists() and not side.exists():
+            os.rename(folder / side.name, side)
 
 
 def restore(bucket: Bucket, database: Path, name: str, replace: bool) -> None:
-    files = [database.with_name(database.name + suffix) for suffix in ("", "-wal", "-shm")]
+    suffixes = ("", "-wal", "-shm", "-journal")
+    files = [database.with_name(database.name + suffix) for suffix in suffixes]
     if any(file.exists() for file in files) and not replace:
         raise BackupError(f"{database} exists; pass --replace to swap it (the old one is kept)")
     refuse_running_app()
     if name == "latest":
-        names = bucket.names()
+        names, future = split_by_clock(bucket.names())
+        if future:
+            log.warning("ignored, their time is in the future: %s", ", ".join(future))
         if not names:
-            raise BackupError(f"there are no backups in {bucket.name}/{bucket.prefix}")
+            raise BackupError(
+                "every backup's time is in the future; check the clock, or restore one by its name"
+                if future
+                else f"there are no backups in {bucket.name}/{bucket.prefix}"
+            )
         name = names[-1]
     if not is_backup(name):
         raise BackupError(f"{name!r} is not the name of a backup (see `list`)")
 
+    for stale in database.parent.glob(".restore-*"):  # a restore that was killed
+        shutil.rmtree(stale)
     # In the data folder, so that the swap is a rename.
     with tempfile.TemporaryDirectory(prefix=".restore-", dir=database.parent) as folder:
         download = Path(folder, "download.db")
@@ -365,12 +399,13 @@ def swap(files: list[Path], download: Path) -> None:
                 target = database.with_name(kept + file.name.removeprefix(database.name))
                 if target.exists():
                     raise BackupError(f"{target} already exists; try again")
-                file.rename(target)
                 moved.append((file, target))
+                file.rename(target)
         os.replace(download, database)
-    except (OSError, BackupError):
+    except BaseException:  # Ctrl-C too
         for file, target in reversed(moved):
-            target.rename(file)
+            if target.exists():
+                target.rename(file)
         raise
     if moved:
         log.info("the replaced database is kept as %s", kept)
@@ -398,8 +433,6 @@ def main(argv: list[str]) -> int:
         bucket = load_bucket()
         if args.command == "run":
             run_nightly(bucket, database)
-        if bucket is None:
-            raise SetupError("backups are not set up: no BACKUP_S3_* variable is set")
         work: dict[str, Callable[[], object]] = {
             "backup": lambda: (backup(bucket, database), prune(bucket)),
             "list": lambda: print("\n".join(bucket.names())),
@@ -409,6 +442,9 @@ def main(argv: list[str]) -> int:
     except SetupError as exc:
         log.error("%s", exc)
         return 2
+    except PruneError as exc:
+        log.error("%s", exc)
+        return 1
     except (BackupError, OSError, sqlite3.Error) as exc:
         log.error("%s failed: %s", args.command, exc)
         return 1

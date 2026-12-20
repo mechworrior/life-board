@@ -36,6 +36,26 @@ def test_backup_gets_its_settings_and_no_secret_of_the_app() -> None:
         assert environment[name] == f"${{{name}:-}}"
 
 
+def test_caddy_gets_nothing_from_the_env_file() -> None:
+    assert "env_file" not in SERVICES["caddy"]
+    assert set(SERVICES["caddy"]["environment"]) == {"PUBLIC_URL"}
+
+
+def test_backup_comes_back_after_a_reboot() -> None:
+    """`on-failure` would not: docker then restarts it only after an error, not after a boot."""
+    assert SERVICES["backup"]["restart"] == "unless-stopped"
+
+
+def test_the_health_check_looks_for_the_file_a_failure_leaves() -> None:
+    marker = re.search(
+        r'^FAILED = Path\("(.+)"\)', (ROOT / "scripts/backup.py").read_text("utf-8"), re.M
+    )
+    check = re.search(r'^HEALTHCHECK .*CMD \["test", "!", "-e", "(.+)"\]$', DOCKERFILE, re.M)
+    assert marker and check
+    assert marker.group(1) == check.group(1)
+    assert "--retries=1" in check.group(0)  # the file is a fact, not a flaky answer
+
+
 def test_the_app_never_sees_the_bucket_keys() -> None:
     environment = SERVICES["app"]["environment"]
     assert environment["BACKUP_S3_ACCESS_KEY_ID"] == ""
