@@ -1,0 +1,118 @@
+# Writing a plugin
+
+The golden path from nothing to a merged plugin, with Library as the worked example. The rules are in the [server README](../../api/lifeboard/plugins/README.md) and the [web README](../../web/plugins/README.md); this page says what to do, in order, and where to see it done.
+
+Library's server half is `api/lifeboard/plugins/library/`, its web half is `web/plugins/library/`. File names below are relative to those.
+
+## 1. Scaffold
+
+```sh
+make new-plugin id=food name="Food log"    # name is optional
+```
+
+It copies the dummy plugin on both sides, renames everything, adds the plugin to both registries and updates `web/pnpm-lock.yaml`. It refuses an id that would break something before it writes anything. If a later step fails, it says what it wrote and how to undo it.
+
+The result works at once: a route, a tile, a page and a quick action, all with example data. Replace them with your own, starting with the plugin's `description`.
+
+## 2. Tables
+
+Put the tables and the API models in `models.py` (Library: `LibraryItem`, `LibraryItemIn`, `LibraryItemOut`). Split `routes.py` and `summary.py` out of `__init__.py` when it grows; `LibraryPlugin` in `__init__.py` only ties them together.
+
+- Every `__tablename__` starts with `<id>_`, and every table is listed in the plugin's `tables`.
+- Prefix model names with the plugin's name too. Two models with one name get renamed in the generated client.
+- Store times with a type that refuses naive ones (`UTCDateTime`), and bound inputs to what SQLite can hold (`UtcDatetime`, `SqliteInt`).
+- Do not add foreign keys between synced rows: they may arrive in any order (`LibraryItemCollection`).
+
+Then migrate:
+
+1. `make migration m="<id> tables"`, and review the new file in `api/migrations/versions/`.
+2. Write virtual tables (FTS5) by hand. See `library_items_fts` in `20261103_1bf00b6d6409_library.py`.
+3. Set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to the new revision.
+4. `make release-migrations` adds the line to `api/migrations/released.txt`. Once that line is on main, the migration never changes again ([ADR 0008](../adr/0008-released-migrations-are-immutable.md)).
+
+## 3. Writes that are safe to send twice
+
+The phone may send a write again after losing the answer, and two devices may edit one row. `put_item` in `routes.py` handles both:
+
+- **The client makes the id.** It is a UUID (`crypto.randomUUID()`), so a repeated create hits the same row. There is no `POST`; create and edit are one `PUT /items/{item_id}`.
+- **Last write wins.** `_upsert_item` returns the stored row unchanged when the body's `updated_at` is not newer. The client compares the answer with what it sent (`useEditItem` in `api.ts`).
+- **`updated_at` is the client's clock, `received_at` the server's.** Filter "changed since" by `received_at` (`list_items`), or a late offline write is missed.
+- **Deletes are soft.** A delete is a `PUT` with `deleted_at` set. The row stays as a tombstone, so an older copy from another device cannot bring it back. Every list, summary and tool filters `deleted_at`.
+- **Read and write under one lock.** Wrap the whole read-then-write in `write_transaction` (`db.py`). It runs `BEGIN IMMEDIATE`, so nobody can write between your read and your write. Never `await` inside it.
+
+`write_transaction` lives in Library, and plugins never import each other. The second plugin that needs it moves it to `api/lifeboard/core/`.
+
+## 4. summary()
+
+`summary.py` feeds the tile, the badge, the attention list and the agent.
+
+- Return data, never HTML or UI text. Numbers must be finite.
+- It is read-only and has 5 seconds. Read your own tables; never call the network here.
+- Use the `range` you are given, not the current time. Ignore deleted rows.
+- An `AttentionItem` id is stable and unique, for example `library-lent-<item id>`. Use `action="quick"` with a `quick_action` id to open a sheet.
+
+The server README has the full rules (deadline, `busy`, number limits).
+
+## 5. Outside HTTP
+
+`ndl.py` is the example.
+
+- Give every client a timeout (`new_http_client`). Pass it in as a FastAPI dependency (`get_ndl_client`), so tests can replace it.
+- Hold no transaction across the call. `lookup` rolls back, fetches, then writes in `write_transaction`.
+- A failed call is an answer, not a 500: `lookup` returns `unavailable`. Saving never waits for it; `retry_job.py` fills the gaps later.
+- Cache the raw response, so a better parser can read it again.
+- **Tests never touch the network.** Record real responses in a `fixtures` folder next to the plugin's tests and serve them with `httpx.MockTransport` (`make_ndl_client` in `api/tests/library/conftest.py`). A guard in `api/tests/conftest.py` refuses any other connection.
+
+Ask Tony before adding a dependency or a service that needs a key.
+
+## 6. MCP tools
+
+`check_owned_tool` and `series_status_tool` in `matching.py` are the examples; `__init__.py` declares them. The rules are in the server README and [ADR 0014](../adr/0014-mcp-tool-contract.md).
+
+- Share the logic with the HTTP route (`check_owned_for_session`), so both give one answer.
+- Tools only read. Raise `ToolInputError` for a mistake the agent can fix, such as an invalid ISBN.
+- Write the description for the agent: what it answers, not how.
+
+## 7. Web
+
+`web/plugins/<id>/src/index.ts` declares everything the shell shows.
+
+- **Tile** gets the `summary`. Metrics are untyped JSON, so check them before use (`recentLabel` in `Tile.tsx`).
+- **Page** is the desktop page. **MobilePage** is the phone one; without it the phone shows `Page`.
+- **Quick actions** open a lazy `Sheet` from the phone's home screen, or from an attention item. The shell draws the frame and the title and refetches the summaries after a save; you draw the form.
+- **The phone tab bar** is fixed at the bottom at `z-40`, and the layout pads normal pages for it. A full-screen overlay needs `z-50` and bottom padding with `env(safe-area-inset-bottom)`, or the bar covers its buttons. See the `fixed inset-0` block in `MobilePage.tsx`.
+- **Data** goes through `@lifeboard/api-client` and TanStack Query, with query keys that start with the plugin id (`api.ts`). To use TanStack Query, add it to `package.json` at Library's version and run `pnpm install` in `web/`.
+- Give a save a timeout and `networkMode: "always"`, so it fails at once when offline instead of hanging (`useSaveItem`).
+
+Run `make api-client` after every change to a route or model. Add short type names to `web/api-client/src/index.ts` if you use them often.
+
+## 8. Tests
+
+| What | Library's example |
+|---|---|
+| Registered, protected, summary served | `api/tests/library/test_library_app.py` |
+| Migration matches the models | `api/tests/library/test_library_migration.py` |
+| Routes: repeat, older write, delete | `api/tests/library/test_library_routes.py` |
+| Two writers at once | `api/tests/library/test_library_concurrency.py` |
+| `summary()` with a fixed range | `api/tests/library/test_library_summary.py` |
+| Outside HTTP from fixtures, and when it fails | `api/tests/library/test_library_ndl.py` |
+| Tools, including bad input | `api/tests/library/test_library_matching.py` |
+| Pages and sheets with a fake API | `web/plugins/library/src/library.test.tsx` |
+| The main flow on phone and desktop | `web/e2e/tests/library.spec.ts` |
+
+The scaffold has no web tests. To add them, copy `vitest.config.ts`, the `test` script and the test dependencies from Library, then run `pnpm install` in `web/`. `api/tests/test_no_5xx.py` fuzzes your routes without any work from you.
+
+## Plugin definition of done
+
+On top of the [definition of done](../WORKFLOW.md) for every PR:
+
+- [ ] No example data is left: description, route, metrics, attention items, quick action, icon.
+- [ ] Every write is a `PUT` with a client-made UUID, last write wins, inside `write_transaction`. Tests cover a repeat, an older write and two writers.
+- [ ] Deletes are soft, and every list, summary and tool skips deleted rows.
+- [ ] Migration reviewed, `SCHEMA_HEAD` set, `released.txt` line added. One Alembic head.
+- [ ] `summary()` reads only its own tables, and its attention ids are stable.
+- [ ] Outside calls have timeouts, fail softly and are tested from recorded fixtures.
+- [ ] Tools are typed, read-only and have descriptions an agent can act on.
+- [ ] The page works on a phone: nothing under the tab bar, and a clear message when offline.
+- [ ] `make api-client` run; `web/api-client` and `web/pnpm-lock.yaml` committed.
+- [ ] `make check` passes on the committed tree.
