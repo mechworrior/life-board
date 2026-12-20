@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from pydantic.json_schema import JsonSchemaMode
 from sqlalchemy import MetaData
 
-from lifeboard.core.plugin import ServerPlugin
+from lifeboard.core.plugin import HasEntries, ServerPlugin
 from lifeboard.plugins import dummy, library
 
 PLUGINS: list[ServerPlugin] = [
@@ -69,6 +69,8 @@ def validate_plugins(plugins: list[ServerPlugin]) -> None:
                 raise PluginRegistryError(f"duplicate table name {name!r}")
             tables.add(name)
         _validate_tools(plugin)
+        if isinstance(plugin, HasEntries) and not inspect.iscoroutinefunction(plugin.entries):
+            raise PluginRegistryError(f"plugin {plugin.id!r} entries must be an async def method")
 
 
 def _validate_tools(plugin: ServerPlugin) -> None:

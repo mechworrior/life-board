@@ -2,7 +2,8 @@
 
 from sqlmodel import SQLModel
 
-from lifeboard.core.plugin import Ctx, DateRange, McpTool, Summary
+from lifeboard.core.plugin import Ctx, DateRange, EntriesPage, EntriesQuery, McpTool, Summary
+from lifeboard.plugins.library.entries import entries as list_entries
 from lifeboard.plugins.library.matching import (
     CheckOwnedArgs,
     CheckOwnedResult,
@@ -35,14 +36,22 @@ class LibraryPlugin:
     tools: list[McpTool] = [
         McpTool(
             name="library_check_owned",
-            description="Check whether a book is already owned, lent or on the wishlist.",
+            description="Does Tony already have this book? The verdict is one of: "
+            "owned; lent (his, but someone has it); "
+            "different_edition (he has the same book under another ISBN); "
+            "wishlist (wanted, not owned); "
+            "not_found (none of these; also a book he no longer has). "
+            "items are the books that matched: check they are the one asked about. "
+            "If lookup_unavailable is true, a not_found is not certain: ask again with the title.",
             input_model=CheckOwnedArgs,
             output_model=CheckOwnedResult,
             handler=check_owned_tool,
         ),
         McpTool(
             name="library_series_status",
-            description="List owned volumes of a series and the gaps below the highest.",
+            description="Which numbered volumes of a series Tony has, and the gaps below the "
+            "highest. A lent volume counts as owned; one only on the wishlist is a gap. "
+            "Later volumes may exist: it knows only his shelves.",
             input_model=SeriesStatusArgs,
             output_model=SeriesStatus,
             handler=series_status_tool,
@@ -51,6 +60,9 @@ class LibraryPlugin:
 
     async def summary(self, ctx: Ctx, range: DateRange) -> Summary:
         return await build_summary(ctx, range)
+
+    async def entries(self, ctx: Ctx, query: EntriesQuery) -> EntriesPage:
+        return await list_entries(ctx, query)
 
 
 plugin = LibraryPlugin()

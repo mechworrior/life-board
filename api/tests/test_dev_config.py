@@ -41,5 +41,12 @@ def test_dev_api_public_url_defaults_to_the_vite_origin() -> None:
     assert settings.origin == f"http://localhost:{port.group(1)}"
 
 
+def test_vite_proxies_the_api_and_mcp() -> None:
+    proxy = re.search(r"\bproxy:(.*?),\n\s*\),|\bproxy:\s*\{(.*?)\}", _vite_server(), re.DOTALL)
+    assert proxy
+    for path in ("/api", "/mcp"):
+        assert f'"{path}"' in proxy.group(0)
+
+
 def test_dev_runs_the_api_recipe() -> None:
     assert "dev-api" in _recipe("dev")
