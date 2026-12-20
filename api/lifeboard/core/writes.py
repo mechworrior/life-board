@@ -5,9 +5,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated
+from uuid import UUID
 
-from pydantic import AfterValidator, AwareDatetime, Field
-from sqlmodel import Session
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
+from sqlmodel import Session, SQLModel
 
 
 def _to_utc(value: datetime) -> datetime:
@@ -40,3 +41,28 @@ def write_transaction(session: Session) -> Iterator[None]:
     except BaseException:
         session.rollback()
         raise
+
+
+class RowBody(BaseModel):
+    """Base of a row's PUT body, which holds all of the row's fields."""
+
+    created_at: UtcDatetime
+    updated_at: UtcDatetime  # last write wins
+
+
+def put_row[Row: SQLModel](session: Session, model: type[Row], id: UUID, body: RowBody) -> Row:
+    """The idempotent upsert behind a `PUT /<rows>/{id}`, for a table whose columns are `id`,
+    `received_at` and the fields of `body`. Returns the row as it now is: the stored one when
+    `body` is not newer. An edit never moves `created_at`. Call it inside write_transaction.
+    """
+    row = session.get(model, str(id))
+    if row is None:
+        row = model(id=str(id), **body.model_dump())
+    elif body.updated_at <= row.updated_at:
+        return row
+    else:
+        row.sqlmodel_update(body.model_dump(exclude={"created_at"}))
+    row.received_at = datetime.now(UTC)
+    session.add(row)
+    session.flush()
+    return row
