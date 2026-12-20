@@ -9,6 +9,7 @@ from sqlmodel import Session, col, select
 
 from lifeboard.core.plugin import Ctx
 from lifeboard.plugins.library.models import (
+    BookFields,
     LibraryItem,
     LibraryItemOut,
     LibraryLookupCache,
@@ -304,6 +305,25 @@ def check_owned(
     return _NOT_FOUND
 
 
+def _same_book(item: LibraryItem, fields: BookFields) -> bool:
+    """Is this the book of a record without a volume? Unlike a typed title, the record's has to
+    be the item's title exactly, and what both know of subtitle and creators has to agree."""
+    meta = item.lookup_metadata or {}
+    titles = {_key(t) for t in (item.title, meta.get("title")) if t}
+    subtitle = effective(item, "subtitle")
+    creators = [c.name for c in fields.creators if normalize_name(c.name)]
+    return (
+        _key(fields.title or "") in titles
+        and not _series_index(item)
+        and (not subtitle or not fields.subtitle or _key(subtitle) == _key(fields.subtitle))
+        and (
+            not creators
+            or not _creator_entries(item)
+            or any(_matches_creator(item, name) for name in creators)
+        )
+    )
+
+
 def series_status(items: list[LibraryItem], series: str) -> SeriesStatus:
     """Which volumes of a series are held, which are missing below the highest."""
     ns = normalize_text(series)
@@ -350,6 +370,7 @@ def check_owned_for_session(
 ) -> CheckOwnedResult:
     """check_owned over the live items, taking series and volume from a cached lookup."""
     isbn13 = normalize_isbn(isbn) if isbn else None
+    record = None
     if isbn13 and series is None and volume is None:
         cached = session.get(LibraryLookupCache, isbn13)
         record = (
@@ -357,14 +378,22 @@ def check_owned_for_session(
         )
         if record:
             series, volume = record.fields.series, record.fields.series_index
-    return check_owned(
-        _live_items(session),
+    items = _live_items(session)
+    result = check_owned(
+        items,
         isbn=isbn,
         title=title,
         creator=creator,
         series=series,
         volume=volume,
     )
+    if result.verdict == "not_found" and record and not record.fields.series_index:
+        found = [i for i in _live(items) if _same_book(i, record.fields)]
+        if creator and normalize_name(creator):
+            found = [i for i in found if _matches_creator(i, creator)]
+        if found:
+            return _edition_verdict(found)
+    return result
 
 
 class CheckOwnedResponse(BaseModel):

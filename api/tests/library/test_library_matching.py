@@ -10,6 +10,7 @@ from lifeboard.plugins.library.matching import (
     CheckOwnedArgs,
     SeriesStatusArgs,
     check_owned,
+    check_owned_for_session,
     check_owned_tool,
     series_status,
     series_status_tool,
@@ -503,3 +504,59 @@ def test_number_glued_to_an_unknown_name_is_part_of_the_title() -> None:
 def test_whole_title_can_be_a_series_name_that_ends_in_a_number() -> None:
     items = [_item("a", title="撃墜", series="エリア88", series_index="5")]
     assert check_owned(items, title="エリア 88").verdict == "owned"
+
+
+def _record_xml(title: str, creator: str | None = None) -> str:
+    return (
+        '<rss xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" '
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><channel><item>'
+        f"<dc:title>{title}</dc:title>"
+        + (f"<dc:creator>{creator}</dc:creator>" if creator else "")
+        + f'<dc:identifier xsi:type="dcndl:ISBN">{EXPANSION}</dc:identifier>'
+        "</item></channel></rss>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("held", "record", "verdict"),
+    [
+        ({"title": "容疑者Xの献身"}, ("容疑者Xの献身",), "different_edition"),
+        ({"lookup_metadata": {"title": "容疑者Xの献身"}}, ("容疑者Xの献身",), "different_edition"),
+        ({"title": "容疑者Xの献身", "status": "lent"}, ("容疑者Xの献身",), "different_edition"),
+        ({"title": "容疑者Xの献身", "status": "wishlist"}, ("容疑者Xの献身",), "wishlist"),
+        ({"title": "容疑者Xの献身", "status": "gone"}, ("容疑者Xの献身",), "not_found"),
+        ({"title": "容疑者Xの献身 解説"}, ("容疑者Xの献身",), "not_found"),
+        ({"title": "容疑者X"}, ("容疑者Xの献身",), "not_found"),
+        ({"title": "短編集", "author": "東野圭吾"}, ("短編集", "東野, 圭吾"), "different_edition"),
+        ({"title": "短編集", "author": "東野圭吾"}, ("短編集", "別の人"), "not_found"),
+        ({"title": "短編集", "author": "東野圭吾"}, ("短編集",), "different_edition"),
+        ({"title": "短編集"}, ("短編集", "東野, 圭吾"), "different_edition"),
+        ({"title": "短編集", "subtitle": "春"}, ("短編集 : 春",), "different_edition"),
+        ({"title": "短編集", "subtitle": "春"}, ("短編集 : 秋",), "not_found"),
+        # A book named like a series is not one of its volumes.
+        (
+            {"title": "進撃の巨人", "series": "進撃の巨人", "series_index": "3"},
+            ("進撃の巨人",),
+            "not_found",
+        ),
+        ({"title": "進撃の巨人 3"}, ("進撃の巨人",), "not_found"),
+    ],
+)
+def test_another_edition_of_a_book_without_a_volume(library_session, held, record, verdict) -> None:
+    held = dict(held)
+    author = held.pop("author", None)
+    creators = [{"name": author}] if author else []
+    library_session.add(_item("h", **held, creators=creators, isbn13=REGULAR))
+    library_session.add(
+        LibraryLookupCache(
+            isbn13=EXPANSION,
+            source="ndl",
+            status="found",
+            raw=_record_xml(*record),
+            fetched_at=NOW,
+        )
+    )
+    library_session.commit()
+    result = check_owned_for_session(library_session, isbn=EXPANSION)
+    assert (result.verdict, result.matches) == (verdict, [] if verdict == "not_found" else ["h"])
