@@ -279,6 +279,85 @@ for (const [state, how] of [
     await context.close();
   });
 
+for (const state of ["waiting", "kept"])
+  test(`an offline edit that lost is named on the Sync screen after a later edit online (${state})`, async ({
+    browser,
+  }) => {
+    const { context, page } = await visited(browser, proxy.url);
+    const title = `Offline Note ${state}`;
+    const edit = async (label: string, value: string, saved: RegExp) => {
+      await page.goto("/apps/library");
+      await page.getByRole("button", { name: new RegExp(title) }).tap();
+      await page.getByLabel(label).fill(value);
+      await page.getByRole("button", { name: "Save" }).tap();
+      await expect(page.getByRole("status").getByText(saved)).toBeVisible();
+    };
+    proxy.rules = { "/api/library/items/": "lost", "/api/sync": "down" };
+    await addBook(page, title, "Saved on this device");
+    await editElsewhere(context, title, { location: "Shelf 9" });
+
+    proxy.rules = { "": "down" };
+    await edit("Notes", "typed in the shop", /Saved on this device/);
+    proxy.rules = state === "kept" ? {} : { "/api/sync": "down" };
+    if (state === "kept") {
+      await page.goto("/sync");
+      await expect(page.getByText(/newer change/)).toBeVisible();
+    }
+    await edit("Lent to", "Bob", /^Saved$/);
+
+    proxy.rules = {};
+    await page.goto("/sync");
+    await expect(page.getByText(title)).toBeVisible();
+    await expect(page.getByText(/newer change/)).toBeVisible();
+    expect(await onServer(context, title)).toMatchObject({
+      location: "Shelf 9",
+      lent_to: "Bob",
+    });
+    await context.close();
+  });
+
+test("after an outage, a server that takes 3 s to answer is not taken for a dead one", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const { context, page } = await visited(browser, proxy.url);
+  const title = "Slow Iota";
+  proxy.rules = { "/api": "down" };
+  await page.goto("/apps/library");
+  await expect(page.getByText(/Offline answer/)).toBeVisible();
+  // On the server, but not in this device's copy.
+  const response = await context.request.put(
+    `${BASE_URL}/api/library/items/${crypto.randomUUID()}`,
+    {
+      data: {
+        kind: "book",
+        status: "owned",
+        title,
+        creators: [],
+        attrs: {},
+        collection_ids: [],
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      headers: { "X-Lifeboard-CSRF": "1" },
+    },
+  );
+  expect(response.ok()).toBe(true);
+
+  // No request but the list's own gets through, so nothing else shows that the server is back.
+  proxy.delay = 3_000;
+  proxy.rules = {
+    "/api/auth": "down",
+    "/api/sync": "down",
+    "/api/library/changes": "down",
+  };
+  await expect(page.getByRole("button", { name: title })).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByText(/Offline answer/)).toBeHidden();
+  await context.close();
+});
+
 test("a server that takes requests and never answers: the app opens, the list answers, the book is sent later", async ({
   browser,
 }) => {

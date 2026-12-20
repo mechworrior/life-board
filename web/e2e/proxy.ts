@@ -12,6 +12,8 @@ export interface ServerProxy {
    * down: no connection; hang: the connection opens and nothing more happens; lost: the server acts on it but the answer never arrives;
    * a number: that status, without asking the server. */
   rules: Record<string, Rule>;
+  /** Milliseconds before a request to /api is passed on. */
+  delay: number;
   /** Serve a rebuilt app: every asset has a new name and the old names are gone. */
   updated: boolean;
   /** The path of every request that reached the server. */
@@ -23,7 +25,7 @@ const NAMES = /-([\w-]{8})\.(js|css|wasm)\b/g;
 const NEW_NAMES = /-([\w-]{8})v2\.(js|css|wasm)$/;
 
 export async function startProxy(): Promise<ServerProxy> {
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     let path = req.url ?? "/";
     const key = Object.keys(proxy.rules).find((prefix) =>
       path.startsWith(prefix),
@@ -41,6 +43,8 @@ export async function startProxy(): Promise<ServerProxy> {
       delete req.headers["if-none-match"];
       delete req.headers["if-modified-since"];
     }
+    if (proxy.delay && path.startsWith("/api/"))
+      await new Promise((done) => setTimeout(done, proxy.delay));
     proxy.forwarded.push(path);
     const onward = http.request(
       {
@@ -76,6 +80,7 @@ export async function startProxy(): Promise<ServerProxy> {
   const proxy: ServerProxy = {
     url: `http://localhost:${(server.address() as AddressInfo).port}`,
     rules: {},
+    delay: 0,
     updated: false,
     forwarded: [],
     close: () =>
