@@ -48,9 +48,9 @@ web/shell/                 Vite + React app, plugin.ts contract, registry.ts
 web/plugins/<id>/          one folder per plugin
 web/api-client/            generated, never hand-edited
 web/e2e/                   Playwright
-deploy/docker/             Dockerfile, compose.yml, Caddyfile
+deploy/docker/             Dockerfile, compose.yml, Caddyfile, backup.Dockerfile (opt-in `backup` service, ADR 0020)
 docs/                      ROADMAP, OPERATIONS, WORKFLOW, plugins/, adr/
-scripts/                   new_plugin.py (scaffold), live_guard.py (live-stack guard)
+scripts/                   new_plugin.py (scaffold), live_guard.py (live-stack guard), backup.py (snapshots, restore)
 .claude/                   settings.json (deny rules, hooks), agents/, skills/
 ```
 
