@@ -76,15 +76,16 @@ def _files(root: Path) -> dict[str, bytes]:
 
 
 class Runner:
-    """Runs the ruff steps and records the pnpm ones; `fail` names a step that exits 1."""
+    """Runs the ruff steps and records the pnpm ones; `fail` names a step that raises `error`."""
 
-    def __init__(self, fail: str = "") -> None:
+    def __init__(self, fail: str = "", error: BaseException | None = None) -> None:
         self.fail = fail
+        self.error = error
         self.pnpm: list[tuple[list[str], str]] = []
 
     def __call__(self, command: list[str], cwd: Path) -> None:
         if self.fail and self.fail in command:
-            raise subprocess.CalledProcessError(1, command)
+            raise self.error or subprocess.CalledProcessError(1, command)
         if command[0] == "pnpm":
             self.pnpm.append((command[1:], cwd.name))
         else:
@@ -223,6 +224,9 @@ def test_longest_ids_and_wrapped_registries(tree: Path) -> None:
         ("calendar", "standard library"),
         ("new", "JavaScript"),
         ("undefined", "JavaScript"),
+        ("let", "JavaScript"),
+        ("constructor", "JavaScript"),
+        *((id, "loop variable") for id in ("field", "name", "plugin", "tool")),
         ("data", "gitignore"),
         ("con", "Windows"),
         ("com1", "Windows"),
@@ -246,7 +250,22 @@ def _refused(tree: Path, capsys: pytest.CaptureFixture[str], id: str, name: str,
 
 
 @pytest.mark.parametrize(
-    "name", ['a"b', "a\\b", "<b>", "{x}", "a&lt;b", "a\nb", "/tmp", "-x", "x" * 41, "a\udc80", "??"]
+    "name",
+    [
+        'a"b',
+        "a\\b",
+        "<b>",
+        "{x}",
+        "a&lt;b",
+        "a\nb",
+        "/tmp",
+        "-x",
+        "x" * 41,
+        "a\udc80",
+        "??",
+        "x // y",
+        "a/*b*/",
+    ],
 )
 def test_bad_name_is_refused_before_writing(
     untouched: Path, capsys: pytest.CaptureFixture[str], name: str
@@ -305,6 +324,33 @@ def test_a_failed_step_says_what_was_written_and_how_to_undo_it(
     assert "rm -rf api/lifeboard/plugins/demo web/plugins/demo\n" in err
     for registry in (SERVER_REGISTRY, WEB_REGISTRY):
         assert f"in {registry}: remove" in err
+    # With CI set, a plain install would keep the stale lockfile.
+    assert "cd web && pnpm install --no-frozen-lockfile " in err
+    # Never a wider checkout: it would discard the user's other work.
+    files = f"{SERVER_REGISTRY} {WEB_REGISTRY} web/pnpm-lock.yaml"
+    assert [line for line in err.splitlines() if "git checkout" in line] == [
+        f"If those files had no other changes: git checkout -- {files}"
+    ]
+
+
+def test_an_interrupted_scaffold_says_how_to_undo_it(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _scaffold(tree, "demo", run=Runner("install", KeyboardInterrupt())) == 1
+    assert "failed: KeyboardInterrupt" in (err := capsys.readouterr().err) and "To undo:" in err
+
+
+def test_a_step_that_exits_nonzero_raises(tmp_path: Path) -> None:
+    new_plugin.run_step([sys.executable, "-c", ""], tmp_path)
+    with pytest.raises(subprocess.CalledProcessError):
+        new_plugin.run_step([sys.executable, "-c", "raise SystemExit(1)"], tmp_path)
+
+
+def test_pnpm_can_be_overridden(tree: Path) -> None:
+    ran: list[list[str]] = []
+    env = {"NEW_PLUGIN_ID": "demo", "PNPM": "nosuchtool pnpm"}
+    assert new_plugin.main(env, tree, lambda command, cwd: ran.append(command)) == 0
+    assert [c[:3] for c in ran[-2:]] == [["nosuchtool", "pnpm", s] for s in ("install", "exec")]
 
 
 # --- The Makefile passes id and name as data. ---

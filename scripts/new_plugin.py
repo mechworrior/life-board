@@ -5,6 +5,7 @@ checked and computed before the first write; if a later step fails, the output s
 written and how to undo it. Standard library only, plus the registry rules from `lifeboard`.
 """
 
+import ast
 import builtins
 import keyword
 import os
@@ -25,13 +26,13 @@ LOCKFILE = "web/pnpm-lock.yaml"
 SKIP_DIRS = {"node_modules", "__pycache__", "dist"}
 MAX_ID, MAX_NAME = 20, 40  # longer ones push strings past the 100 column limit
 
-# Both registries bind the id as a variable name. `undefined`, `eval`, `arguments`, `escape` and
-# `unescape` are not reserved, but binding them is an error in a module or in Biome.
+# Both registries bind the id as a variable name. `undefined`, `eval`, `arguments`, `escape`,
+# `unescape` and `constructor` are not reserved, but binding them is an error in a module or Biome.
 JS_WORDS = """
-arguments async await break case catch class const continue debugger default delete do else enum
-escape eval export extends false finally for function if implements import in instanceof interface
-let new null package private protected public return static super switch this throw true try typeof
-undefined unescape var void while with yield
+arguments async await break case catch class const constructor continue debugger default
+delete do else enum escape eval export extends false finally for function if implements import
+in instanceof interface let new null package private protected public return static
+super switch this throw true try typeof undefined unescape var void while with yield
 """
 # The roadmap plans an Email plugin, and lifeboard.plugins.email does not hide the stdlib module.
 STDLIB_OK = {"email"}
@@ -74,10 +75,11 @@ def check_name(name: str) -> None:
     `?` too: a native Windows make passes one for each character outside the ANSI code page.
     """
     ok = name.isprintable() and not set(name) & set('"\\<>{};?') and name[0].isalnum()
-    if not ok or len(name) > MAX_NAME:
+    comment = re.search(r"(?<!:)//|/\*", name)  # Biome refuses these in JSX text; a URL is fine
+    if not ok or comment or len(name) > MAX_NAME:
         raise Refused(
             f"name {ascii(name)} must start with a letter or digit, be at most {MAX_NAME} "
-            'characters, and have no " \\ < > { } ; ? or control characters (if make turned '
+            'characters, and have no " \\ < > { } ; ? // /* or control characters (if make turned '
             "other characters into ?, scaffold with a plain name and edit it afterwards)"
         )
 
@@ -86,6 +88,12 @@ def check_unused(root: Path, id: str) -> None:
     for folder in (f"{SERVER}/{id}", f"{WEB}/{id}"):
         if (root / folder).exists():
             raise Refused(f"{folder} already exists (delete it if only ignored files are left)")
+    # Importing the plugin under such a name fails the linter (F402).
+    loops = [
+        n for n in ast.walk(ast.parse(_read(root / SERVER_REGISTRY))) if isinstance(n, ast.For)
+    ]
+    if id in {n.id for loop in loops for n in ast.walk(loop.target) if isinstance(n, ast.Name)}:
+        raise Refused(f"id {id!r} is a loop variable in {SERVER_REGISTRY}; pick another")
     for registry, text in ((SERVER_REGISTRY, f"{id}.plugin"), (WEB_REGISTRY, f"plugin-{id}")):
         if re.search(rf"\b{re.escape(text)}\b", _read(root / registry)):
             raise Refused(f"{registry} already lists {id!r}")
@@ -171,7 +179,7 @@ To undo:
   rm -rf {SERVER}/{id} {WEB}/{id}
   in {SERVER_REGISTRY}: remove `{id}` from the import and `{id}.plugin` from PLUGINS
   in {WEB_REGISTRY}: remove the `{id}` import and `{id}` from plugins
-  cd web && pnpm install   (takes the package out of pnpm-lock.yaml)
+  cd web && pnpm install --no-frozen-lockfile   (takes the package out of pnpm-lock.yaml)
 If those files had no other changes: git checkout -- {SERVER_REGISTRY} {WEB_REGISTRY} {LOCKFILE}
 """
 
