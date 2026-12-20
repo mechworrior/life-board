@@ -1,28 +1,28 @@
-import { type Day, dayAt } from "@lifeboard/api-client";
+import {
+  BAD_DAY,
+  type Day,
+  Done,
+  dayAt,
+  dayText,
+  isDay,
+  lastDay,
+  Problem,
+  primaryBtn,
+  secondaryBtn,
+  useFocusOnMount,
+  useNow,
+} from "@lifeboard/api-client";
 import { useRef, useState } from "react";
 import { type MealFields, useSaveMeal, useWeek } from "./api";
 import {
-  BAD_DAY,
   BAD_KCAL,
-  dayText,
-  isDay,
   kcalText,
-  lastDay,
   mealText,
   parseKcal,
   type Slot,
   slotAt,
 } from "./lib";
-import {
-  Done,
-  KcalAndName,
-  Problem,
-  primaryBtn,
-  SlotAndDay,
-  secondaryBtn,
-  useFocusOnMount,
-  useNow,
-} from "./ui";
+import { KcalAndName, SlotAndDay } from "./ui";
 
 interface Typed {
   kcal: string;

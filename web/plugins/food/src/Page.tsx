@@ -1,21 +1,23 @@
-import { addDays, type Day, dayAt } from "@lifeboard/api-client";
+import {
+  addDays,
+  CopyNote,
+  type Day,
+  dayAt,
+  dayText,
+  lastDay,
+  listCls,
+  primaryBtn,
+  secondaryBtn,
+  shortDay,
+  useNow,
+} from "@lifeboard/api-client";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { covers, type LocalLog, useLog, useWeek } from "./api";
 import { LogMealForm } from "./LogMealForm";
-import {
-  dayText,
-  goalOn,
-  kcalText,
-  lastDay,
-  ofGoal,
-  SLOTS,
-  shortDay,
-  totalOf,
-} from "./lib";
+import { goalOn, kcalText, ofGoal, SLOTS, totalOf } from "./lib";
 import { FavouriteList, MealList } from "./rows";
 import { OffsetNotice, SettingsForm } from "./SettingsForm";
-import { CopyNote, listCls, primaryBtn, secondaryBtn, useNow } from "./ui";
 
 type Meal = LocalLog["meals"][number];
 

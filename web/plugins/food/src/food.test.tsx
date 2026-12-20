@@ -10,6 +10,7 @@ import {
   type FoodGoalOut,
   type FoodMealOut,
   type FoodSettingsOut,
+  isDay,
   isNewer,
   listQueue,
   type Summary,
@@ -29,7 +30,7 @@ import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { pullLog } from "./api";
 import LogMealSheet from "./LogMealSheet";
-import { goalOn, isDay, parseKcal, slotAt } from "./lib";
+import { goalOn, parseKcal, slotAt } from "./lib";
 import Page from "./Page";
 import { Tile } from "./Tile";
 

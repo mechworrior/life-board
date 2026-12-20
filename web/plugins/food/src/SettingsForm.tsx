@@ -1,13 +1,14 @@
 import {
   type Day,
-  deviceOffset,
+  inputCls,
   isUnreachable,
-  offsetText,
+  OffsetNotice as Notice,
+  Problem,
+  primaryBtn,
 } from "@lifeboard/api-client";
 import { useState } from "react";
 import { type LocalLog, type SettingsChange, useSaveSettings } from "./api";
 import { BAD_KCAL, goalOn, parseKcal } from "./lib";
-import { inputCls, Problem, primaryBtn, secondaryBtn } from "./ui";
 
 const NEEDS_CONNECTION = "The goal and the settings need a connection.";
 const why = (error: unknown) =>
@@ -107,29 +108,14 @@ export function SettingsForm({ log, today }: { log: LocalLog; today: Day }) {
   );
 }
 
-/** Shown while this device's clock is not the one the reminder goes by. It never switches by
- * itself: a phone abroad and a PC at home would keep changing it back. */
 export function OffsetNotice({ log }: { log: LocalLog }) {
   const save = useSaveSettings();
-  const stored = log.settings?.utc_offset_minutes;
-  const device = deviceOffset();
-  if (stored === undefined || stored === device) return null;
-  const offline = log.offline !== undefined;
   return (
-    <div className="space-y-2 rounded-lg border border-amber-500 p-3 text-sm">
-      <p>
-        Reminders use {offsetText(stored)}, this device is on{" "}
-        {offsetText(device)}.
-      </p>
-      <button
-        type="button"
-        className={secondaryBtn}
-        disabled={offline || save.isPending}
-        onClick={() => save.mutate({ utc_offset_minutes: device })}
-      >
-        Use this device's time
-      </button>
-      {save.isError && <Problem>{why(save.error)}</Problem>}
-    </div>
+    <Notice
+      stored={log.settings?.utc_offset_minutes}
+      disabled={log.offline !== undefined || save.isPending}
+      problem={save.isError ? why(save.error) : undefined}
+      onUse={(utc_offset_minutes) => save.mutate({ utc_offset_minutes })}
+    />
   );
 }
