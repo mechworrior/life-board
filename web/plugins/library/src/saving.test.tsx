@@ -143,9 +143,9 @@ it("add: a saved book appears in an open list", async () => {
 // ---- lists ----
 
 it.each([
-  ["MobilePage", MobilePage, "Search", "q"],
-  ["Page", Page, "Series", "series"],
-])("%s sends what is typed in %s", async (_, Screen, label, param) => {
+  ["MobilePage", "Search", "q", MobilePage],
+  ["Page", "Series", "series", Page],
+])("%s sends what is typed in %s", async (_, label, param, Screen) => {
   const server = fakeLibrary([makeItem({ title: "Berserk" })]);
   renderWithQuery(<Screen />);
   await screen.findByText("Berserk");
