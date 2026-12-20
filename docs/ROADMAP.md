@@ -59,7 +59,7 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 5 Nov 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library in progress on branch `m3-library-api`.
+Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3); barcode scanning follows in PR #4.
 
 The PR that completes a milestone updates its status line here.
 
@@ -92,7 +92,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Parallel:** the backend half can overlap with M3's backend.
 - **Done when:** unauthenticated requests are refused in API and E2E tests.
 
-### M3 — Library plugin, books, online
+### M3 — Library plugin, books, online ✅
 - **Goal:** the first real daily-use app.
 - **In:**
   - Tables, including the FTS5 trigram search table.
@@ -105,7 +105,6 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Design:** the plan's "Library plugin design (M3)" section.
 - **Needs:** M1 for registration and all web work. The backend slice doesn't need it and is in progress on `m3-library-api`.
 - **Done when:** an item added on the phone shows up on the desktop, and search finds it.
-- **Before merge:** resolve the conflict in `api/tests/test_migrations.py` (around line 398) by taking #6's `{SCHEMA_HEAD}` form (M3 already sets `SCHEMA_HEAD` to `1bf00b6d6409`), then run `make release-migrations` for `1bf00b6d6409`. Until then M3 fails `test_every_migration_file_is_listed_in_released_txt`; that is intended.
 
 ### M4 — Offline queue + sync
 - **Goal:** logging works with no signal.

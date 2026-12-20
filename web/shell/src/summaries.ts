@@ -17,7 +17,7 @@ const POLL_MS = 5000;
 export const STALE_POLL_MS = 10000;
 // Give up on a plugin after this many busy/timeout results in a row.
 export const MAX_BUSY_RESULTS = 3;
-const KEY = ["summaries"];
+export const SUMMARIES_KEY = ["summaries"];
 // Initial loads keep the client's retry setting. With cached data the stale
 // poll repeats anyway, so no retries (they would burst per poll).
 export const retryUnlessCached =
@@ -46,7 +46,7 @@ export function useSummaries() {
   const client = useQueryClient();
   const signedIn = useSignedIn();
   const query = useQuery<SummariesData>({
-    queryKey: KEY,
+    queryKey: SUMMARIES_KEY,
     enabled: signedIn,
     queryFn: async ({ signal }) => {
       const reset = resetPending.has(client);
@@ -57,13 +57,13 @@ export function useSummaries() {
       // Counted per fetch (here, not in render) so StrictMode can't double it.
       const prev = reset
         ? {}
-        : (client.getQueryData<SummariesData>(KEY)?.busyStreak ?? {});
+        : (client.getQueryData<SummariesData>(SUMMARIES_KEY)?.busyStreak ?? {});
       const busyStreak: Record<string, number> = {};
       for (const [id, r] of Object.entries(data.results))
         busyStreak[id] = isStillWorking(r) ? (prev[id] ?? 0) + 1 : 0;
       return { ...data, busyStreak };
     },
-    retry: retryUnlessCached(client, KEY),
+    retry: retryUnlessCached(client, SUMMARIES_KEY),
     refetchInterval: (q) =>
       q.state.status === "error" && q.state.data !== undefined
         ? STALE_POLL_MS

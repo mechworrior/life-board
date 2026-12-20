@@ -80,6 +80,18 @@ run(
 );
 run(uvCommand(["run", "alembic", "upgrade", "head"]), api);
 
+// The server must not reach the internet (the Library plugin would look books up at NDL): its
+// HTTP client honours these variables, and nothing listens on the discard port.
+const NO_INTERNET = Object.fromEntries(
+  ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((name) => {
+    const value = name === "NO_PROXY" ? "" : "http://127.0.0.1:9";
+    return [
+      [name, value],
+      [name.toLowerCase(), value],
+    ];
+  }),
+);
+
 const serve = uvCommand([
   "run",
   "uvicorn",
@@ -93,7 +105,7 @@ const serve = uvCommand([
 const server = spawn(serve.cmd, serve.args, {
   cwd: api,
   stdio: "inherit",
-  env: { ...process.env, STATIC_DIR: staticDir },
+  env: { ...process.env, ...NO_INTERNET, STATIC_DIR: staticDir },
 });
 
 let stopping = false;

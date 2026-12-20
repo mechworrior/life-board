@@ -1,0 +1,68 @@
+import type { LibraryItemOut } from "@lifeboard/api-client";
+import { useState } from "react";
+import { useItems } from "./api";
+import { ItemDetail } from "./ItemDetail";
+import {
+  inputCls,
+  itemTitle,
+  StatusChip,
+  seriesText,
+  useDebounced,
+} from "./ui";
+
+export default function MobilePage() {
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<LibraryItemOut | null>(null);
+  const q = useDebounced(search);
+  const items = useItems({ q });
+
+  if (selected) {
+    return (
+      // z-50: above the shell's tab bar (z-40), which would cover the buttons
+      <div className="fixed inset-0 z-50 overflow-y-auto bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <ItemDetail
+          key={selected.id}
+          item={selected}
+          onClose={() => setSelected(null)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <section className="space-y-3">
+      <input
+        type="search"
+        // biome-ignore lint/a11y/noAutofocus: the page opens on search
+        autoFocus
+        aria-label="Search"
+        placeholder="Search"
+        className={inputCls}
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      {items.isPending && <p>Loading...</p>}
+      {items.isError && <p role="alert">Could not load the library.</p>}
+      {items.data && items.data.length === 0 && <p>No items found.</p>}
+      <ul className="divide-y">
+        {(items.data ?? []).map((item) => (
+          <li key={item.id}>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2 py-3 text-left"
+              onClick={() => setSelected(item)}
+            >
+              <span>
+                <span className="block text-base">{itemTitle(item)}</span>
+                <span className="block text-xs text-neutral-500">
+                  {seriesText(item)}
+                </span>
+              </span>
+              <StatusChip status={item.status} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

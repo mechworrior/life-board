@@ -13,6 +13,7 @@
 - `JsonBodyMiddleware` (`api/lifeboard/core/json_body.py`, `f2c56a9`, scoped to `/api` in `39f6d39`) runs inside `AuthMiddleware` and outside routing, so no route can opt out. A JSON or untyped body must be UTF-8 JSON, finite numbers, no lone surrogate, at most 64 levels deep (else 422 `Invalid JSON body`), at most 1 MiB (else 413).
 - `AuthMiddleware` caps an anonymous body at 16 KiB (`1764d2e`). The 422 handler never echoes input and cannot fail (`7be5274`).
 - `api/tests/test_no_5xx.py` walks every route, anonymous and signed in, against a fixed corpus of hostile bodies and asserts status below 500.
+- It also builds a valid request for every route from the OpenAPI schema and puts one hostile value at a time into each body field and query parameter, so a new route is covered without editing the test (added 2026-12-20, PR #3: path ids filled with `x` had kept every request out of the Library `PUT` handlers).
 - Stopping rule: a new failing input class is fixed structurally and its body or shape is added to that corpus. It is not patched ad hoc in one route.
 
 ## Rejected

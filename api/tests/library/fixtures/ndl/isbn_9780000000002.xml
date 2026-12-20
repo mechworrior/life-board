@@ -1,0 +1,207 @@
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:openSearch="http://a9.com/-/spec/opensearchrss/1.0/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" version="2.0">
+  <channel>
+    <title>9780000000002 - 国立国会図書館サーチ OpenSearch</title>
+    <link>https://ios-v2-prod-eks-alb.ndlsearch.ndl.go.jp/api/opensearch?isbn=9780000000002</link>
+    <description>Search results for isbn=9780000000002</description>
+    <language>ja</language>
+    <openSearch:totalResults>3</openSearch:totalResults>
+    <openSearch:startIndex>1</openSearch:startIndex>
+    <openSearch:itemsPerPage>200</openSearch:itemsPerPage>
+    <item>
+      <title>語句ェ門777 : 大学入試現代文重要語句集</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000007809665</link>
+      <description><![CDATA[<p>アルス工房,2005,4-434-06022-8<p><ul><li>タイトル：語句ェ門777 : 大学入試現代文重要語句集</li><li>タイトル（読み）：ゴクェモン 777</li><li>責任表示：板野博行 著</li><li>シリーズ名：ルパン三世の合格大作戦 ; 2</li><li>シリーズ名（読み）：ルパン サンセイ ノ ゴウカク ダイサクセン</li></ul>]]></description>
+      <author>板野, 博行,板野博行 著</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000007809665</guid>
+      <pubDate>Wed, 3 Aug 2005 02:14:01 +0900</pubDate>
+      <dc:title>語句ェ門777 : 大学入試現代文重要語句集</dc:title>
+      <dcndl:titleTranscription>ゴクェモン 777</dcndl:titleTranscription>
+      <dc:creator>板野, 博行</dc:creator>
+      <dcndl:creatorTranscription>イタノ, ヒロユキ</dcndl:creatorTranscription>
+      <dcndl:seriesTitle>ルパン三世の合格大作戦 ; 2</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ルパン サンセイ ノ ゴウカク ダイサクセン</dcndl:seriesTitleTranscription>
+      <dc:publisher>アルス工房</dc:publisher>
+      <dc:publisher>星雲社 (発売)</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2005</dc:date>
+      <dcterms:issued>2005.7</dcterms:issued>
+      <dcndl:price>898円</dcndl:price>
+      <dc:extent>279p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">4-434-06022-8</dc:identifier>
+      <dc:identifier xsi:type="dcndl:ErrorISBN">0-000-00000-0</dc:identifier>
+      <dc:identifier xsi:type="dcndl:ISBN13">4-434-06022-8</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000007809665</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">20816496</dc:identifier>
+      <dc:subject xsi:type="dcndl:NDLC">Y35</dc:subject>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000007809665"/>
+      <rdfs:seeAlso rdf:resource="https://cir.nii.ac.jp/crid/1970023484835964548"/>
+      <dc:description> 2005</dc:description>
+    </item>
+    <item>
+      <title>ほぼ日手帳の秘密 : 14万人が使って、14万人がつくる手帳。</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000008549638</link>
+      <description><![CDATA[<p>2007,幻冬舎,2006,4-344-01251-8<p><ul><li>タイトル：ほぼ日手帳の秘密 : 14万人が使って、14万人がつくる手帳。</li><li>タイトル（読み）：ホボニチ テチョウ ノ ヒミツ : 14マンニン ガ ツカッテ 14マンニン ガ ツクル テチョウ</li><li>責任表示：ほぼ日刊イトイ新聞, 山田浩子 編著</li><li>NDC(9)：002.7</li></ul>]]></description>
+      <author>東京糸井重里事務所,山田, 浩子,ほぼ日刊イトイ新聞, 山田浩子 編著</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000008549638</guid>
+      <pubDate>Fri, 19 Oct 2007 19:50:18 +0900</pubDate>
+      <dc:title>ほぼ日手帳の秘密 : 14万人が使って、14万人がつくる手帳。</dc:title>
+      <dcndl:titleTranscription>ホボニチ テチョウ ノ ヒミツ : 14マンニン ガ ツカッテ 14マンニン ガ ツクル テチョウ</dcndl:titleTranscription>
+      <dc:creator>東京糸井重里事務所</dc:creator>
+      <dc:creator>山田, 浩子</dc:creator>
+      <dcndl:creatorTranscription>トウキョウ イトイ シゲサト ジムショ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ヤマダ, ヒロコ</dcndl:creatorTranscription>
+      <dcndl:volume>2007</dcndl:volume>
+      <dc:publisher>幻冬舎</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2006</dc:date>
+      <dcterms:issued>2006.10</dcterms:issued>
+      <dcndl:price>1200円</dcndl:price>
+      <dc:extent>137p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">4-344-01251-8</dc:identifier>
+      <dc:identifier xsi:type="dcndl:ErrorISBN">0-000-00000-0</dc:identifier>
+      <dc:identifier xsi:type="dcndl:ISBN13">4-344-01251-8</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000008549638</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">21238282</dc:identifier>
+      <dc:subject>手帳</dc:subject>
+      <dc:subject xsi:type="dcndl:NDLC">UA21</dc:subject>
+      <dc:subject xsi:type="dcndl:NDC9">002.7</dc:subject>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.chiba.jp/licsxp-opac/WOpacTifSchCmpdDispAction.do"/>
+      <rdfs:seeAlso rdf:resource="https://www.shiga-pref-library.jp/wo/opc_srh/srh_detail/1981863/"/>
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000011304562"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.city.hiroshima.jp/winj/opac/switch-detail-iccap.do?bibid=1102834292"/>
+      <rdfs:seeAlso rdf:resource="https://opac.library.kochi.jp/winj/opac/switch-detail-iccap.do?bibid=1108958826"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000008549638"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784344012516"/>
+      <dc:description> 2006</dc:description>
+    </item>
+    <item>
+      <title>Radikalisasi Pancasila : merekatkan kebhinekaan bangsa dan membendung radikalisme agama</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I026794334</link>
+      <description><![CDATA[<p>Pusat Pengkajian MPR-RI,2014,9780000000002<p><ul><li>タイトル：Radikalisasi Pancasila : merekatkan kebhinekaan bangsa dan membendung radikalisme agama</li><li>責任表示：editor, Ma'mun Murod al-Barbasy, Ma'ruf Cahyono, Endang Sulastri.</li></ul>]]></description>
+      <author>Al-Brebesy, Ma'mun Murod, 1973-,editor, Ma'mun Murod al-Barbasy, Ma'ruf Cahyono, Endang Sulastri.</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I026794334</guid>
+      <pubDate>Thu, 28 Feb 2019 02:51:26 +0900</pubDate>
+      <dc:title>Radikalisasi Pancasila : merekatkan kebhinekaan bangsa dan membendung radikalisme agama</dc:title>
+      <dc:creator>Al-Brebesy, Ma'mun Murod, 1973-</dc:creator>
+      <dcndl:edition>Cetakan 1</dcndl:edition>
+      <dc:publisher>Pusat Pengkajian MPR-RI</dc:publisher>
+      <dcndl:publicationPlace>ID</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2014</dc:date>
+      <dcterms:issued>2014.</dcterms:issued>
+      <dc:extent>xxiv, 316 pages</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">9780000000002</dc:identifier>
+      <dc:identifier xsi:type="dcndl:ISBN13">9780000000002</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">026794334</dc:identifier>
+      <dc:identifier xsi:type="dcndl:USMARCNO">2015310548</dc:identifier>
+      <dc:subject>Pancasila; nationalism; Indonesia</dc:subject>
+      <dc:subject xsi:type="dcndl:NDLC">GE525</dc:subject>
+      <dc:subject xsi:type="dcterms:LCC">MLCSE 2015/01083 (J)</dc:subject>
+      <dc:description>出版</dc:description>
+      <dc:description>Includes bibliographic references and index.</dc:description>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788352&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788356&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788361&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788362&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788363&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788364&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788365&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788366&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788367&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788368&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788369&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788370&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788371&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788374&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788375&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788379&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788380&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788381&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788382&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788383&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788384&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788385&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788386&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788387&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788388&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788389&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788390&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788391&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788392&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788393&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788396&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788397&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788398&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788399&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788400&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788401&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788402&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788404&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788406&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788407&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788408&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.kawasaki.jp/bookdetail?num=1788409&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=120742"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=121107"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=211441"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=223433"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=246453"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=2493773"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=374028"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=420151"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=91206"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300024423"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300024740"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300024807"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300027159"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300027502"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300027560"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300027663"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300027764"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300028386"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300028391"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300028468"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300028729"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300028733"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300029229"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300029379"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300029745"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300030009"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001300030048"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001301831193"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=3001301831241"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bib/?B10751166"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bib/?B10753597"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068155"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068161"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068170"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068179"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068184"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068190"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068199"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068208"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068219"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068230"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068236"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068243"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068254"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068262"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068267"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068275"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068284"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100068292"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100076273"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100076277"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.pref.tottori.jp/winj/opac/switch-detail-iccap.do?bibid=1100076281"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I026794334"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B16536961"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B16536962"/>
+      <dc:description> 2014</dc:description>
+    </item>
+  </channel>
+</rss>

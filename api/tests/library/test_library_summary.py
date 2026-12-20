@@ -1,0 +1,124 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter
+from sqlmodel import SQLModel
+
+from lifeboard.core.plugin import Ctx, DateRange, McpTool
+from lifeboard.core.settings import get_settings
+from lifeboard.plugins.library import LibraryPlugin, plugin
+from lifeboard.plugins.library.models import LibraryItem
+from lifeboard.plugins.library.summary import summary
+
+END = datetime(2026, 3, 1, tzinfo=UTC)
+RANGE = DateRange(start=END - timedelta(days=7), end=END)
+
+
+def _item(item_id: str, created: datetime, status: str = "owned", **kw) -> LibraryItem:
+    return LibraryItem(
+        id=item_id,
+        status=status,
+        created_at=created,
+        updated_at=created,
+        received_at=created,
+        **kw,
+    )
+
+
+def _run(session):
+    return asyncio.run(summary(Ctx(session=session, settings=get_settings()), RANGE))
+
+
+def test_metrics(library_session) -> None:
+    items = [
+        _item("a", END - timedelta(days=1), title="A", series_index="3"),
+        _item("b", END - timedelta(days=2), title="B"),
+        _item("c", END - timedelta(days=20), "wishlist", lookup_metadata={"title": "Meta C"}),
+        _item("d", END - timedelta(days=30), "lent", title="D", lent_at=END - timedelta(days=1)),
+        _item("e", END - timedelta(days=40), "gone", title="E"),
+        _item("f", END - timedelta(days=1), title="F", deleted_at=END),
+    ]
+    library_session.add_all(items)
+    library_session.commit()
+
+    metrics = _run(library_session).metrics
+    assert metrics["owned"] == 2
+    assert metrics["wishlist"] == 1
+    assert metrics["lent"] == 1
+    assert metrics["added"] == 2
+    assert [r["id"] for r in metrics["recent"]] == ["a", "b", "c"]
+    assert metrics["recent"][0] == {
+        "id": "a",
+        "title": "A",
+        "series_index": "3",
+        "created_at": (END - timedelta(days=1)).isoformat(),
+    }
+    assert metrics["recent"][2]["title"] == "Meta C"
+
+
+def test_attention_pending_and_lent(library_session) -> None:
+    library_session.add_all(
+        [
+            _item(
+                "old",
+                END - timedelta(days=4),
+                title="Old",
+                isbn13="9784065411100",
+                metadata_pending=True,
+            ),
+            _item("fresh", END - timedelta(days=2), title="Fresh", metadata_pending=True),
+            _item(
+                "gone-del",
+                END - timedelta(days=9),
+                title="Del",
+                metadata_pending=True,
+                deleted_at=END,
+            ),
+            _item(
+                "long",
+                END - timedelta(days=90),
+                "lent",
+                title="Long",
+                lent_to="Taro",
+                lent_at=END - timedelta(days=31),
+            ),
+            _item(
+                "short",
+                END - timedelta(days=90),
+                "lent",
+                title="Short",
+                lent_to="Jiro",
+                lent_at=END - timedelta(days=29),
+            ),
+        ]
+    )
+    library_session.commit()
+
+    attention = {a.id: a for a in _run(library_session).attention}
+    assert set(attention) == {"library-pending-old", "library-lent-long"}
+    assert attention["library-pending-old"].action == "open"
+    lent = attention["library-lent-long"]
+    assert lent.detail == "Taro"
+    assert lent.action == "open"
+    assert lent.due == END - timedelta(days=1)
+
+
+def test_plugin_attributes() -> None:
+    assert isinstance(plugin, LibraryPlugin)
+    assert plugin.id == "library"
+    assert plugin.name == "Library"
+    assert plugin.description == "Books I own, lend and want, with NDL lookups."
+    assert isinstance(plugin.router, APIRouter)
+    assert {t.name for t in plugin.tools} == {"library.check_owned", "library.series_status"}
+    assert all(isinstance(t, McpTool) for t in plugin.tools)
+    assert len(plugin.tables) == 4
+    assert all(issubclass(t, SQLModel) for t in plugin.tables)
+    assert all(t.__tablename__.startswith("library_") for t in plugin.tables)
+
+
+def test_plugin_summary_delegates(library_session) -> None:
+    result = asyncio.run(
+        plugin.summary(Ctx(session=library_session, settings=get_settings()), RANGE)
+    )
+    assert result.metrics["owned"] == 0
+    assert result.attention == []
