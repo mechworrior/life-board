@@ -44,3 +44,7 @@ export type FoodLog = components["schemas"]["FoodLog"];
 export type FoodMealIn = components["schemas"]["FoodMealIn"];
 export type FoodMealOut = components["schemas"]["FoodMealOut"];
 export type FoodSettingsOut = components["schemas"]["FoodSettingsOut"];
+export type FitnessGoalOut = components["schemas"]["FitnessGoalOut"];
+export type FitnessLog = components["schemas"]["FitnessLog"];
+export type FitnessWorkoutOut = components["schemas"]["FitnessWorkoutOut"];
+export type FitnessSettingsOut = components["schemas"]["FitnessSettingsOut"];

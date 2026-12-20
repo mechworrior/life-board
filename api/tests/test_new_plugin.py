@@ -201,11 +201,11 @@ def test_longest_ids_and_wrapped_registries(tree: Path) -> None:
     path = tree / WEB_REGISTRY
     text = path.read_text("utf-8")
     path.write_text(re.sub(r"= \[(.*)\];", r"= [\n  \1,\n];", text), "utf-8", newline="\n")
-    assert _scaffold(tree, "fitness") == 0
+    assert _scaffold(tree, "walking") == 0
     _lint(tree)
-    assert "d, fitness,\n];" in path.read_text("utf-8")
+    assert "d, walking,\n];" in path.read_text("utf-8")
     plugins = re.findall(r"^    (\w+)\.plugin,$", (tree / SERVER_REGISTRY).read_text("utf-8"), re.M)
-    assert plugins == ["dummy", *ids, "fitness"]
+    assert plugins == ["dummy", *ids, "walking"]
 
 
 @pytest.mark.parametrize(
