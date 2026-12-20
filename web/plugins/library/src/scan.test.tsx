@@ -211,6 +211,22 @@ it("explains a missing camera", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(/No camera/);
 });
 
+it("a double tap asks for one camera", async () => {
+  const { stop, stream } = fakeStream();
+  const grant = deferred<unknown>();
+  const getUserMedia = vi.fn(() => grant.promise);
+  setCamera(true, getUserMedia);
+  decodes();
+  renderWithQuery(<Closable onDetected={vi.fn()} />);
+  fireEvent.click(liveButton());
+  fireEvent.click(liveButton());
+  grant.resolve(stream);
+  await screen.findByLabelText("Camera preview");
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  cancel();
+  expect(stop).toHaveBeenCalledTimes(2);
+});
+
 it("the camera can be started again after a refusal", async () => {
   const getUserMedia = vi.fn(async () => fakeStream().stream);
   getUserMedia.mockRejectedValueOnce(

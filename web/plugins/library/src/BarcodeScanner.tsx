@@ -23,6 +23,7 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const decoder = useRef<Promise<Detect> | null>(null);
+  const starting = useRef(false);
   const gone = useRef(false);
 
   function stopCamera() {
@@ -79,6 +80,9 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
   }
 
   async function startCamera() {
+    // a double tap must not open a second stream over the first
+    if (starting.current || stream.current) return;
+    starting.current = true;
     setMessage("");
     let s: MediaStream;
     try {
@@ -96,6 +100,8 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
             : "Could not start the camera. Use a photo instead.",
       );
       return;
+    } finally {
+      starting.current = false;
     }
     if (gone.current) {
       s.getTracks().forEach((t) => {
