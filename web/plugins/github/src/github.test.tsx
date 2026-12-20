@@ -4,7 +4,7 @@ import type {
   Summary,
 } from "@lifeboard/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Page from "./Page";
 import { Tile } from "./Tile";
@@ -159,6 +159,39 @@ describe("Page", () => {
     expect(screen.getByText(/lists may be incomplete/)).toBeVisible();
   });
 
+  it("does not call a list empty that it could not read", async () => {
+    open({ incomplete: true });
+    const reviews = await section(/^Review requests/);
+    expect(reviews).toHaveTextContent("None found.");
+    expect(reviews).not.toHaveTextContent("None.");
+  });
+
+  it("names the owners it cannot read even when nothing was ever read", async () => {
+    open({
+      status: "error",
+      error: "forbidden",
+      refreshed_at: null,
+      unreadable_owners: ["mechworrior", "octo-tony"],
+    });
+    expect(
+      await screen.findByText(/repos of mechworrior and octo-tony/),
+    ).toBeVisible();
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("keeps every age right while the data stays the same", async () => {
+    vi.useFakeTimers({
+      now: NOW,
+      toFake: ["Date", "setInterval", "clearInterval"],
+    });
+    open({ pull_requests: [pr(1)] });
+    expect(await screen.findByText("Updated 5 minutes ago.")).toBeVisible();
+    expect(screen.getByText("updated 3 hours ago")).toBeVisible();
+    act(() => vi.advanceTimersByTime(5 * 3_600_000));
+    expect(screen.getByText("Updated 5 hours ago.")).toBeVisible();
+    expect(screen.getByText("updated 8 hours ago")).toBeVisible();
+  });
+
   it("offers a retry when the server does not answer", async () => {
     open(Response.json({}, { status: 500 }));
     expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
@@ -187,6 +220,54 @@ describe("Tile", () => {
     expect(container).toHaveTextContent("Updated 5 minutes ago.");
   });
 
+  it("keeps its age right while the summary stays the same", () => {
+    vi.useFakeTimers({
+      now: NOW,
+      toFake: ["Date", "setInterval", "clearInterval"],
+    });
+    const { container, unmount } = tile(counts);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(container).toHaveTextContent("Updated 6 minutes ago.");
+    act(() => vi.advanceTimersByTime(5 * 3_600_000));
+    expect(container).toHaveTextContent("Updated 5 hours ago.");
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("warns that the counts may be incomplete", () => {
+    const { container } = tile({ ...counts, incomplete: true });
+    expect(container).toHaveTextContent("Open PRs3");
+    expect(container).toHaveTextContent("GitHub did not send everything.");
+  });
+
+  it("names the owners it cannot read", () => {
+    const { container } = tile({
+      ...counts,
+      incomplete: true,
+      unreadable_owners: ["mechworrior"],
+    });
+    expect(container).toHaveTextContent(
+      "The token cannot read the repos of mechworrior.",
+    );
+  });
+
+  it("shows no counts when they are unknown, not zeros", () => {
+    const { container } = tile({
+      ...counts,
+      status: "error",
+      error: "forbidden",
+      unreadable_owners: ["mechworrior", "octo-tony"],
+      open_prs: null,
+      failing_prs: null,
+      review_requests: null,
+      assigned_issues: null,
+    });
+    expect(container).not.toHaveTextContent("Open PRs");
+    expect(container).not.toHaveTextContent("0");
+    expect(container).toHaveTextContent("mechworrior and octo-tony");
+    expect(container).toHaveTextContent("Updated 5 minutes ago.");
+  });
+
   it("says when it is not set up, with no counts", () => {
     const { container } = tile({ status: "not_configured", open_prs: null });
     expect(container).toHaveTextContent(/^Not set up\./);
@@ -203,7 +284,13 @@ describe("Tile", () => {
   });
 
   it("survives metrics it does not know", () => {
-    const { container } = tile({ status: 5, refreshed_at: {}, error: "new" });
-    expect(container).toHaveTextContent(/No data yet/);
+    const { container } = tile({
+      status: 5,
+      refreshed_at: {},
+      error: "new",
+      unreadable_owners: [1, {}],
+      incomplete: "x",
+    });
+    expect(container).toHaveTextContent(/^No data yet\.$/);
   });
 });
