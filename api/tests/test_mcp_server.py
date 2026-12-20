@@ -333,13 +333,8 @@ def test_tools_are_listed_read_only_with_schemas() -> None:
         tools = {t["name"]: t for t in rpc(client, "tools/list")["result"]["tools"]}
         capabilities = rpc(client, "initialize", start)["result"]["capabilities"]
     assert set(capabilities) == {"tools"}
-    assert set(tools) == {
-        "list_plugins",
-        "get_summary",
-        "get_entries",
-        "library_check_owned",
-        "library_series_status",
-    }
+    plugin_tools = {t.name for p in PLUGINS for t in p.tools}
+    assert set(tools) == {"list_plugins", "get_summary", "get_entries"} | plugin_tools
     for tool in tools.values():
         assert tool["annotations"]["readOnlyHint"] is True
         assert tool["description"]
@@ -462,6 +457,18 @@ def test_entries_bad_arguments(arguments: dict[str, Any]) -> None:
         message = error_text(call(client, "get_entries", {"plugin": "notes", **arguments}))
     assert any(name in message for name in arguments), message
     assert plugin.queries == []
+
+
+@pytest.mark.parametrize("entry", [_note("b", 1), _note("c", 1), _note("a", 2)])
+def test_a_page_not_after_the_cursor_is_refused(entry: Entry) -> None:
+    plugin = _Notes(_note("b", 1), more=True)
+    with mcp_client(create_app([plugin])) as client:
+        page = call(client, "get_entries", {"plugin": "notes"})["structuredContent"]
+        after = {"plugin": "notes", "cursor": page["next_cursor"]}
+        plugin.page = EntriesPage(entries=[entry], more=False)
+        assert "the server log" in error_text(call(client, "get_entries", after))
+        plugin.page = EntriesPage(entries=[_note("a", 1)], more=False)
+        assert not call(client, "get_entries", after).get("isError")
 
 
 @pytest.mark.parametrize(
