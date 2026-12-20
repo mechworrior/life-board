@@ -61,7 +61,10 @@ async function run(seed: number) {
   mode = pick(["up", "down", "lost", "lost"]);
   log.push(`add ${mode}`);
   const save = renderHook(() => useSaveItem(), { wrapper }).result.current;
-  const body = toInput(makeItem({ title: "t" }));
+  const body = {
+    ...toInput(makeItem({ title: "t" })),
+    updated_at: new Date().toISOString(),
+  };
   await save.mutateAsync({ id, label: "t", body });
   const edit = renderHook(() => useEditItem(id), { wrapper }).result;
 

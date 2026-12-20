@@ -125,15 +125,6 @@ export const creatorsText = (list: Creator[]) =>
 export const lookedUpCreators = (item: LibraryItemOut) =>
   names(item.metadata?.creators);
 
-// updated_at for an edit: now, but always after the item's stored one, so a
-// slow device clock can't make the server keep the old row.
-export function nextUpdatedAt(previous: string): string {
-  return new Date(Math.max(Date.now(), Date.parse(previous) + 1)).toISOString();
-}
-
-export const sameInstant = (a: string, b: string) =>
-  Date.parse(a) === Date.parse(b);
-
 // How long ago, in the largest whole unit: "3 hours ago".
 export function timeAgo(iso: string): string {
   const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
@@ -149,11 +140,10 @@ export function timeAgo(iso: string): string {
 export const orNull = (s: string): string | null =>
   s.trim() === "" ? null : s.trim();
 
-// Full PUT body from an item's own fields (never id or metadata).
+// An item's own fields, as its PUT body takes them (never id or metadata).
 export function toInput(
   item: LibraryItemOut,
-  changes: Partial<LibraryItemIn> = {},
-): LibraryItemIn {
+): Omit<LibraryItemIn, "updated_at"> {
   return {
     kind: item.kind,
     status: item.status as Status,
@@ -173,7 +163,5 @@ export function toInput(
     collection_ids: item.collection_ids,
     created_at: item.created_at,
     deleted_at: item.deleted_at,
-    ...changes,
-    updated_at: nextUpdatedAt(item.updated_at),
   };
 }

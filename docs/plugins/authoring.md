@@ -21,7 +21,7 @@ Put the tables and the API models in `models.py` (Library: `LibraryItem`, `Libra
 - Every `__tablename__` starts with `<id>_`, and every table is listed in the plugin's `tables`.
 - Prefix model names with the plugin's name too. Two models with one name get renamed in the generated client.
 - Annotate time columns with plain `datetime`, as `api/lifeboard/core/auth_models.py` does. SQLModel then stores them as its own `UTCDateTime`, which refuses naive values, and the generated migration runs as written. Do not copy Library's `sa_column=Column(UTCDateTime)`: the generated migration names `lifeboard.plugins.library.models.UTCDateTime()` without importing it, so it crashes, and a plugin may not import Library anyway.
-- Library bounds its inputs to what SQLite can hold with `UtcDatetime` and `SqliteInt` in `models.py`. Plugins never import each other, so copy them for now. They move to `api/lifeboard/core/` together with `write_transaction` when a second plugin needs them.
+- Bound your inputs to what SQLite can hold: use `UtcDatetime` and `SqliteInt` from `api/lifeboard/core/writes.py` in the `PUT` bodies and query parameters.
 - Do not add foreign keys between synced rows: they may arrive in any order (`LibraryItemCollection`).
 
 Then migrate:
@@ -36,12 +36,10 @@ Then migrate:
 The phone may send a write again after losing the answer, and two devices may edit one row. `put_item` in `routes.py` handles both:
 
 - **The client makes the id.** It is a UUID (`crypto.randomUUID()`), so a repeated create hits the same row. There is no `POST`; create and edit are one `PUT /items/{item_id}`.
-- **Last write wins.** `_upsert_item` returns the stored row unchanged when the body's `updated_at` is not newer. The client compares the answer with what it sent (`useEditItem` in `api.ts`).
+- **Last write wins.** `_upsert_item` returns the stored row unchanged when the body's `updated_at` is not newer. The client compares the answer with what it sent (`editRow`, section 7).
 - **`updated_at` is the client's clock, `received_at` the server's.** Filter "changed since" by `received_at` (`list_items`), or a late offline write is missed.
 - **Deletes are soft.** A delete is a `PUT` with `deleted_at` set. The row stays as a tombstone, so an older copy from another device cannot bring it back. Every list, summary and tool filters `deleted_at`.
-- **Read and write under one lock.** Wrap the whole read-then-write in `write_transaction` (`db.py`). It runs `BEGIN IMMEDIATE`, so nobody can write between your read and your write. Never `await` inside it.
-
-`write_transaction` lives in Library, and plugins never import each other. The second plugin that needs it moves it to `api/lifeboard/core/`, with `UtcDatetime` and `SqliteInt` from section 2.
+- **Read and write under one lock.** Wrap the whole read-then-write in `write_transaction` (`api/lifeboard/core/writes.py`). It runs `BEGIN IMMEDIATE`, so nobody can write between your read and your write. Never `await` inside it.
 
 ## 4. summary()
 
@@ -97,7 +95,8 @@ To let the agent read the records themselves, add `entries()` to the plugin clas
 - **Quick actions** open a lazy `Sheet` from the phone's home screen, or from an attention item. The shell draws the frame and the title and refetches the summaries after a save; you draw the form.
 - **The phone tab bar** is fixed at the bottom at `z-40`, and the layout pads normal pages for it. A full-screen overlay needs `z-50` and bottom padding with `env(safe-area-inset-bottom)`, or the bar covers its buttons. See the `fixed inset-0` block in `MobilePage.tsx`.
 - **Data** goes through `@lifeboard/api-client` and TanStack Query, with query keys that start with the plugin id (`api.ts`). To use TanStack Query, add it to `package.json` at Library's version and run `pnpm install` in `web/`.
-- Give a save a timeout and `networkMode: "always"`, so it fails at once when offline instead of hanging (`useEditItem`), or queue it (next section).
+- Describe each kind of row once, as a `RowKind` (`ITEMS` in `items.ts`). The shared functions in `web/api-client/src/rows.ts` then do the rest: `editRow` re-reads a row and changes only the edited fields, `readRow` gets its current version. Both know about rows that still wait in the queue.
+- Give a save a timeout (`editRow` has one) and `networkMode: "always"` (`useEditItem` in `api.ts`), so it fails at once when offline instead of hanging, or queue it (next section).
 
 Run `make api-client` after every change to a route or model. Add short type names to `web/api-client/src/index.ts` if you use them often.
 
@@ -107,7 +106,7 @@ See [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md). Writes that foll
 
 1. Server: declare a `SyncHandler` per kind of row (`SYNC` in `routes.py`). Its `apply` calls the function the `PUT` route calls.
 2. Web: save through `sendOrQueue` (`useSaveItem` in `api.ts`) and tell the user which it was: saved, or saved on this device.
-3. Show waiting rows in your lists (`withUnsent` in `offline.ts`). Edit a waiting row with `editQueued`, never with a new time of your own (ADR 0017 says why); for other rows say that a change needs a connection.
+3. Show waiting rows in your lists with `withUnsent` (`rows.ts`), and filter its result: it also returns deleted rows and rows outside the list you asked for. Edit and delete with `editRow`. It changes a waiting row in the queue, with the time ADR 0017 asks for. Any other row needs a connection; say so when it fails.
 4. Set `worksOffline` on the quick actions this covers, and `offlineWrites: true` when it covers every write.
 
 To answer questions offline, keep a copy: a route that pages through changes by `received_at`, tombstones included (`list_changes`), and a `pullOffline` that stores them (`pullItems`). An answer from the copy says so and how old it is, and never claims more than the copy knows.
@@ -128,7 +127,7 @@ To answer questions offline, keep a copy: a route that pages through changes by 
 | Tools and entries as an agent calls them | `api/tests/library/test_library_mcp.py` |
 | Pages and sheets with a fake API | `web/plugins/library/src/library.test.tsx` |
 | Queued writes: repeat, mixed results, refusals | `api/tests/library/test_library_sync.py` |
-| Queue and offline copy in the browser | `web/plugins/library/src/offline.test.tsx` |
+| Queue and offline copy in the browser | `web/plugins/library/src/offline.test.tsx`; for a simpler plugin `web/shell/src/offline/rows.test.ts` |
 | The main flow on phone and desktop | `web/e2e/tests/library.spec.ts` |
 
 The scaffold has no web tests. To add them, copy `vitest.config.ts`, the `test` script and the test dependencies from Library, and set `types` and `include` in `tsconfig.json` as Library does (`types` names the vitest and jest-dom globals, `include` adds `vitest.config.ts`), then run `pnpm install` in `web/`. `api/tests/test_no_5xx.py` fuzzes your routes without any work from you.

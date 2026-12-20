@@ -113,7 +113,7 @@ export function ItemDetail({
     e.preventDefault();
     setResult(null);
     save.mutate((fresh) => changesOf(edits, fresh), {
-      onSuccess: ({ item: row, outcome }) => {
+      onSuccess: ({ row, outcome }) => {
         if (outcome === "deleted") return;
         // Keep only what was typed since, whether ours or a newer row won.
         setEdits((now) => pickChanged(pickChanged(now, edits), valuesOf(row)));

@@ -4,32 +4,28 @@ import {
   ApiError,
   copyCursor,
   createApiClient,
-  isHeld,
-  isNewer,
-  type LibraryItemIn,
   type LibraryItemOut,
-  listQueue,
-  type QueueEntry,
+  type LocalRow,
   readCopy,
   updateCopy,
+  withUnsent,
 } from "@lifeboard/api-client";
+import { ITEMS } from "./items";
 import { display } from "./lib";
 import { checkOwned, normalizeText, parseVolume } from "./matching";
 
 const COPY = "library/items";
 const PULL_TIMEOUT_MS = 20_000;
 
-// The row key the queue uses; "items" is the server's SyncHandler kind.
+// The row key the queue uses.
 export const queueKey = (id: string) => ({
-  plugin: "library",
-  kind: "items",
+  plugin: ITEMS.plugin,
+  kind: ITEMS.kind,
   id,
 });
 
 /** An item as this device knows it. */
-export interface LocalItem extends LibraryItemOut {
-  unsent?: "sending" | "waiting" | "refused"; // sending: by the form that made it
-}
+export type LocalItem = LocalRow<LibraryItemOut>;
 
 // ---- the copy ----
 
@@ -58,81 +54,13 @@ export async function pullItems() {
   }
 }
 
-// ---- waiting books ----
-
-/** A sent or queued body as the item the server will make of it. */
-export function fromBody(
-  id: string,
-  body: LibraryItemIn,
-  known?: LibraryItemOut,
-): LibraryItemOut {
-  return {
-    id,
-    kind: body.kind,
-    status: body.status,
-    title: body.title ?? null,
-    subtitle: body.subtitle ?? null,
-    title_yomi: body.title_yomi ?? null,
-    series: body.series ?? null,
-    series_index: body.series_index ?? null,
-    edition: body.edition ?? null,
-    creators: body.creators,
-    isbn13: body.isbn13 ?? null,
-    attrs: body.attrs,
-    location: body.location ?? null,
-    lent_to: body.lent_to ?? null,
-    notes: body.notes ?? null,
-    acquired_at: body.acquired_at ?? null,
-    collection_ids: body.collection_ids,
-    created_at: body.created_at,
-    updated_at: body.updated_at,
-    deleted_at: body.deleted_at ?? null,
-    lent_at: known?.lent_at ?? null,
-    metadata: known?.metadata ?? null,
-    metadata_source: known?.metadata_source ?? null,
-    metadata_fetched_at: known?.metadata_fetched_at ?? null,
-    metadata_pending: known?.metadata_pending ?? false,
-    received_at: known?.received_at ?? body.updated_at,
-  };
-}
-
-export const bodyOf = (entry: QueueEntry) => entry.body as LibraryItemIn;
-
-/** Whether the version that waits is newer than the server's row, if that has one. A kept entry
- * has lost to a newer row, so it never is. */
-export const isAhead = (entry: QueueEntry, row?: LibraryItemOut) =>
-  !entry.kept && (!row || isNewer(entry.body.updated_at, row.updated_at));
-
-/** The rows with the newer versions that wait here in their place, those first. With
- * `copy`, the rows are this device's copy: an entry that lost since then stands in for the
- * server's row, which the copy does not have yet. */
-export async function withUnsent(
-  rows: LibraryItemOut[],
-  copy?: { copiedAt?: string },
-): Promise<LocalItem[]> {
-  const queue = await listQueue().catch(() => []);
-  const unsent = queue
-    .filter((e) => e.plugin === "library" && e.kind === "items")
-    .flatMap((entry): LocalItem[] => {
-      const row = rows.find((r) => r.id === entry.id);
-      const notCopied =
-        copy && !row && entry.kept && entry.kept > (copy.copiedAt ?? "");
-      if (!isAhead(entry, row) && !notCopied) return [];
-      const item = fromBody(entry.id, bodyOf(entry), row);
-      const pending = isHeld(entry) ? "sending" : "waiting";
-      return [{ ...item, unsent: entry.error ? "refused" : pending }];
-    });
-  const ids = new Set(unsent.map((i) => i.id));
-  return [...unsent, ...rows.filter((r) => !ids.has(r.id))];
-}
-
 // ---- offline answers ----
 
 /** Everything on this device; copiedAt is unset when the copy was never finished. */
 async function localItems() {
   const { rows, syncedAt } = await readCopy<LibraryItemOut>(COPY);
   return {
-    items: await withUnsent(rows, { copiedAt: syncedAt }),
+    items: await withUnsent(ITEMS, rows, { copiedAt: syncedAt }),
     copiedAt: syncedAt,
   };
 }

@@ -12,7 +12,8 @@ from sqlmodel import Session, and_, col, delete, or_, select
 
 from lifeboard.core.db import get_session
 from lifeboard.core.plugin import SyncHandler
-from lifeboard.plugins.library.db import next_received_at, write_transaction
+from lifeboard.core.writes import UtcDatetime, write_transaction
+from lifeboard.plugins.library.db import next_received_at
 from lifeboard.plugins.library.fts import index_item, search_item_ids
 from lifeboard.plugins.library.matching import (
     CheckOwnedResponse,
@@ -35,7 +36,6 @@ from lifeboard.plugins.library.models import (
     LibraryLookupCache,
     LookupResult,
     Status,
-    UtcDatetime,
     effective,
     to_out,
 )

@@ -534,7 +534,10 @@ it("a book that another tab is saving is listed without a chip", async () => {
     {
       ...queueKey(A),
       label: "Alpha",
-      body: { ...toInput(makeItem({ id: A, title: "Alpha" })) },
+      body: {
+        ...toInput(makeItem({ id: A, title: "Alpha" })),
+        updated_at: new Date().toISOString(),
+      },
     },
     () => answer.promise,
   );
