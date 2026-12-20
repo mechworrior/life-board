@@ -59,7 +59,7 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4). M4 offline queue + sync done (PR #12). M5 agent access done (PR #11). M7 GitHub plugin done (PR #13). M6 backups done (PR pending).
+Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4). M4 offline queue + sync done (PR #12). M5 agent access done (PR #11). M7 GitHub plugin done (PR #13). M6 backups done (PR #14).
 
 The PR that completes a milestone updates its status line here.
 
@@ -125,7 +125,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Parallel:** can overlap with M4.
 - **Done when:** an MCP client asks "do I already own X?" and gets the right answer.
 
-### M6 — Backups ✅ (done 20 Dec 2026, PR pending)
+### M6 — Backups ✅ (done 20 Dec 2026, PR #14)
 - **Delivered:** an opt-in `backup` container that stores a checked snapshot every night, and a restore command that keeps the replaced database (ADR 0020, `docs/OPERATIONS.md`). CI's `backup` job does the round trip with the same image and commands while the app writes.
 - **In:** a nightly SQLite snapshot to any S3-compatible bucket (MinIO locally), and a tested restore script.
 - **Needs:** M0 only.
