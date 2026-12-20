@@ -7,6 +7,7 @@ import {
   type QueuedWrite,
   readCopy,
   updateCopy,
+  withSyncLock,
 } from "@lifeboard/api-client";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
@@ -39,6 +40,7 @@ const server = {
   expiresAt: "2099-01-01T00:00:00Z",
   logout: 204,
   refuse: undefined as string | undefined,
+  keep: false, // a newer row for every synced write
   synced: [] as string[],
   paths: [] as string[],
 };
@@ -73,6 +75,7 @@ beforeEach(async () => {
     expiresAt: "2099-01-01T00:00:00Z",
     logout: 204,
     refuse: undefined,
+    keep: false,
     synced: [],
     paths: [],
   });
@@ -108,6 +111,10 @@ beforeEach(async () => {
       });
     if (pathname === "/api/sync") {
       const { operations } = (await request.json()) as { operations: Op[] };
+      if (server.keep)
+        return Response.json({
+          results: operations.map(() => ({ status: "kept" })),
+        });
       if (!server.refuse) server.synced.push(...operations.map((o) => o.id));
       return Response.json({
         results: operations.map(() =>
@@ -227,6 +234,16 @@ it("a session that ended while offline goes to sign-in, keeping the queue but no
   expect(await listQueue()).toEqual([]);
 });
 
+it("a session that is over when the app opens leaves nothing remembered", async () => {
+  open();
+  await screen.findByText("pings: 3");
+  expect(localStorage).not.toHaveLength(0);
+  server.session = false;
+  reopen();
+  await screen.findByText("Sign in to Life-Board");
+  expect(localStorage).toHaveLength(0);
+});
+
 // ---- sending ----
 
 it("a waiting entry shows on the Sync tab and goes when the connection is back", async () => {
@@ -295,18 +312,35 @@ it("a refused entry stays with its reason; it can be tried again or discarded", 
     expect(screen.getAllByText(/title is too long/)).toHaveLength(2),
   );
   server.refuse = undefined;
-  fireEvent.click((await row(1)).getByRole("button", { name: "Try again" }));
+  fireEvent.click(
+    (await row(1)).getByRole("button", { name: "Try again: Book 1" }),
+  );
   await waitFor(() => expect(server.synced).toEqual(["1"]));
 
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
-  fireEvent.click((await row(2)).getByRole("button", { name: "Discard" }));
+  fireEvent.click(
+    (await row(2)).getByRole("button", { name: "Discard: Book 2" }),
+  );
   expect(await listQueue()).toHaveLength(1);
   confirm.mockReturnValueOnce(true);
-  fireEvent.click((await row(2)).getByRole("button", { name: "Discard" }));
+  fireEvent.click(
+    (await row(2)).getByRole("button", { name: "Discard: Book 2" }),
+  );
   expect(
     await screen.findByText("Everything is on the server."),
   ).toBeInTheDocument();
   expect(server.synced).toEqual(["1"]);
+  // The button is gone: the keyboard goes on from the top of the screen.
+  expect(screen.getByRole("heading", { name: "Sync" })).toHaveFocus();
+});
+
+it("an entry that lost to a newer row offers no second try, which could only lose again", async () => {
+  server.keep = true;
+  await enqueue(write());
+  open("/sync");
+  expect(await screen.findByText(/newer change/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Discard/ })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /Try/ })).toBeNull();
 });
 
 // ---- sign-out ----
@@ -344,6 +378,33 @@ it("a sign-out the server did not take forgets nothing, and asks nothing when al
   expect(await screen.findByRole("alert")).toHaveTextContent("Sign-out failed");
   expect((await readCopy("dummy/rows")).rows).toHaveLength(1);
   expect(confirm).not.toHaveBeenCalled();
+});
+
+it("signing out without a server fails before it asks to lose anything", async () => {
+  open("/settings");
+  await screen.findByRole("button", { name: "Log out" });
+  server.up = false;
+  await enqueue(write());
+  const confirm = vi.spyOn(window, "confirm");
+  click("Log out");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Sign-out failed");
+  expect(confirm).not.toHaveBeenCalled();
+  expect(await listQueue()).toHaveLength(1);
+});
+
+it("signing out waits for a send or pull in progress", async () => {
+  open("/settings");
+  await screen.findByRole("button", { name: "Log out" });
+  await withSyncLock(async () => {
+    click("Log out");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Log out" })).toBeDisabled(),
+    );
+    // Long enough for a sign-out that does not wait; one that does can't be early.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.paths).not.toContain("/api/auth/logout");
+  });
+  await screen.findByText("Sign in to Life-Board");
 });
 
 // ---- what plugins declare ----
