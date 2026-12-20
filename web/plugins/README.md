@@ -13,4 +13,4 @@ This page holds the rules. The server half is in `api/lifeboard/plugins/README.m
   CI's `--frozen-lockfile` fails with `ERR_PNPM_PACKAGE_MANAGER_NO_IMPORTER`; `make check` does not catch it.
 - `web/shell/package.json` needs no change: the shell resolves `@lifeboard/plugin-*` through a tsconfig path
   (`tsconfig.app.json`) and a Vite alias (`vite.config.ts`, shared by Vitest).
-- MCP tools are server-only; the web half declares nothing for them.
+- MCP tools and `entries()` are server-only; the web half declares nothing for them.

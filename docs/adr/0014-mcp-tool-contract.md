@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-20
-- Enforced by: `validate_plugins` (`api/lifeboard/core/registry.py`), tested in `api/tests/test_registry.py`. The read-only session and the error reporting are not enforced yet: the MCP server does that in M5.
+- Enforced by: `validate_plugins` (`api/lifeboard/core/registry.py`), tested in `api/tests/test_registry.py`. The read-only session, deadline, result check and error reporting: `api/tests/test_mcp_server.py`.
 - Source: Phase 5 of the [agent-first plan](../research/agent-first/plan.md) ("Document the `McpTool` handler signature"); `docs/ROADMAP.md` (Agent invariants: tools are read-only until write tools are approved).
 
 This changes the plugin contract (`api/lifeboard/core/plugin.py`). Tony's handoff of 2026-12-20 allows contract changes a milestone needs, with an ADR; he can still reverse it on return.
@@ -25,5 +25,5 @@ This changes the plugin contract (`api/lifeboard/core/plugin.py`). Tony's handof
 - Core adding the prefix to a short name: the full name would not be greppable in the plugin.
 
 ## Consequences
-- The M5 server must open the read-only session, set a deadline, validate the result against `output_model` and test that a write is refused.
+- The MCP server ([0015](0015-mcp-python-sdk-stateless-http.md)) opens the read-only session, sets a deadline, validates the result against `output_model` and tests that a write is refused.
 - Write tools need a new decision and a new contract.

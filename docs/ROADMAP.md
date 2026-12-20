@@ -59,7 +59,7 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3); barcode scanning follows in PR #4.
+Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3); barcode scanning follows in PR #4; M5 done (PR pending).
 
 The PR that completes a milestone updates its status line here.
 
@@ -114,7 +114,8 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Needs:** M2 (sync is a protected route) and M3 (the first user).
 - **Done when:** the offline Playwright test passes with exactly one synced item.
 
-### M5 — Agent access
+### M5 — Agent access ✅ (done 20 Dec 2026, PR pending)
+- **Delivered:** a read-only MCP server at `/mcp` on the official SDK (ADR 0015), the optional `entries()` contract (ADR 0016), and a log line per call. The "do I already own X?" test asks through a real MCP client (`api/tests/library/test_library_mcp.py`).
 - **Goal:** Claude can answer from Life-Board data.
 - **In:**
   - MCP server at `/mcp` with token auth and call logging.

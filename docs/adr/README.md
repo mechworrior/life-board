@@ -33,3 +33,5 @@ One page each: what was decided, why, what it was weighed against, and where it 
 | [0012](0012-hardening-stop-rule.md) | Hardening stop rule for input and secret validation | accepted |
 | [0013](0013-agent-first-repo-structure.md) | Agent-first repo structure | accepted |
 | [0014](0014-mcp-tool-contract.md) | MCP tool contract: typed, namespaced, read-only | accepted |
+| [0015](0015-mcp-python-sdk-stateless-http.md) | MCP server: the official Python SDK over stateless HTTP | accepted |
+| [0016](0016-entries-contract.md) | entries(): an optional way to read a plugin's records | accepted |

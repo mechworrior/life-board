@@ -76,6 +76,8 @@ Ask Tony before adding a dependency or a service that needs a key.
 - Set `model_config = ConfigDict(extra="forbid")` on the args model, so a misspelled field fails instead of being dropped and the call running without it.
 - Write the description for the agent: what it answers, not how.
 
+To let the agent read the records themselves, add `entries()` to the plugin class. Library's is in `entries.py`: not deleted, newest first by `created_at`, one page at a time by `(created_at, id)`, with the search the page uses. The rules are in the server README and [ADR 0016](../adr/0016-entries-contract.md). A plugin without it still works; the agent is told it has no entries.
+
 ## 7. Web
 
 `web/plugins/<id>/src/index.ts` declares everything the shell shows.
@@ -100,6 +102,7 @@ Run `make api-client` after every change to a route or model. Add short type nam
 | `summary()` with a fixed range | `api/tests/library/test_library_summary.py` |
 | Outside HTTP from fixtures, and when it fails | `api/tests/library/test_library_ndl.py` |
 | Tools, including bad input | `api/tests/library/test_library_matching.py` |
+| Tools and entries as an agent calls them | `api/tests/library/test_library_mcp.py` |
 | Pages and sheets with a fake API | `web/plugins/library/src/library.test.tsx` |
 | The main flow on phone and desktop | `web/e2e/tests/library.spec.ts` |
 

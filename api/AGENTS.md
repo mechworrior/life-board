@@ -19,6 +19,9 @@ Python 3.12+, FastAPI, SQLModel on SQLite, Alembic, pytest, ruff. Root rules: `.
 - Auth request bodies are checked (base64url tokens, flow and credential ids; no lone surrogates) before
   any hashing or DB lookup; failures are 422.
 - MCP uses its own bearer token (`MCP_TOKEN`, `core/mcp_auth.py`) and never accepts the cookie; `/mcp` sits outside `/api` (ADR 0004).
+  `McpMiddleware` (`core/mcp_server.py`) answers `/mcp` and its look-alikes (`/MCP`, `//mcp`, `/mcp/x`) before routing: 401 without
+  the token, before the body is read; then the 1 MiB cap and the `/api` JSON rules; then the SDK (ADR 0015).
+- MCP calls are logged with argument names only. Never log a value an agent or plugin sent, nor the token.
 
 ## Request bodies
 
