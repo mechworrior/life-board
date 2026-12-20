@@ -1,13 +1,18 @@
+import asyncio
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from lifeboard.core.db import get_session
+from lifeboard.plugins.library import routes
 from lifeboard.plugins.library.models import LibraryItem
+from lifeboard.plugins.library.ndl import NdlClient, get_ndl_client
 from lifeboard.plugins.library.routes import router
 
 SHANGRILA = "9784065411100"
@@ -27,22 +32,29 @@ def _body(minutes: int = 0, **kw) -> dict:
 
 
 @pytest.fixture
-def client(library_session: Session, make_ndl_client):
-    from lifeboard.plugins.library.ndl import get_ndl_client
+def client_with(library_session: Session):
+    """Build a context-managed client whose routes use the given NDL client."""
 
-    app = FastAPI()
-    app.include_router(router, prefix="/api/library")
-    ndl = make_ndl_client()
+    def make(ndl: NdlClient) -> TestClient:
+        app = FastAPI()
+        app.include_router(router, prefix="/api/library")
 
-    def session_dep():
-        yield library_session
+        def session_dep():
+            yield library_session
 
-    async def ndl_dep():
-        return ndl
+        async def ndl_dep():
+            return ndl
 
-    app.dependency_overrides[get_session] = session_dep
-    app.dependency_overrides[get_ndl_client] = ndl_dep
-    with TestClient(app) as c:
+        app.dependency_overrides[get_session] = session_dep
+        app.dependency_overrides[get_ndl_client] = ndl_dep
+        return TestClient(app)
+
+    return make
+
+
+@pytest.fixture
+def client(client_with, make_ndl_client):
+    with client_with(make_ndl_client()) as c:
         yield c
 
 
@@ -258,3 +270,71 @@ def test_check_owned_empty_after_normalizing_is_422(client) -> None:
     _add(client, title="Dune")
     assert _check(client, title="・").status_code == 422
     assert _check(client, creator="・", title=" ").status_code == 422
+
+
+OWNED_24 = {"title": "mine", "series": "シャングリラフロンティア", "series_index": "24"}
+
+
+def test_check_owned_looks_up_an_isbn_never_seen_before(client, ndl_calls) -> None:
+    _add(client, **OWNED_24, isbn13=OTHER)
+    body = _check(client, isbn=SHANGRILA).json()
+    assert body["verdict"] == "different_edition"
+    assert [i["title"] for i in body["items"]] == ["mine"]
+    assert _check(client, isbn=SHANGRILA).json() == body
+    assert ndl_calls == [SHANGRILA]  # cached after the first time
+
+
+def test_check_owned_exact_isbn_needs_no_lookup(client, ndl_calls) -> None:
+    _add(client, isbn13=SHANGRILA)
+    assert _check(client, isbn=SHANGRILA).json()["verdict"] == "owned"
+    assert _check(client, title="Mine").json()["verdict"] == "owned"
+    assert ndl_calls == []
+
+
+def test_check_owned_deleted_copy_still_needs_the_lookup(client, ndl_calls) -> None:
+    item_id = _add(client, isbn13=SHANGRILA)
+    deleted = _body(5, isbn13=SHANGRILA, deleted_at=_ts(5))
+    client.put(f"/api/library/items/{item_id}", json=deleted)
+    _add(client, **OWNED_24, isbn13=OTHER)
+    assert _check(client, isbn=SHANGRILA).json()["verdict"] == "different_edition"
+    assert ndl_calls == [SHANGRILA]
+
+
+def _raise(exc: Exception):
+    raise exc
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        lambda request: _raise(httpx.ConnectError("down", request=request)),
+        lambda request: _raise(RuntimeError("bug")),
+        lambda request: httpx.Response(503),
+        lambda request: httpx.Response(200, text="<not xml"),
+    ],
+    ids=["unreachable", "unexpected", "503", "bad-xml"],
+)
+def test_check_owned_survives_a_failed_lookup(client_with, make_ndl_client, handler) -> None:
+    with client_with(make_ndl_client(handler)) as client:
+        _add(client, **OWNED_24, isbn13=OTHER)
+        r = _check(client, isbn=SHANGRILA)
+        assert (r.status_code, r.json()) == (200, {"verdict": "not_found", "items": []})
+        assert _check(client, isbn=SHANGRILA, title="mine").json()["verdict"] == "owned"
+
+
+def test_check_owned_does_not_wait_for_a_slow_lookup(client_with, monkeypatch) -> None:
+    class Hanging(NdlClient):
+        async def fetch_isbn(self, isbn13: str) -> str:
+            await asyncio.sleep(30)
+            raise AssertionError("not cancelled")
+
+    monkeypatch.setattr(routes, "CHECK_OWNED_LOOKUP_S", 0.05)
+    started = time.monotonic()
+    with client_with(Hanging(httpx.AsyncClient())) as client:
+        r = _check(client, isbn=SHANGRILA)
+    assert (r.status_code, r.json()["verdict"]) == (200, "not_found")
+    assert time.monotonic() - started < 10
+
+
+def test_check_owned_lookup_wait_is_bounded() -> None:
+    assert 0 < routes.CHECK_OWNED_LOOKUP_S <= 5

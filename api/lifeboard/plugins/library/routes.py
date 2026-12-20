@@ -1,5 +1,7 @@
 """Library HTTP routes; mounted by the registry under /api/library."""
 
+import asyncio
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
@@ -43,6 +45,11 @@ from lifeboard.plugins.library.normalize import (
 from lifeboard.plugins.library.retry_job import lifespan
 
 router = APIRouter(lifespan=lifespan)
+
+logger = logging.getLogger(__name__)
+
+# How long check-owned (asked in a bookshop) waits for NDL before answering without it.
+CHECK_OWNED_LOOKUP_S = 4.0
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -256,9 +263,28 @@ def _upsert_collection(
     return _collection_out(row)
 
 
+async def _cache_lookup(session: Session, client: NdlClient, isbn13: str) -> None:
+    """Try to have the lookup cached for check-owned; on any failure answer without it."""
+    has_copy = select(LibraryItem.id).where(
+        LibraryItem.isbn13 == isbn13,
+        LibraryItem.status != "gone",
+        col(LibraryItem.deleted_at).is_(None),
+    )
+    if session.exec(has_copy).first() is not None:
+        return
+    try:
+        async with asyncio.timeout(CHECK_OWNED_LOOKUP_S):
+            await lookup(session, client, isbn13)
+    except TimeoutError:
+        logger.info("check-owned lookup timed out")
+    except Exception:
+        logger.exception("check-owned lookup failed")
+
+
 @router.get("/check-owned", response_model=CheckOwnedResponse)
-def get_check_owned(
+async def get_check_owned(
     session: SessionDep,
+    client: Annotated[NdlClient, Depends(get_ndl_client)],
     isbn: str | None = None,
     title: str | None = None,
     creator: str | None = None,
@@ -269,6 +295,8 @@ def get_check_owned(
     creator = creator if creator and normalize_name(creator) else None
     if not (isbn13 or title or creator):
         raise HTTPException(status_code=422, detail="give an isbn, title or creator")
+    if isbn13:  # series and volume of a special edition come from its cached lookup
+        await _cache_lookup(session, client, isbn13)
     return check_owned_response(session, isbn=isbn13, title=title, creator=creator)
 
 
