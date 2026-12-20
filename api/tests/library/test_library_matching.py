@@ -387,3 +387,12 @@ def test_long_titles_are_matched_in_linear_time() -> None:
     for title in ("a" + " " * 200_000 + "b", "1 " * 100_000 + "x", "(" * 200_000):
         assert check_owned(TITANS, title=title).verdict == "not_found"
     assert time.monotonic() - started < 10
+
+
+def test_tool_refuses_an_invalid_isbn(library_session) -> None:
+    for isbn in ("978-4-06-541110-1", "123"):
+        args = CheckOwnedArgs(isbn=isbn, title="進撃の巨人")
+        with pytest.raises(ValueError, match="invalid ISBN"):
+            asyncio.run(check_owned_tool(_ctx(library_session), args))
+    result = asyncio.run(check_owned_tool(_ctx(library_session), CheckOwnedArgs(isbn=" ")))
+    assert result.verdict == "not_found"
