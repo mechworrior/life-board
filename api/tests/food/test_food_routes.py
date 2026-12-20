@@ -30,9 +30,10 @@ def test_the_same_write_twice_is_one_row(food) -> None:
     assert food.log()["meals"] == [first]
 
 
-def test_an_older_write_loses_and_a_newer_one_replaces_the_row(food) -> None:
+def test_an_older_or_equal_write_loses_and_a_newer_one_replaces_the_row(food) -> None:
     food.log_meal(KEY, 5, kcal=700)
     assert food.log_meal(KEY, 1, kcal=300)["kcal"] == 700
+    assert food.log_meal(KEY, 5, kcal=300)["kcal"] == 700
     newer = food.put(
         f"meals/{KEY}", meal(9, day="2026-12-19") | {"created_at": "2026-02-02T00:00Z"}
     )

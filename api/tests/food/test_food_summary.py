@@ -146,12 +146,26 @@ def test_the_app_serves_it(food) -> None:
 # ---- entries ----
 
 
-def test_entries_page_through_the_meals_newest_first(food) -> None:
-    def page(**query):
+@pytest.fixture
+def page(food):
+    def get(**query):
         with Session(get_summary_engine()) as session:
             ctx = Ctx(session=session, settings=get_settings())
             return asyncio.run(plugin.entries(ctx, EntriesQuery(**{"limit": 10} | query)))
 
+    yield get
+    get_summary_engine().dispose()
+
+
+def test_paging_skips_no_meal_logged_at_the_same_moment(food, page) -> None:
+    ids = {food.log_meal()["id"] for _ in range(3)}
+    first = page(limit=2)
+    last = first.entries[-1]
+    rest = page(limit=2, after=EntryPosition(timestamp=last.timestamp, id=last.id))
+    assert {e.id for e in first.entries + rest.entries} == ids
+
+
+def test_entries_page_through_the_meals_newest_first(food, page) -> None:
     for n, name in enumerate(["Ramen", None, "ÉCLAIR", "Gone"]):
         food.log_meal(
             name=name,
@@ -173,4 +187,3 @@ def test_entries_page_through_the_meals_newest_first(food) -> None:
     assert page(q="a\0").entries == []
     start, end = datetime(2026, 1, 2, 0, tzinfo=UTC), datetime(2026, 1, 2, 1, tzinfo=UTC)
     assert [e.title for e in page(start=start, end=end).entries] == ["Dinner", "Ramen"]
-    get_summary_engine().dispose()

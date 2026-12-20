@@ -1,13 +1,14 @@
 // Small parts that plugins which log things by day share (Food, Fitness).
 import { useEffect, useRef, useState } from "react";
-import { deviceOffset, offsetText } from "./days";
 
 export const inputCls =
   "w-full rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-50";
+// While a save runs a button is aria-disabled, and its handler does nothing: a browser takes the
+// keyboard focus off a disabled one.
 export const primaryBtn =
-  "rounded-md bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50";
+  "rounded-md bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50 aria-disabled:opacity-50";
 export const secondaryBtn =
-  "rounded-md border px-4 py-2 text-sm disabled:opacity-50";
+  "rounded-md border px-4 py-2 text-sm disabled:opacity-50 aria-disabled:opacity-50";
 export const listCls = "divide-y overflow-hidden rounded-lg border";
 
 const TICK_MS = 30_000;
@@ -80,39 +81,5 @@ export function CopyNote({ offline }: { offline?: { copiedAt?: string } }) {
         ? `From the copy on this device, last updated ${ago(offline.copiedAt)}.`
         : "The server can't be reached, and this device has no copy yet."}
     </p>
-  );
-}
-
-/** Shown while this device's clock is not the one the reminder goes by. It never switches by
- * itself: a phone abroad and a PC at home would keep changing it back. */
-export function OffsetNotice({
-  stored,
-  disabled,
-  problem,
-  onUse,
-}: {
-  stored?: number; // minutes from UTC; unset: there are no settings yet
-  disabled: boolean;
-  problem?: string;
-  onUse: (device: number) => void;
-}) {
-  const device = deviceOffset();
-  if (stored === undefined || stored === device) return null;
-  return (
-    <div className="space-y-2 rounded-lg border border-amber-500 p-3 text-sm">
-      <p>
-        Reminders use {offsetText(stored)}, this device is on{" "}
-        {offsetText(device)}.
-      </p>
-      <button
-        type="button"
-        className={secondaryBtn}
-        disabled={disabled}
-        onClick={() => onUse(device)}
-      >
-        Use this device's time
-      </button>
-      {problem && <Problem>{problem}</Problem>}
-    </div>
   );
 }

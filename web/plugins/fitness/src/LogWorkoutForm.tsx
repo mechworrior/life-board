@@ -50,7 +50,7 @@ function OneWorkout({
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<Workout & { queued: boolean }>();
   const save = useSaveWorkout();
-  const busy = useRef(false); // a second tap can come before the button is disabled
+  const busy = useRef(false); // a second tap can come before React knows that it runs
 
   const values = { kind: "", minutes: "", note: "", day: today, ...typed };
   const kind = values.kind.trim();
@@ -133,7 +133,11 @@ function OneWorkout({
       <WorkoutFields values={values} last={lastDay(today)} onChange={edit} />
       {error && <Problem>{error}</Problem>}
       {save.isError && !error && <Problem>Could not save. Try again.</Problem>}
-      <button type="submit" className={primaryBtn} disabled={save.isPending}>
+      <button
+        type="submit"
+        className={primaryBtn}
+        aria-disabled={save.isPending}
+      >
         Save
       </button>
     </form>

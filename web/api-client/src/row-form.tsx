@@ -1,5 +1,5 @@
 // A row in a list, which opens into a form to correct or delete it.
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { isUnreachable } from "./client";
 import type { EditResult } from "./rows";
 import { Problem, primaryBtn, secondaryBtn, useFocusOnMount } from "./ui";
@@ -53,6 +53,7 @@ export function EditForm<Fields extends { deleted_at: string | null }>({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (save.isPending) return;
     const values = read();
     if (typeof values === "string") return setError(values);
     // Only what was changed here, so another device's edits of the rest stay.
@@ -64,7 +65,7 @@ export function EditForm<Fields extends { deleted_at: string | null }>({
   }
 
   function remove() {
-    if (!window.confirm(`Delete "${title}"?`)) return;
+    if (save.isPending || !window.confirm(`Delete "${title}"?`)) return;
     change({ deleted_at: new Date().toISOString() } as Partial<Fields>);
   }
 
@@ -88,14 +89,14 @@ export function EditForm<Fields extends { deleted_at: string | null }>({
             <button
               type="submit"
               className={primaryBtn}
-              disabled={save.isPending}
+              aria-disabled={save.isPending}
             >
               Save
             </button>
             <button
               type="button"
               className={secondaryBtn}
-              disabled={save.isPending}
+              aria-disabled={save.isPending}
               onClick={remove}
             >
               Delete
@@ -105,8 +106,8 @@ export function EditForm<Fields extends { deleted_at: string | null }>({
         <button
           type="button"
           className={secondaryBtn}
-          disabled={save.isPending}
-          onClick={close}
+          aria-disabled={save.isPending}
+          onClick={() => save.isPending || close()}
         >
           Back
         </button>
@@ -125,13 +126,33 @@ export function RowItem({
 }) {
   const [open, setOpen] = useState(false);
   const wasOpen = useRef(false);
+  const item = useRef<HTMLLIElement>(null);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  // A row that leaves the list takes the focus with it: give that to the section's heading, or
+  // to the button that opens the section.
+  useLayoutEffect(() => {
+    const li = item.current;
+    const heading = li
+      ?.closest("section")
+      ?.querySelector<HTMLElement>("h3, button[aria-expanded]");
+    return () => {
+      const { activeElement, body } = document;
+      // A click does not focus a button in every browser; then the body has it.
+      if (
+        li?.contains(activeElement) ||
+        (isOpen.current && activeElement === body)
+      )
+        heading?.focus();
+    };
+  }, []);
   const close = () => {
     wasOpen.current = true;
     setOpen(false);
   };
-  if (open) return <li>{form(close)}</li>;
+  if (open) return <li ref={item}>{form(close)}</li>;
   return (
-    <li>
+    <li ref={item}>
       <button
         type="button"
         // Takes the focus back after the form.

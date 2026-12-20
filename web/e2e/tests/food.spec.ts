@@ -41,7 +41,14 @@ test("meals logged, corrected and deleted offline on the phone: the desktop gets
   await desk.goto("/apps/food");
   await desk.getByLabel("Daily goal in kcal").fill("2000");
   await desk.getByRole("button", { name: "Save" }).click();
-  await expect(desk.getByRole("region", { name: "Settings" })).toBeVisible();
+  const settings = desk.getByRole("region", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  // With the keyboard: a saved form must not throw the focus back to the start of the page.
+  await expect(dayOf(desk).getByRole("heading")).toBeFocused();
+  await settings.getByLabel("Remind me to log dinner from").fill("21:00");
+  await settings.getByRole("button", { name: "Save" }).press("Enter");
+  await expect(settings.getByText("Saved")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Save" })).toBeFocused();
   await dayOf(desk).getByRole("button", { name: "Log meal" }).click();
   await desk.getByLabel("kcal", { exact: true }).fill("300");
   await desk.getByLabel("Name (optional)").fill("Toast");
@@ -52,8 +59,9 @@ test("meals logged, corrected and deleted offline on the phone: the desktop gets
   // Only the favourite is wanted here.
   desk.on("dialog", (dialog) => dialog.accept());
   await dayOf(desk).getByRole("button", { name: /Toast/ }).click();
-  await dayOf(desk).getByRole("button", { name: "Delete" }).click();
+  await dayOf(desk).getByRole("button", { name: "Delete" }).press("Enter");
   await expect(desk.getByText("No meals logged.")).toBeVisible();
+  await expect(dayOf(desk).getByRole("heading")).toBeFocused();
 
   // The phone has opened the app once, then loses its connection.
   const context = await browser.newContext({

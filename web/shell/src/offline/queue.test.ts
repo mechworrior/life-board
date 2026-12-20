@@ -13,6 +13,7 @@ import {
   QUEUE_EVENT,
   type QueuedWrite,
   readCopy,
+  refreshCopy,
   retryQueued,
   sendOrQueue,
   sendQueue,
@@ -515,6 +516,41 @@ it("the end of a session forgets the copies, signing out forgets everything", as
   await clearOfflineData();
   expect(await readCopy("library/items")).toEqual({ rows: [] });
   expect(await listQueue()).toEqual([]);
+});
+
+it("refreshCopy: in turn with the sync, one pull for the saves made meanwhile, errors ignored", async () => {
+  const steps: string[] = [];
+  let finish = () => {};
+  const first = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const syncing = withSyncLock(async () => {
+    await first;
+    steps.push("sync done");
+  });
+  let pulls = 0;
+  const pull = async () => {
+    const n = ++pulls;
+    steps.push(`pull ${n} starts`);
+    if (n === 1) refreshCopy(pull); // a save while it runs needs another one
+    await Promise.resolve();
+    steps.push(`pull ${n} ends`);
+    throw new Error("the copy stays as it was");
+  };
+  refreshCopy(pull);
+  refreshCopy(pull);
+  expect(steps).toEqual([]);
+  finish();
+  await syncing;
+  await vi.waitFor(() => expect(steps).toContain("pull 2 ends"));
+  await withSyncLock(async () => {});
+  expect(steps).toEqual([
+    "sync done",
+    "pull 1 starts",
+    "pull 1 ends",
+    "pull 2 starts",
+    "pull 2 ends",
+  ]);
 });
 
 // Last: the second tab's copy of the module keeps listening.

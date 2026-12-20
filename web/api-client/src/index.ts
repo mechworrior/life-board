@@ -7,6 +7,7 @@ export * from "./goals";
 export * from "./offline";
 export * from "./row-form";
 export * from "./rows";
+export * from "./settings-form";
 export * from "./ui";
 export type { components, paths };
 export type Summary = components["schemas"]["Summary"];

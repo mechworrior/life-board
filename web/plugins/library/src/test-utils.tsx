@@ -81,6 +81,8 @@ export function fakeLibrary(items: LibraryItemOut[] = []) {
       };
     if (c.path === "/api/library/items")
       return { items: [...db.values()].filter((i) => !i.deleted_at) };
+    if (c.path === "/api/library/changes")
+      return { items: [...db.values()], more: false };
     if (c.path === "/api/sync") {
       const { operations } = c.body as {
         operations: { id: string; body: LibraryItemOut }[];

@@ -1,5 +1,10 @@
 // The shared day rules of @lifeboard/api-client; the server's half is api/tests/test_days.py.
-import { addDays, dayAt, offsetText } from "@lifeboard/api-client";
+import {
+  addDays,
+  dayAt,
+  deviceOffset,
+  offsetText,
+} from "@lifeboard/api-client";
 import { expect, it } from "vitest";
 
 it.each([
@@ -26,4 +31,14 @@ it.each([
   [345, "UTC+5:45"],
 ])("writes an offset of %i minutes as %s", (minutes, text) => {
   expect(offsetText(minutes)).toBe(text);
+});
+
+it.each([
+  [-540, 540], // Japan: getTimezoneOffset counts the other way
+  [300, -300],
+  [0, 0], // toBe tells 0 from -0
+])("getTimezoneOffset %i is an offset of %i minutes", (browser, offset) => {
+  const at = new Date();
+  at.getTimezoneOffset = () => browser;
+  expect(deviceOffset(at)).toBe(offset);
 });

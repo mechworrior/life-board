@@ -17,10 +17,10 @@ import {
   nextUpdatedAt,
   orOffline,
   readCopy,
+  refreshCopy,
   saveRow,
   unwrap,
   updateCopy,
-  withSyncLock,
   withUnsent,
 } from "@lifeboard/api-client";
 import {
@@ -172,10 +172,6 @@ export function useUnsentWorkouts() {
 const refetch = (qc: QueryClient) =>
   void qc.invalidateQueries({ queryKey: ["fitness"] });
 
-// What the server has just taken must be there too when the app is next opened offline. The shell
-// refreshes the copy itself after sending what was queued.
-const refreshCopy = () => void withSyncLock(pullLog).catch(() => {});
-
 /** Saves a new workout, or queues it when the server can't be reached. */
 export function useSaveWorkout() {
   const qc = useQueryClient();
@@ -183,9 +179,8 @@ export function useSaveWorkout() {
     networkMode: "always", // offline: queue now, don't wait for a connection
     mutationFn: ({ id, fields }: { id: string; fields: WorkoutFields }) =>
       saveRow(WORKOUTS, id, fields),
-    onSuccess: (result) => {
-      if ("sent" in result) refreshCopy();
-    },
+    // What was queued is followed by a pull of its own, once it is sent.
+    onSuccess: (result) => "queued" in result || refreshCopy(pullLog),
     onSettled: () => refetch(qc),
   });
 }
@@ -197,9 +192,7 @@ export function useEditWorkout(id: string) {
     networkMode: "always",
     mutationFn: (changes: Partial<WorkoutFields>) =>
       editRow(WORKOUTS, id, () => changes),
-    onSuccess: ({ outcome }) => {
-      if (outcome !== "queued") refreshCopy();
-    },
+    onSuccess: ({ outcome }) => outcome === "queued" || refreshCopy(pullLog),
     onSettled: () => refetch(qc),
   });
 }
@@ -220,11 +213,11 @@ export function useSaveSettings() {
     mutationFn: async ({ goal, utc_offset_minutes }: SettingsChange) => {
       const signal = AbortSignal.timeout(SAVE_TIMEOUT_MS);
       const today = dayAt();
-      const { goals, settings } = await getLog(today, today, signal);
+      let { goals, settings } = await getLog(today, today, signal);
       if (goal) {
         // The week goes by its Sunday, so it must come after every goal up to that day.
         const start = goalStart(goals, today, sundayOf(weekOf(today)));
-        unwrap(
+        const saved = unwrap(
           await api().PUT("/api/fitness/goals/{goal_id}", {
             params: { path: { goal_id: goal.id } },
             body: {
@@ -235,21 +228,30 @@ export function useSaveSettings() {
             signal,
           }),
         );
+        goals = [...goals.filter((g) => g.id !== saved.id), saved];
       }
-      if (settings && utc_offset_minutes === undefined) return;
-      unwrap(
-        await api().PUT("/api/fitness/settings", {
-          body: {
-            utc_offset_minutes: utc_offset_minutes ?? deviceOffset(),
-            updated_at: settings
-              ? nextUpdatedAt(settings.updated_at)
-              : new Date().toISOString(),
-          },
-          signal,
-        }),
-      );
+      if (!settings || utc_offset_minutes !== undefined)
+        settings = unwrap(
+          await api().PUT("/api/fitness/settings", {
+            body: {
+              utc_offset_minutes: utc_offset_minutes ?? deviceOffset(),
+              updated_at: settings
+                ? nextUpdatedAt(settings.updated_at)
+                : new Date().toISOString(),
+            },
+            signal,
+          }),
+        );
+      return { goals, settings };
     },
-    onSuccess: refreshCopy,
+    onSuccess: (now) => {
+      // Shown at once: the form lets go of what was typed, and must not fall back to the old.
+      qc.setQueriesData<LocalLog>(
+        { queryKey: ["fitness", "log"] },
+        (log) => log && { ...log, ...now },
+      );
+      refreshCopy(pullLog);
+    },
     onSettled: () => refetch(qc),
   });
 }

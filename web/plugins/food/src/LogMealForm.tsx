@@ -186,14 +186,18 @@ function OneMeal({
       {error && <Problem>{error}</Problem>}
       {save.isError && !error && <Problem>Could not save. Try again.</Problem>}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={primaryBtn} disabled={save.isPending}>
+        <button
+          type="submit"
+          className={primaryBtn}
+          aria-disabled={save.isPending}
+        >
           Save
         </button>
         {day === today && (
           <button
             type="button"
             className={secondaryBtn}
-            disabled={save.isPending}
+            aria-disabled={save.isPending}
             onClick={() => send({ slot: "dinner", name: "Skipped", kcal: 0 })}
           >
             No dinner today

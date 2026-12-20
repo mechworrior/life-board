@@ -3,17 +3,24 @@ import {
   type Day,
   dayAt,
   listCls,
+  OffsetNotice,
   primaryBtn,
   secondaryBtn,
   useNow,
 } from "@lifeboard/api-client";
 import { ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { covers, type LocalLog, useLog, WEEKS_BACK } from "./api";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import {
+  covers,
+  type LocalLog,
+  useLog,
+  useSaveSettings,
+  WEEKS_BACK,
+} from "./api";
 import { LogWorkoutForm } from "./LogWorkoutForm";
 import { addWeeks, ofGoal, weekGoal, weekOf, weekText } from "./lib";
 import { WorkoutList } from "./rows";
-import { OffsetNotice, SettingsForm } from "./SettingsForm";
+import { SettingsForm } from "./SettingsForm";
 
 interface Week {
   log: LocalLog;
@@ -36,33 +43,14 @@ const doneIn = (week: Pick<Week, "log" | "monday">) =>
 
 function Workouts({
   onOpen,
-  onGone,
   ...week
 }: Week & {
   onOpen: (change: 1 | -1) => void; // see WorkoutList
-  onGone: () => void; // the workout that had the focus is no longer in this week
 }) {
   const workouts = workoutsIn(week);
   const known = covers(week.log, week.monday);
-  const hadFocus = useRef(false);
-  const ids = workouts.map((w) => w.id).join();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: when the list has changed
-  useEffect(() => {
-    if (hadFocus.current && document.activeElement === document.body) onGone();
-  }, [ids]);
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: it only notes where the focus is
-    <div
-      className="space-y-3"
-      onFocus={() => {
-        hadFocus.current = true;
-      }}
-      onBlur={(e) => {
-        // Without a next element the one that had the focus may have been removed.
-        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
-          hadFocus.current = false;
-      }}
-    >
+    <div className="space-y-3">
       {!known && (
         // An empty week would read as "nothing done".
         <p className="text-sm">
@@ -122,36 +110,33 @@ function PastWeek({
 }: Week & { onOpen: (change: 1 | -1) => void }) {
   const { log, monday } = week;
   const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
   return (
     <li>
-      <button
-        ref={button}
-        type="button"
-        aria-expanded={open}
-        className="flex w-full items-center gap-3 p-3 text-left text-sm hover:bg-accent"
-        onClick={() => setOpen(!open)}
-      >
-        <span className="min-w-0 flex-1">{weekText(monday)}</span>
-        <span className="font-medium">
-          {covers(log, monday)
-            ? ofGoal(doneIn(week).length, weekGoal(log.goals, monday))
-            : "No data"}
-        </span>
-        <ChevronDown
-          aria-hidden="true"
-          className={`size-4 shrink-0 ${open ? "rotate-180" : ""}`}
-        />
-      </button>
-      {open && (
-        <div className="px-3 pb-3">
-          <Workouts
-            {...week}
-            onOpen={onOpen}
-            onGone={() => button.current?.focus()}
+      {/* A section: RowItem looks for its button. */}
+      <section>
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex w-full items-center gap-3 p-3 text-left text-sm hover:bg-accent"
+          onClick={() => setOpen(!open)}
+        >
+          <span className="min-w-0 flex-1">{weekText(monday)}</span>
+          <span className="font-medium">
+            {covers(log, monday)
+              ? ofGoal(doneIn(week).length, weekGoal(log.goals, monday))
+              : "No data"}
+          </span>
+          <ChevronDown
+            aria-hidden="true"
+            className={`size-4 shrink-0 ${open ? "rotate-180" : ""}`}
           />
-        </div>
-      )}
+        </button>
+        {open && (
+          <div className="px-3 pb-3">
+            <Workouts {...week} onOpen={onOpen} />
+          </div>
+        )}
+      </section>
     </li>
   );
 }
@@ -164,7 +149,9 @@ function Content({
   weeksBack,
   onEarlier,
   onOpen,
+  heading,
 }: Week & {
+  heading: RefObject<HTMLHeadingElement | null>;
   weeksBack: number;
   onEarlier: () => void;
   onOpen: (change: 1 | -1) => void;
@@ -180,16 +167,14 @@ function Content({
         : "An earlier week";
   const title = titleOf(monday);
 
-  const heading = useRef<HTMLHeadingElement>(null);
-  const focusHeading = () => heading.current?.focus();
-  const settingUp = !log.settings && !log.offline;
-  const wasSettingUp = useRef(settingUp);
+  const hasNext = workoutsIn(after).length > 0;
+  const hadNext = useRef(hasNext);
   useEffect(() => {
-    // The form of the first visit is gone, and the focus with it.
-    if (wasSettingUp.current && document.activeElement === document.body)
+    // The last workout of next week is gone, its heading too, and the focus with them.
+    if (hadNext.current && !hasNext && document.activeElement === document.body)
       heading.current?.focus();
-    wasSettingUp.current = settingUp;
-  }, [settingUp]);
+    hadNext.current = hasNext;
+  }, [hasNext, heading]);
 
   return (
     <>
@@ -205,7 +190,7 @@ function Content({
           <p className="text-sm text-foreground/60">{weekText(monday)}</p>
         </div>
         <WeekTotal {...shown} />
-        <Workouts {...shown} onGone={focusHeading} onOpen={onOpen} />
+        <Workouts {...shown} onOpen={onOpen} />
         {adding && (
           <div className="rounded-lg border p-4">
             <LogWorkoutForm />
@@ -222,10 +207,12 @@ function Content({
       </section>
 
       {/* On a Sunday a workout can have tomorrow's date. */}
-      {workoutsIn(after).length > 0 && (
+      {hasNext && (
         <section aria-label={titleOf(after.monday)} className="space-y-3">
-          <h3 className="font-semibold">{titleOf(after.monday)}</h3>
-          <Workouts {...after} onOpen={onOpen} onGone={focusHeading} />
+          <h3 tabIndex={-1} className="font-semibold outline-none">
+            {titleOf(after.monday)}
+          </h3>
+          <Workouts {...after} onOpen={onOpen} />
         </section>
       )}
 
@@ -264,12 +251,20 @@ export default function Page() {
   const monday = weekOf(held.current);
   const [weeksBack, setWeeksBack] = useState(WEEKS_BACK);
   const { data: log, isError, refetch } = useLog(monday, weeksBack);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // For a save whose section then goes away, and the focus with it.
+  const toWeek = () => heading.current?.focus();
   return (
     <div className="max-w-2xl space-y-8">
       <div className="space-y-3">
         <h2 className="text-xl font-semibold">Fitness</h2>
         <CopyNote offline={log?.offline} />
-        {log && <OffsetNotice log={log} />}
+        <OffsetNotice
+          stored={log?.settings?.utc_offset_minutes}
+          save={useSaveSettings()}
+          offline={log?.offline !== undefined}
+          onSaved={toWeek}
+        />
         {!log && !isError && <p className="text-sm">Loading...</p>}
         {isError && (
           <>
@@ -292,7 +287,7 @@ export default function Page() {
           className="space-y-3 rounded-lg border border-neutral-900 p-4"
         >
           <h3 className="font-semibold">Set a weekly goal</h3>
-          <SettingsForm log={log} monday={weekOf(today)} />
+          <SettingsForm log={log} monday={weekOf(today)} onSaved={toWeek} />
         </section>
       )}
       {log && (
@@ -301,6 +296,7 @@ export default function Page() {
           monday={monday}
           today={today}
           weeksBack={weeksBack}
+          heading={heading}
           onOpen={(change) => setOpenForms((n) => n + change)}
           onEarlier={() => setWeeksBack(weeksBack + WEEKS_BACK)}
         />

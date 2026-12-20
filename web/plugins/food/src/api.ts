@@ -20,12 +20,14 @@ import {
   nextUpdatedAt,
   orOffline,
   readCopy,
+  refreshCopy,
   saveRow,
   unwrap,
   updateCopy,
   withUnsent,
 } from "@lifeboard/api-client";
 import {
+  keepPreviousData,
   type QueryClient,
   useMutation,
   useQuery,
@@ -168,18 +170,26 @@ async function readLog(start: Day, end: Day): Promise<LocalLog> {
   );
 }
 
-export function useLog(start: Day, end: Day) {
-  return useQuery({
-    queryKey: ["food", "log", start, end],
-    networkMode: "always", // offline: answer from the copy
-    ...askAgain,
-    queryFn: () => readLog(start, end),
-  });
-}
+const logOptions = (start: Day, end: Day) => ({
+  queryKey: ["food", "log", start, end],
+  networkMode: "always" as const, // offline: answer from the copy
+  ...askAgain,
+  queryFn: () => readLog(start, end),
+});
 
-/** The last 7 days and tomorrow: what the page opens with and the form needs. */
+export const firstOfWeek = (today: Day) => addDays(today, -6);
+
+/** The last 7 days and tomorrow: what the page opens with and the form needs. At 04:00 the week
+ * before stays until the new one is there; ask `covers` which days it knows. */
 export const useWeek = (today: Day) =>
-  useLog(addDays(today, -6), addDays(today, 1));
+  useQuery({
+    ...logOptions(firstOfWeek(today), addDays(today, 1)),
+    placeholderData: keepPreviousData,
+  });
+
+/** One day that is not in the week. */
+export const useOlderDay = (day: Day, enabled: boolean) =>
+  useQuery({ ...logOptions(day, day), enabled });
 
 /** The meals this device has not sent yet. */
 export function useUnsentMeals() {
@@ -222,6 +232,8 @@ export function useSaveMeal() {
         ));
       return { queued: "queued" in meal, favouriteFailed };
     },
+    // What was queued is followed by a pull of its own, once it is sent.
+    onSuccess: ({ queued }) => queued || refreshCopy(pullLog),
     onSettled: () => refetch(qc),
   });
 }
@@ -235,6 +247,7 @@ export function useEditRow<Row extends SyncedRow, Fields extends object>(
   return useMutation({
     networkMode: "always",
     mutationFn: (changes: Partial<Fields>) => editRow(kind, id, () => changes),
+    onSuccess: ({ outcome }) => outcome === "queued" || refreshCopy(pullLog),
     onSettled: () => refetch(qc),
   });
 }
@@ -257,9 +270,10 @@ export function useSaveSettings() {
       const signal = AbortSignal.timeout(SAVE_TIMEOUT_MS);
       const today = dayAt();
       const now = await getLog(today, today, signal);
+      let { goals } = now;
       if (goal) {
         const { from_day, updated_at } = goalStart(now.goals, today);
-        unwrap(
+        const saved = unwrap(
           await api().PUT("/api/food/goals/{goal_id}", {
             params: { path: { goal_id: goal.id } },
             body: {
@@ -271,8 +285,10 @@ export function useSaveSettings() {
             signal,
           }),
         );
+        goals = [...goals.filter((g) => g.id !== saved.id), saved];
       }
-      if (now.settings && Object.keys(settings).length === 0) return;
+      if (now.settings && Object.keys(settings).length === 0)
+        return { goals, settings: now.settings };
       const { dinner_from, utc_offset_minutes } = now.settings ?? {
         dinner_from: null,
         utc_offset_minutes: deviceOffset(),
@@ -280,12 +296,21 @@ export function useSaveSettings() {
       const updated_at = now.settings
         ? nextUpdatedAt(now.settings.updated_at)
         : new Date().toISOString();
-      unwrap(
+      const saved = unwrap(
         await api().PUT("/api/food/settings", {
           body: { dinner_from, utc_offset_minutes, ...settings, updated_at },
           signal,
         }),
       );
+      return { goals, settings: saved };
+    },
+    onSuccess: (now) => {
+      // Shown at once: the form lets go of what was typed, and must not fall back to the old.
+      qc.setQueriesData<LocalLog>(
+        { queryKey: ["food", "log"] },
+        (log) => log && { ...log, ...now },
+      );
+      refreshCopy(pullLog);
     },
     onSettled: () => refetch(qc),
   });

@@ -10,7 +10,7 @@ Both are built: `api/lifeboard/plugins/food/` and `web/plugins/food/`, and the s
 - Each row has a `day` (a date, no time). The form fills it in from the device's clock, shows it, and lets the user change it. The server never works it out again, so an entry sent two days late keeps its day.
 - A day runs from 04:00 to 04:00: at 00:30 the form offers yesterday's date. "Today" follows the same rule everywhere: the date of (local time minus 4 hours).
 - The shared code for this: `api/lifeboard/core/days.py` on the server, `web/api-client/src/days.ts` on the device. Days before 2000 and after 2099 are refused.
-- Travelling: the device's clock decides, and old entries never move. A flight can make one day longer or shorter. We accept that.
+- Travelling: the device's clock decides, and old entries never move. A flight can make one day longer or shorter. A goal saved after flying west past midnight can end a day later, when the goal saved before it starts; saving it again fixes that. We accept both.
 
 ### "Today" on the server
 `summary()` gets UTC times and nothing about the device (`DateRange` in `api/lifeboard/core/plugin.py`).
@@ -40,7 +40,7 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 
 - The form makes one UUID when it opens, so a double tap saves one entry.
 - Set `worksOffline` on the quick action, and `offlineWrites: true` as Library does. Without it the page says "Changes here need a connection", although logging works (`web/shell/src/screens/apps.tsx`).
-- **Offline copy:** one route, `GET /log`, returns all that the page and the form need. `pullOffline` stores the answer as one row with `updateCopy` and replaces it each time, so no change feed is needed. The page puts waiting rows on top, by id.
+- **Offline copy:** one route, `GET /log`, returns all that the page and the form need. `pullOffline` stores the answer as one row with `updateCopy` and replaces it each time, so no change feed is needed. A save that reached the server pulls it again (`refreshCopy`), so what was saved online is there offline too. The page puts waiting rows on top, by id.
 
 ### How an attention item behaves
 - The contract has no "dismiss". Each summary works the items out again, and one goes away when its condition is false.
@@ -49,7 +49,24 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 - An entry logged offline clears the desktop's item only after the phone has sent it.
 
 ### Shared code
-Both plugins use `put_row` (the last-write-wins upsert) and `write_transaction` in `api/lifeboard/core/writes.py`, `goal_for` in `days.py` and `entries_page` in `entries.py` beside it. In `web/api-client/src/`: `rows.ts` (new, edited and waiting rows, with one `RowKind` per kind of row), `answers.ts` (the server's answer, or else the offline copy), `days.ts`, `goals.ts`, and the React parts `ui.tsx` and `row-form.tsx`.
+Both plugins use, on the server (`api/lifeboard/core/`): `put_row` (the last-write-wins upsert) and `write_transaction` in `writes.py`, `goal_for` in `days.py`, and `entries_page` in `entries.py`. On the device (`web/api-client/src/`):
+
+| File | What it does |
+|---|---|
+| `rows.ts` | New, edited and waiting rows, with one `RowKind` per kind of row |
+| `answers.ts` | The server's answer, or else the offline copy |
+| `offline.ts` | The queue and the copy; `refreshCopy` |
+| `days.ts`, `goals.ts` | Days, and which goal counts for a day |
+| `ui.tsx` | Classes and small parts |
+| `row-form.tsx` | A row in a list that opens into a form. When the row leaves the list, the focus goes to the `h3` of its `<section>`, or to the button that opens the section. |
+| `settings-form.tsx` | `GoalForm` (the goal and the settings) and `OffsetNotice` |
+
+While a save runs, its button is `aria-disabled` and does nothing. A `disabled` one would lose the keyboard focus.
+
+### A page that stays open
+- At 04:00 (Fitness: Monday 04:00) the query for "now" becomes another one. Keep the page and its forms mounted over that change: show the previous answer until the new one is there (`keepPreviousData`), but only for the days it covers.
+- A day the user chose stays; one that was not chosen follows the clock.
+- `GoalForm` forgets a typed value once it is saved and the page has the saved one. Otherwise the old value would go out again later, over another device's change. So the mutation puts the saved goal and settings into the query data in `onSuccess`. What was typed while the save ran stays, and becomes a goal of its own.
 
 ## 2. Food
 

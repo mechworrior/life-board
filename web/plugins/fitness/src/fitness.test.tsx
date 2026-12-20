@@ -60,6 +60,8 @@ function fakeServer() {
   const server = {
     online: true,
     loseAnswers: false, // takes a write, but the device never hears of it
+    holds: "", // a method whose answers wait for `held`
+    held: Promise.resolve(),
     beforePut: undefined as (() => void) | undefined, // another device is just ahead
     workouts: new Map<string, FitnessWorkoutOut>(),
     goals: new Map<string, FitnessGoalOut>(),
@@ -82,6 +84,7 @@ function fakeServer() {
     if (!server.online) throw new TypeError("Failed to fetch");
     const url = new URL(request.url);
     const [kind, id] = url.pathname.split("/").slice(3);
+    if (request.method === server.holds) await server.held;
     if (kind === "log") {
       const start = url.searchParams.get("start") ?? "";
       const end = url.searchParams.get("end") ?? "";
@@ -174,6 +177,17 @@ function setUp(...goals: FitnessGoalOut[]) {
   for (const g of goals) server.goals.set(g.id, g);
 }
 
+/** Holds back the answers to one method until the returned function is called. */
+function hold(method: "PUT" | "GET") {
+  let release = () => {};
+  server.held = new Promise((resolve) => {
+    release = resolve;
+  });
+  server.holds = method;
+  return () => act(async () => release());
+}
+const pause = () => act(() => new Promise((go) => setTimeout(go, 20)));
+
 const type = (label: string | RegExp, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const click = (name: string | RegExp) =>
@@ -187,6 +201,13 @@ async function showPage() {
   show(<Page />);
   await screen.findByRole("region", { name: "This week" });
 }
+
+/** How many PUTs have gone out, answered or not. */
+const sent = () =>
+  vi
+    .mocked(globalThis.fetch)
+    .mock.calls.filter(([request]) => (request as Request).method === "PUT")
+    .length;
 
 // The settings form on the page has a Save too.
 const saveRow = () =>
@@ -499,6 +520,95 @@ it("a saved goal is not sent again over another device's newer one", async () =>
   expect(server.puts).toHaveLength(1);
 });
 
+it("a saved goal shows at once, not the old one until the next answer", async () => {
+  setUp(goal("2026-12-01", 3));
+  onServer(workout({ day: "2026-12-08" }));
+  await showPage();
+  await screen.findByRole("region", { name: "Settings" });
+  type("Workouts per week", "5");
+  const release = hold("PUT");
+  click("Save");
+  await waitFor(() => expect(sent()).toBe(1));
+  const input = screen.getByLabelText("Workouts per week");
+  const shown: (string | null)[] = [];
+  new MutationObserver(() => shown.push(input.getAttribute("value"))).observe(
+    input,
+    { attributeFilter: ["value"] },
+  );
+  await release();
+  const answer = hold("GET");
+  expect(await within(region("Settings")).findByText("Saved")).toBeVisible();
+  expect(screen.getByLabelText("Workouts per week")).toHaveValue("5");
+  expect(within(thisWeek()).getByText("0 of 5 workouts")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "7 Dec to 13 Dec1 of 3 workouts" }),
+  ).toBeVisible();
+  await answer();
+  expect(shown).not.toContain("3"); // not for a moment either
+});
+
+it("a goal typed while a save runs is kept, and becomes a goal of its own", async () => {
+  setUp(goal("2026-12-01", 3));
+  await showPage();
+  await screen.findByRole("region", { name: "Settings" });
+  type("Workouts per week", "5");
+  const release = hold("PUT");
+  click("Save");
+  await pause();
+  type("Workouts per week", "6");
+  click("Save"); // too early, so it does nothing
+  await release();
+  await within(thisWeek()).findByText("0 of 5 workouts");
+  await pause();
+  expect(screen.getByLabelText("Workouts per week")).toHaveValue("6");
+  expect(screen.queryByText("Saved")).toBeNull();
+  click("Save");
+  await within(thisWeek()).findByText("0 of 6 workouts");
+  expect([...server.goals.values()].map((g) => g.per_week)).toEqual([3, 5, 6]);
+});
+
+it("the button keeps the focus while its save runs, and a second press does nothing", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  setUp(goal("2026-12-01", 3));
+  server.settings = {
+    utc_offset_minutes: deviceOffset() === 540 ? 60 : 540,
+    updated_at: T0,
+  };
+  onServer(workout());
+  await showPage();
+  fireEvent.click(await row(/Run/));
+  type(/Minutes/, "50");
+  type("Workouts per week", "5");
+  click("Log workout");
+  const form = (name: string) => within(screen.getByRole("form", { name }));
+  const release = hold("PUT");
+  const buttons = [
+    form("Change Run").getByRole("button", { name: "Save" }),
+    form("Log workout").getByRole("button", { name: "Save" }),
+    within(region("Settings")).getByRole("button", { name: "Save" }),
+    screen.getByRole("button", { name: "Use this device's time" }),
+  ];
+  for (const [n, button] of buttons.entries()) {
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(button).toHaveAttribute("aria-disabled", "true"),
+    );
+    expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
+    await waitFor(() => expect(sent()).toBe(n + 1));
+    fireEvent.click(button);
+    await pause();
+    expect(sent()).toBe(n + 1);
+  }
+  fireEvent.click(form("Change Run").getByRole("button", { name: "Delete" }));
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(form("Change Run").getByRole("button", { name: "Back" }));
+  expect(form("Change Run").getByLabelText(/Minutes/)).toHaveValue("50");
+  await release();
+  await waitFor(() => expect(server.puts).toHaveLength(4));
+});
+
 it("a device whose clock is slow still changes the goal and the reminder's clock", async () => {
   vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-540);
   const ahead = "2026-12-17T00:00:00.000Z";
@@ -569,6 +679,7 @@ it("says when reminders go by another clock, and switches only when asked", asyn
   );
   expect(server.settings?.utc_offset_minutes).toBe(deviceOffset());
   expect(server.goals.size).toBe(1);
+  expect(screen.getByRole("heading", { name: "This week" })).toHaveFocus();
 });
 
 it("corrects a saved workout and keeps what another device changed", async () => {
@@ -625,6 +736,42 @@ it("deletes only after a yes, and then the focus goes to the week", async () => 
   );
   expect(server.workouts.get(run.id)?.deleted_at).not.toBeNull();
   expect(within(thisWeek()).getAllByRole("listitem")).toHaveLength(1);
+});
+
+it("a workout moved to another week leaves the focus where it was listed", async () => {
+  setUp();
+  onServer(workout());
+  await showPage();
+  fireEvent.click(await row(/Run/));
+  type("Day", "2026-12-13");
+  saveRow();
+  await waitFor(() =>
+    expect(screen.getByRole("heading", { name: "This week" })).toHaveFocus(),
+  );
+  const last = screen.getByRole("button", { name: "7 Dec to 13 Dec1 workout" });
+  fireEvent.click(last);
+  click(/Run/);
+  type("Day", WEDNESDAY);
+  fireEvent.click(
+    within(region("Last 4 weeks")).getByRole("button", { name: "Save" }),
+  );
+  await row(/Run/);
+  expect(last).toHaveTextContent("0 workouts");
+  expect(last).toHaveFocus();
+});
+
+it("when next week's only workout is deleted the focus goes to this week", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  at(2026, 11, 20, 12, 0);
+  setUp();
+  onServer(workout({ day: "2026-12-21" }));
+  await showPage();
+  fireEvent.click(await screen.findByRole("button", { name: /Run/ }));
+  click("Delete");
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Next week" })).toBeNull(),
+  );
+  expect(screen.getByRole("heading", { name: "This week" })).toHaveFocus();
 });
 
 it("logs a workout for last week from the page, with that week open", async () => {
