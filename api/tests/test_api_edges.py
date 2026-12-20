@@ -153,10 +153,17 @@ def test_auth_middleware_is_outermost() -> None:
     from lifeboard.core.auth import AuthMiddleware
     from lifeboard.core.framing import FramingMiddleware
     from lifeboard.core.json_body import JsonBodyMiddleware
+    from lifeboard.core.mcp_server import McpMiddleware
 
     # Starlette runs user_middleware in list order: the first entry is the outermost.
     classes = [m.cls for m in main.create_app().user_middleware]
-    assert classes == [FramingMiddleware, AuthMiddleware, JsonBodyMiddleware, ApiHttpMiddleware]
+    assert classes == [
+        FramingMiddleware,
+        AuthMiddleware,
+        McpMiddleware,  # passes on everything but /mcp, which has its own token
+        JsonBodyMiddleware,
+        ApiHttpMiddleware,
+    ]
 
 
 def test_head_on_streamed_get_ends_response_once() -> None:
