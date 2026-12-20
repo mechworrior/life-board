@@ -1,4 +1,7 @@
-"""Server-side plugin contract."""
+"""Server-side plugin contract.
+
+Optional parts a plugin class may add, beyond ServerPlugin: `entries` (see HasEntries).
+"""
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -7,7 +10,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 from sqlmodel import Session, SQLModel
 
 from lifeboard.core.settings import Settings
@@ -93,6 +96,40 @@ class Summary(BaseModel):
     attention: list[AttentionItem] = []
 
 
+class EntryPosition(BaseModel):
+    """Where an entry sits in the newest-first order."""
+
+    timestamp: AwareDatetime  # UTC
+    id: str
+
+
+class EntriesQuery(BaseModel):
+    """One page of a plugin's records. The core has checked every field; datetimes are UTC."""
+
+    q: str | None = None  # search text, never blank
+    start: AwareDatetime | None = None  # inclusive, on Entry.timestamp
+    end: AwareDatetime | None = None  # inclusive
+    after: EntryPosition | None = None  # only entries older: (timestamp, id) < this pair
+    limit: int
+
+
+class Entry(BaseModel):
+    """One record, for an agent to read."""
+
+    id: str  # stable and unique in the plugin
+    title: str
+    detail: str | None = None
+    timestamp: datetime  # UTC; one that edits leave alone, or paging can skip the record
+    data: dict[str, Any] = {}  # finite JSON, like Summary.metrics
+
+
+class EntriesPage(BaseModel):
+    """At most `limit` entries, newest first by (timestamp, id)."""
+
+    entries: list[Entry]
+    more: bool  # whether older ones match too
+
+
 class ServerPlugin(Protocol):
     id: str
     name: str
@@ -102,3 +139,11 @@ class ServerPlugin(Protocol):
     tools: list[McpTool]
 
     async def summary(self, ctx: Ctx, range: DateRange) -> Summary: ...
+
+
+@runtime_checkable
+class HasEntries(Protocol):
+    """A plugin that also lets the agent read its records, through the `get_entries` MCP tool
+    (ADR 0016). Read-only, under the same rules as summary(); may raise ToolInputError."""
+
+    async def entries(self, ctx: Ctx, query: EntriesQuery) -> EntriesPage: ...

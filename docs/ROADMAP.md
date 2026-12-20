@@ -59,7 +59,7 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4). M4 offline queue + sync done (PR pending).
+Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4). M4 offline queue + sync done (PR #12). M5 agent access done (PR #11).
 
 The PR that completes a milestone updates its status line here.
 
@@ -106,7 +106,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Needs:** M1 for registration and all web work. The backend slice doesn't need it and is in progress on `m3-library-api`.
 - **Done when:** an item added on the phone shows up on the desktop, and search finds it.
 
-### M4 — Offline queue + sync ✅ (done 20 Dec 2026, PR pending)
+### M4 — Offline queue + sync ✅ (done 20 Dec 2026, PR #12)
 - **Delivered:** the queue, `POST /api/sync` and the Library copy (ADR 0017), and an installable app that opens offline (ADR 0018). New books are queued; changing a book the server has still needs a connection.
 - **Goal:** logging works with no signal.
 - **In:**
@@ -115,7 +115,8 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Needs:** M2 (sync is a protected route) and M3 (the first user).
 - **Done when:** the offline Playwright test passes with exactly one synced item.
 
-### M5 — Agent access
+### M5 — Agent access ✅ (done 20 Dec 2026, PR #11)
+- **Delivered:** a read-only MCP server at `/mcp` on the official SDK (ADR 0015), the optional `entries()` contract (ADR 0016), and a log line per call. The "do I already own X?" test asks through a real MCP client (`api/tests/library/test_library_mcp.py`).
 - **Goal:** Claude can answer from Life-Board data.
 - **In:**
   - MCP server at `/mcp` with token auth and call logging.

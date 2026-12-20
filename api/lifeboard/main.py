@@ -18,6 +18,7 @@ from lifeboard.core.db import require_migrated
 from lifeboard.core.framing import FramingMiddleware
 from lifeboard.core.json_body import JsonBodyMiddleware
 from lifeboard.core.log import configure_logging
+from lifeboard.core.mcp_server import McpMiddleware, McpServer
 from lifeboard.core.plugin import ServerPlugin
 from lifeboard.core.plugin_routes import build_router
 from lifeboard.core.settings import (
@@ -63,15 +64,6 @@ async def validation_error(_: Request, exc: RequestValidationError) -> JSONRespo
     return Response(body, status_code=422, media_type="application/json")
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    # Checked here, not at import, so the OpenAPI export runs without secrets.
-    require_secrets(get_settings())
-    require_config(get_settings())
-    require_migrated(get_settings())
-    yield
-
-
 def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     plugins = registry.PLUGINS if plugins is None else plugins
     registry.validate_plugins(plugins)
@@ -81,6 +73,17 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     configure_logging(settings.log_level)
     # Checked here, at import, so a mistyped STATIC_DIR fails before the server listens.
     require_static_dir(settings)
+    mcp = McpServer(plugins)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # Checked here, not at import, so the OpenAPI export runs without secrets.
+        require_secrets(get_settings())
+        require_config(get_settings())
+        require_migrated(get_settings())
+        async with mcp.run():
+            yield
+
     app = FastAPI(title="Life-Board", version="0.1.0", lifespan=lifespan)
     app.add_exception_handler(RequestValidationError, validation_error)
     # Starlette runs the middleware added LAST first. AuthMiddleware must wrap everything but
@@ -89,6 +92,7 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     # JsonBodyMiddleware reads the body.
     app.add_middleware(ApiHttpMiddleware)
     app.add_middleware(JsonBodyMiddleware)  # every /api route: no hostile JSON reaches a handler
+    app.add_middleware(McpMiddleware, server=mcp)  # /mcp: its own token, never the cookie
     app.add_middleware(AuthMiddleware)  # default-deny /api and the docs, see core/auth.py
     app.add_middleware(FramingMiddleware)  # outermost, so the 401s are covered too
 

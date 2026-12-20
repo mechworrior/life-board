@@ -65,7 +65,7 @@ Datetimes go out in UTC; naive ones are taken to be UTC already.
 
 ## MCP tools
 
-`tools` lists `McpTool`s (ADR 0014; the MCP server that serves them arrives in M5):
+`tools` lists `McpTool`s (ADR 0014). The MCP server at `/mcp` serves them (`core/mcp_server.py`):
 
 - The handler is `async def handler(ctx: Ctx, args: <input_model>) -> <output_model>`; both models are
   pydantic models.
@@ -79,6 +79,24 @@ Startup refuses a tool with a bad or duplicate name, no description, a model tha
 model or has no JSON schema with `type: object` at its root (MCP requires it; the input schema is
 built in validation mode, the output schema in serialization mode), or a handler that is not
 `async def`.
+
+A call runs like `summary()`: own thread, read-only session, the same deadline and the same result
+checks. At most `MAX_TOOL_CALLS` run at once per plugin, apart from its summaries; more wait for a
+slot. An argument the input model does not have is refused, unless the model sets `extra="allow"`.
+Use `int` or `float` in an output model, not `Decimal`: results hold numbers, but pydantic's schema
+for `Decimal` says string, and clients check results against the schema.
+
+## Entries
+
+Optional (ADR 0016): `async def entries(self, ctx: Ctx, query: EntriesQuery) -> EntriesPage` on the
+plugin class lets the agent page through your records with `get_entries`.
+
+- Newest first by `(timestamp, id)`, at most `query.limit`, and only entries below `query.after`
+  when it is set. `more` says whether older ones match. The core checks this and makes the cursor.
+- `timestamp` is one that edits leave alone (a creation time), or paging can skip a record.
+- `start` and `end` are inclusive, in UTC. `q` is never blank; search the way your page does.
+- Skip deleted rows. `data` is any finite JSON: short names, plain values.
+- It runs under the rules for tools above, `ToolInputError` included.
 
 ## Queued writes
 

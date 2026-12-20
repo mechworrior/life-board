@@ -18,6 +18,7 @@ from lifeboard.plugins.library.matching import (
     CheckOwnedResponse,
     SeriesStatus,
     check_owned_response,
+    has_copy,
     series_status_for_session,
 )
 from lifeboard.plugins.library.models import (
@@ -308,12 +309,7 @@ SYNC = [
 
 async def _cache_lookup(session: Session, client: NdlClient, isbn13: str) -> bool:
     """Try to have the lookup cached for check-owned; False when NDL gave no answer."""
-    has_copy = select(LibraryItem.id).where(
-        LibraryItem.isbn13 == isbn13,
-        LibraryItem.status != "gone",
-        col(LibraryItem.deleted_at).is_(None),
-    )
-    if session.exec(has_copy).first() is not None:
+    if has_copy(session, isbn13):
         return True
     try:
         async with asyncio.timeout(CHECK_OWNED_LOOKUP_S):

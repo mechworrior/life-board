@@ -49,6 +49,38 @@ its read transaction open and pins the WAL until it returns or the app restarts.
 to the summary deadline (5s); the logs name the plugin. A later version may move to a summary
 endpoint per plugin, or stream each result as it arrives.
 
+## Connecting an AI agent (MCP)
+
+The app serves a read-only MCP server at `<PUBLIC_URL>/mcp` (streamable HTTP, [ADR 0015](adr/0015-mcp-python-sdk-stateless-http.md)).
+A client needs the URL and one header, `Authorization: Bearer <MCP_TOKEN>`. For Claude Code, with
+the token in the environment so it is not typed into a command or a file of the repo:
+
+    claude mcp add --transport http --scope user life-board https://localhost/mcp \
+      --header "Authorization: Bearer $MCP_TOKEN"
+
+The shell fills in the token, and Claude Code stores it in your own user settings. Do not use
+`--scope project`: that writes it to a file in the repo. With `make dev`, set `MCP_TOKEN`
+yourself first (otherwise a throwaway one is generated) and use `http://localhost:5173/mcp`.
+With `https://localhost`, the client must also trust Caddy's local CA; Claude Code runs on Node, which reads
+extra certificates from the file named in `NODE_EXTRA_CA_CERTS`.
+
+Then ask it something like "Do I already own volume 25 of ...?". To change the token, set a new
+`MCP_TOKEN`, restart the app and add the server again. The old token stops working at once, and
+browser logins are not affected.
+
+What a refusal means:
+
+- `401`: the header is missing or is not exactly `Bearer <MCP_TOKEN>`. The browser login does not count here.
+- `421` or `403`: the request named a host, or came from a web page, other than `PUBLIC_URL` or this machine.
+- `404`: the path is not exactly `/mcp` (no slash at the end). `405`: not a `POST`.
+
+Every call writes one line to the app log. It has the names of the arguments, never their values:
+
+    mcp call tool=library_check_owned outcome=ok ms=12 args=title
+
+Outcomes: `ok`, `input_error` (the agent's mistake, and it was told), `unknown_tool`, `busy`,
+`timeout`, `cancelled`, and `failed` or `invalid` (a bug in the plugin; the lines above say where).
+
 ## Local development on Windows
 
 Run `make` from Git Bash. cmd.exe and PowerShell break the recipes, which use POSIX shell

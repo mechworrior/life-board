@@ -40,7 +40,7 @@ Windows: use Git Bash and `UV="python -m uv"` (e.g. `make test UV="python -m uv"
 
 ```
 api/lifeboard/main.py      FastAPI app
-api/lifeboard/core/        settings, db, auth, webauthn, json_body, plugin (contract), registry, ...
+api/lifeboard/core/        settings, db, auth, json_body, plugin (contract), registry, mcp_server (/mcp), ...
 api/lifeboard/plugins/     one package per plugin (router, tables, summary(), tools)
 api/migrations/            Alembic; released.txt lists every migration
 api/tests/                 pytest, incl. test_architecture.py
@@ -64,6 +64,7 @@ Area rules: `api/AGENTS.md` and `web/AGENTS.md`. Claude Code loads them through 
 - `summary()` returns structured data, never HTML, and is read-only.
 - Notifications come only from `Summary.attention`.
 - MCP tools (`McpTool`) are read-only, typed and named `<id>_<snake_case>`; only a `ToolInputError` message reaches the caller (ADR 0014).
+- Optional `entries()` gives the agent the plugin's own records, newest first, through `get_entries` (ADR 0016).
 - Optional `sync` handlers apply queued writes sent to `POST /api/sync`, through the same function as the `PUT` route (ADR 0017).
 - Contract files `api/lifeboard/core/plugin.py` and `web/shell/src/plugin.ts` change only with Tony's approval.
 <!-- source: Tony's standing rule (docs/ROADMAP.md escalation) -->
@@ -111,7 +112,7 @@ Guide and plugin definition of done: `docs/plugins/authoring.md` (Library is the
 - `README.md`: what it is and how to run it (human entry point).
 - `api/AGENTS.md`, `web/AGENTS.md`: area rules; Claude Code loads them via `api/CLAUDE.md` / `web/CLAUDE.md` when working in that directory.
 - `docs/ROADMAP.md`: milestones and status. Mirrors Tony's plan; agents can't read the plan, so a doubt goes to Tony.
-- `docs/OPERATIONS.md`: database files, backups, Windows notes, live-stack guard.
+- `docs/OPERATIONS.md`: database files, backups, Windows notes, live-stack guard, connecting an MCP client.
 - `docs/WORKFLOW.md`: definition of done, review loop, session report.
 - `docs/plugins/authoring.md`: how to write a plugin, and the plugin definition of done.
 - `docs/adr/README.md`: decision index (ADRs 0001 onward).

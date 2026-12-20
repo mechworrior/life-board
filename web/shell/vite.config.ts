@@ -60,7 +60,12 @@ export default defineConfig({
     // are bound to, so a busy port must fail rather than move.
     port: 5173,
     strictPort: true,
-    proxy: { "/api": process.env.API_URL ?? "http://localhost:8000" },
+    proxy: Object.fromEntries(
+      ["/api", "/mcp"].map((path) => [
+        path,
+        process.env.API_URL ?? "http://localhost:8000",
+      ]),
+    ),
   },
   build: { outDir: "dist" },
   test: {

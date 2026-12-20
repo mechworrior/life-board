@@ -1,4 +1,5 @@
-"""Shared routes that expose the plugin registry and summaries."""
+"""Shared routes that expose the plugin registry and summaries, and the engine that runs plugin
+reads: summary() here, MCP tools and entries through run_call (core/mcp_server.py)."""
 
 import asyncio
 import concurrent.futures
@@ -10,6 +11,7 @@ import math
 import threading
 import time
 import traceback
+from collections.abc import Awaitable, Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -22,7 +24,7 @@ from pydantic_core import to_jsonable_python
 from sqlmodel import Session
 
 from lifeboard.core.db import OpenConnections, get_summary_engine, summary_connections
-from lifeboard.core.plugin import Ctx, DateRange, ServerPlugin, Summary
+from lifeboard.core.plugin import Ctx, DateRange, ServerPlugin, Summary, ToolInputError
 from lifeboard.core.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -37,11 +39,13 @@ _Key = tuple[datetime | None, datetime | None]
 
 @dataclass
 class _Call:
-    """One summary() call; its future resolves to plain JSON data from the worker thread."""
+    """One plugin call; its future resolves to plain JSON data from the worker thread."""
 
     future: concurrent.futures.Future[dict[str, Any]]
     started: float  # time.monotonic()
-    key: _Key
+    key: Hashable  # _Key for a summary; unique for a tool call, which is never shared
+    pool: str  # in _inflight
+    what: str = "summary"  # for the log
     timed_out: bool = False  # set under _inflight_lock by the first waiter that times out
     connections: OpenConnections = field(default_factory=OpenConnections)
 
@@ -54,8 +58,11 @@ class _Call:
 MAX_CALLS_PER_PLUGIN = 2
 DEFAULT_RANGE: _Key = (None, None)
 
-# Plugin id -> range -> the summary call still running for it.
-_inflight: dict[str, dict[_Key, _Call]] = {}
+# Tool and entries calls one plugin may have in flight at once.
+MAX_TOOL_CALLS = 4
+
+# Pool (plugin id for summaries, "<plugin id> tools" for the rest) -> key -> the running call.
+_inflight: dict[str, dict[Hashable, _Call]] = {}
 _inflight_lock = threading.Lock()
 
 
@@ -64,7 +71,7 @@ def reset_inflight() -> None:
         _inflight.clear()
 
 
-def _utc(value: datetime) -> datetime:
+def utc(value: datetime) -> datetime:
     # Naive values are treated as UTC.
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
@@ -76,11 +83,11 @@ def _range_error(loc: str, msg: str, value: str) -> RequestValidationError:
 
 
 class PluginFailed(Exception):
-    """summary() raised; BaseExceptions (SystemExit, CancelledError, ...) end up here too."""
+    """The plugin raised; BaseExceptions (SystemExit, CancelledError, ...) end up here too."""
 
 
 class PluginInvalid(Exception):
-    """summary() returned something that is not a finite, JSON-safe Summary."""
+    """The plugin returned something that is not its finite, JSON-safe result model."""
 
 
 def _safe_int(text: str) -> int:
@@ -110,29 +117,32 @@ def _jsonable(value: object) -> object:
     if isinstance(value, Decimal):
         return _decimal(value)
     if isinstance(value, datetime):
-        value = _utc(value)
+        value = utc(value)
     return to_jsonable_python(value)
 
 
-def _plain(summary: object) -> dict[str, Any]:
+def _plain(value: object, model: type[BaseModel]) -> dict[str, Any]:
     """Validate and round-trip through JSON, so only plain data leaves the worker."""
     try:
-        dumped = Summary.model_validate(summary).model_dump()
+        dumped = model.model_validate(value).model_dump()
         # Python-mode dump: the JSON mode would turn NaN/inf into null instead of failing.
-        text = json.dumps(dumped, allow_nan=False, default=_jsonable)
-        return json.loads(text, parse_int=_safe_int)
+        text = json.dumps(dumped, allow_nan=False, default=_jsonable, ensure_ascii=False)
+        # encode() refuses a lone surrogate, which no response could carry.
+        return json.loads(text.encode(), parse_int=_safe_int)
     except BaseException as exc:
         raise PluginInvalid(type(exc).__name__) from exc
 
 
-def _run_plugin(plugin: ServerPlugin, window: DateRange, settings: Settings) -> dict[str, Any]:
+def _run(
+    work: Callable[[Ctx], Awaitable[object]], model: type[BaseModel], settings: Settings
+) -> dict[str, Any]:
     # Worker thread: own event loop and own read-only session per call.
     try:
         session = Session(get_summary_engine())
         try:
-            summary = asyncio.run(plugin.summary(Ctx(session=session, settings=settings), window))
-            # Before the rollback expires any ORM objects the summary holds.
-            return _plain(summary)
+            result = asyncio.run(work(Ctx(session=session, settings=settings)))
+            # Before the rollback expires any ORM objects the result holds.
+            return _plain(result, model)
         finally:
             session.rollback()
             session.close()
@@ -144,6 +154,7 @@ def _run_plugin(plugin: ServerPlugin, window: DateRange, settings: Settings) -> 
 
 _MESSAGE_LIMIT = 200
 _INT_LIMIT = 10**50
+_REFUSAL_LIMIT = 500
 
 
 def _message(exc: BaseException) -> str:
@@ -165,8 +176,8 @@ def _message(exc: BaseException) -> str:
     return str(builtin(*args))[:_MESSAGE_LIMIT]
 
 
-def _describe(exc: BaseException | None) -> str:
-    """Type names, safe messages and frames of exc and what caused it.
+def _describe(exc: BaseException | None, messages: bool = True) -> str:
+    """Type names, safe messages (unless messages is off) and frames of exc and what caused it.
 
     No other str() or repr(): a plugin's exception (or a ValidationError quoting its value)
     can hang there, and logging would hang holding the handler lock the event loop logs through.
@@ -177,7 +188,7 @@ def _describe(exc: BaseException | None) -> str:
     while exc is not None and len(parts) < 5 and id(exc) not in seen:
         seen.add(id(exc))
         name = f"{type(exc).__module__}.{type(exc).__qualname__}"
-        message = _message(exc)
+        message = _message(exc) if messages else ""
         frames = traceback.format_list(traceback.extract_tb(exc.__traceback__))
         parts.append(f"{link}{name}{': ' + message if message else ''}\n{''.join(frames)}")
         if exc.__cause__ is not None:
@@ -189,18 +200,33 @@ def _describe(exc: BaseException | None) -> str:
     return "".join(parts)
 
 
+def _refusal(error: Exception | None) -> ToolInputError | None:
+    """A fresh copy, safe to send, of the ToolInputError the plugin raised, if it did."""
+    cause = error.__cause__ if error is not None else None
+    if not isinstance(cause, ToolInputError):
+        return None
+    message = cause.args[0] if cause.args and type(cause.args[0]) is str else "Invalid arguments"
+    return ToolInputError(message[:_REFUSAL_LIMIT].encode(errors="replace").decode())
+
+
 def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: Exception | None):
     # Clear before settling, so the next request starts a new call.
     with _inflight_lock:
-        calls = _inflight.get(plugin_id, {})
+        calls = _inflight.get(call.pool, {})
         if calls.get(call.key) is call:
             del calls[call.key]
             if not calls:
-                del _inflight[plugin_id]
+                del _inflight[call.pool]
+    is_tool = call.pool != plugin_id
+    if is_tool and (refusal := _refusal(error)) is not None:
+        with contextlib.suppress(concurrent.futures.InvalidStateError):
+            call.future.set_exception(refusal)
+        return
     detail = ""
     if error is not None:
         cause = error.__cause__
-        detail = _describe(cause) if cause is not None else ""
+        # A tool's exception message can quote the caller's arguments, which are never logged.
+        detail = _describe(cause, messages=not is_tool) if cause is not None else ""
         # Waiters get a bare copy: nothing the plugin made reaches the event loop.
         error = type(error)(type(cause).__qualname__ if cause is not None else "")
     # Settle before logging, so a slow log never delays the response.
@@ -214,13 +240,36 @@ def _finish(plugin_id: str, call: _Call, result: dict[str, Any] | None, error: E
         what = "returned invalid data" if isinstance(error, PluginInvalid) else "failed"
         logger.log(
             logging.WARNING if late else logging.ERROR,
-            "summary %s for plugin %s%s: %s\nTraceback (frames only):\n%s",
+            "%s %s for plugin %s%s: %s\nTraceback (frames only):\n%s",
+            call.what,
             what,
             plugin_id,
             " after its deadline" if late else "",
             error.args[0],
             detail,
         )
+
+
+def _launch(plugin_id: str, call: _Call, run: Callable[[], dict[str, Any]]) -> None:
+    """Run it on a daemon thread of its own and settle call with the outcome."""
+
+    def worker() -> None:
+        summary_connections.set(call.connections)
+        try:
+            _finish(plugin_id, call, run(), None)
+        except Exception as exc:  # PluginFailed or PluginInvalid
+            _finish(plugin_id, call, None, exc)
+
+    context = contextvars.copy_context()
+    thread = threading.Thread(
+        target=context.run, args=(worker,), name=f"{call.what}-{plugin_id}", daemon=True
+    )
+    try:
+        thread.start()
+    except Exception as exc:
+        failed = PluginFailed(type(exc).__name__)
+        failed.__cause__ = exc
+        _finish(plugin_id, call, None, failed)
 
 
 def _acquire(
@@ -239,26 +288,12 @@ def _acquire(
         others = [c.future for k, c in calls.items() if k != DEFAULT_RANGE]
         if key != DEFAULT_RANGE and len(others) >= MAX_CALLS_PER_PLUGIN:
             return None, False, others
-        call = _Call(concurrent.futures.Future(), time.monotonic(), key)
+        call = _Call(concurrent.futures.Future(), time.monotonic(), key, plugin.id)
         _inflight.setdefault(plugin.id, {})[key] = call
 
-    def worker() -> None:
-        summary_connections.set(call.connections)
-        try:
-            _finish(plugin.id, call, _run_plugin(plugin, window, settings), None)
-        except Exception as exc:  # PluginFailed or PluginInvalid
-            _finish(plugin.id, call, None, exc)
-
-    context = contextvars.copy_context()
-    thread = threading.Thread(
-        target=context.run, args=(worker,), name=f"summary-{plugin.id}", daemon=True
+    _launch(
+        plugin.id, call, lambda: _run(lambda ctx: plugin.summary(ctx, window), Summary, settings)
     )
-    try:
-        thread.start()
-    except Exception as exc:
-        failed = PluginFailed(type(exc).__name__)
-        failed.__cause__ = exc
-        _finish(plugin.id, call, None, failed)
     return call, True, []
 
 
@@ -303,48 +338,110 @@ _ERRORS = {
 }
 
 
-def _error(kind: Literal["failed", "timeout", "invalid", "busy"]) -> SummaryError:
+Kind = Literal["failed", "timeout", "invalid", "busy"]
+
+
+def _error(kind: Kind) -> SummaryError:
     return SummaryError(status="error", kind=kind, error=_ERRORS[kind])
 
 
-async def _summarise(
-    plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
-) -> SummaryOk | SummaryError:
+class CallFailed(Exception):
+    """A plugin call gave no result; already logged."""
+
+    def __init__(self, kind: Kind) -> None:
+        super().__init__(kind)
+        self.kind: Kind = kind
+
+
+async def _wait_for_slot(
+    others: Sequence[concurrent.futures.Future[dict[str, Any]]],
+    give_up: float,
+    what: str,
+    plugin_id: str,
+) -> None:
+    """Return once one of the calls holding the slots ends; CallFailed("busy") after give_up."""
+    remaining = give_up - time.monotonic()
+    if remaining <= 0:
+        logger.warning("%s still running for plugin %s", what, plugin_id)
+        raise CallFailed("busy")
+    await asyncio.wait(
+        [_wrap(f) for f in others], timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+    )
+
+
+async def _join(plugin_id: str, call: _Call, started: bool) -> dict[str, Any]:
+    """The call's result, waiting until its deadline. Raises CallFailed, or the ToolInputError
+    the plugin raised."""
     # Log lines here carry only plain strings: the loop must never wait on plugin code.
-    give_up = time.monotonic() + SUMMARY_TIMEOUT_S
-    while True:
-        call, started, others = _acquire(plugin, key, window, settings)
-        if call is not None:
-            break
-        # Over the cap: wait for one of the other ranges' calls to end, up to our deadline.
-        remaining = give_up - time.monotonic()
-        if remaining <= 0:
-            logger.warning("summary still running for plugin %s (other ranges)", plugin.id)
-            return _error("busy")
-        await asyncio.wait(
-            [_wrap(f) for f in others], timeout=remaining, return_when=asyncio.FIRST_COMPLETED
-        )
     done = call.future.done()
     if not (started or done) and time.monotonic() >= call.deadline():
         call.connections.interrupt()  # again, in case it started another query since
-        logger.warning("summary still running for plugin %s", plugin.id)
-        return _error("busy")
+        logger.warning("%s still running for plugin %s", call.what, plugin_id)
+        raise CallFailed("busy")
     # Join the running call; shield it so one waiter's timeout or disconnect cancels
     # only that waiter. wrap_future also bridges a call started on another event loop.
     waiter = asyncio.shield(_wrap(call.future))
     try:
         remaining = call.deadline() - time.monotonic()
-        data = await asyncio.wait_for(waiter, None if done else remaining)
+        return await asyncio.wait_for(waiter, None if done else remaining)
     except TimeoutError:
         with _inflight_lock:
             first, call.timed_out = not call.timed_out, True
         if first:  # once per call, not per waiter
             # End its queries: a reader left running pins the WAL, which then keeps growing.
             call.connections.interrupt()
-            logger.warning("summary timed out for plugin %s", plugin.id)
-        return _error("timeout")
+            logger.warning("%s timed out for plugin %s", call.what, plugin_id)
+        raise CallFailed("timeout") from None
+    except ToolInputError:
+        raise
     except Exception as exc:  # already logged by the worker
-        return _error("invalid" if isinstance(exc, PluginInvalid) else "failed")
+        raise CallFailed("invalid" if isinstance(exc, PluginInvalid) else "failed") from None
+
+
+async def run_call(
+    plugin_id: str,
+    what: str,
+    work: Callable[[Ctx], Awaitable[object]],
+    model: type[BaseModel],
+    settings: Settings,
+) -> dict[str, Any]:
+    """Run one MCP read the way summary() runs (own daemon thread, write-refusing session,
+    deadline, result checked against model) and return plain JSON data.
+
+    At most MAX_TOOL_CALLS run at once per plugin; the next waits for a slot up to its own
+    deadline. Raises ToolInputError (from work, safe to show) or CallFailed (already logged).
+    """
+    pool = f"{plugin_id} tools"
+    give_up = time.monotonic() + SUMMARY_TIMEOUT_S
+    while True:
+        with _inflight_lock:
+            running = list(_inflight.get(pool, {}).values())
+            if len(running) < MAX_TOOL_CALLS:
+                call = _Call(concurrent.futures.Future(), time.monotonic(), object(), pool, what)
+                _inflight.setdefault(pool, {})[call.key] = call
+                break
+        for overdue in running:  # again, in case it started another query since its deadline
+            if time.monotonic() >= overdue.deadline():
+                overdue.connections.interrupt()
+        await _wait_for_slot([c.future for c in running], give_up, "tool calls", plugin_id)
+    _launch(plugin_id, call, lambda: _run(work, model, settings))
+    return await _join(plugin_id, call, True)
+
+
+async def _summarise(
+    plugin: ServerPlugin, key: _Key, window: DateRange, settings: Settings
+) -> SummaryOk | SummaryError:
+    give_up = time.monotonic() + SUMMARY_TIMEOUT_S
+    try:
+        while True:
+            call, started, others = _acquire(plugin, key, window, settings)
+            if call is not None:
+                break
+            # Over the cap: wait for one of the other ranges' calls to end.
+            await _wait_for_slot(others, give_up, "summaries of other ranges", plugin.id)
+        data = await _join(plugin.id, call, started)
+    except CallFailed as exc:
+        return _error(exc.kind)
     try:
         return SummaryOk.model_validate({"status": "ok", "summary": data})
     except Exception:
@@ -367,11 +464,11 @@ QueryDatetime = Annotated[datetime | None, BeforeValidator(_iso_only)]
 def _window(start: datetime | None, end: datetime | None) -> DateRange:
     out_of_range = "datetime is out of the supported range"
     try:
-        end_utc = _utc(end) if end else datetime.now(UTC)
+        end_utc = utc(end) if end else datetime.now(UTC)
     except OverflowError:
         raise _range_error("end", out_of_range, str(end)) from None
     try:
-        start_utc = _utc(start) if start else end_utc - timedelta(days=1)
+        start_utc = utc(start) if start else end_utc - timedelta(days=1)
     except OverflowError:
         if start:
             raise _range_error("start", out_of_range, str(start)) from None
@@ -381,12 +478,29 @@ def _window(start: datetime | None, end: datetime | None) -> DateRange:
     return DateRange(start=start_utc, end=end_utc)
 
 
+def list_infos(plugins: Sequence[ServerPlugin]) -> list[PluginInfo]:
+    return [PluginInfo(id=p.id, name=p.name, description=p.description) for p in plugins]
+
+
+async def summarise(
+    plugins: Sequence[ServerPlugin],
+    start: datetime | None,
+    end: datetime | None,
+    settings: Settings,
+) -> Summaries:
+    """Every plugin's summary. A bad range raises RequestValidationError."""
+    window = _window(start, end)
+    key = (window.start if start else None, window.end if end else None)
+    results = await asyncio.gather(*(_summarise(p, key, window, settings) for p in plugins))
+    return Summaries(range=window, results={p.id: r for p, r in zip(plugins, results, strict=True)})
+
+
 def build_router(plugins: list[ServerPlugin]) -> APIRouter:
     router = APIRouter()
 
     @router.get("/api/plugins", response_model=list[PluginInfo])
     async def list_plugins() -> list[PluginInfo]:
-        return [PluginInfo(id=p.id, name=p.name, description=p.description) for p in plugins]
+        return list_infos(plugins)
 
     @router.get("/api/summaries", response_model=Summaries)
     async def summaries(
@@ -394,11 +508,6 @@ def build_router(plugins: list[ServerPlugin]) -> APIRouter:
         start: QueryDatetime = None,
         end: QueryDatetime = None,
     ) -> Summaries:
-        window = _window(start, end)
-        key = (window.start if start else None, window.end if end else None)
-        results = await asyncio.gather(*(_summarise(p, key, window, settings) for p in plugins))
-        return Summaries(
-            range=window, results={p.id: r for p, r in zip(plugins, results, strict=True)}
-        )
+        return await summarise(plugins, start, end, settings)
 
     return router

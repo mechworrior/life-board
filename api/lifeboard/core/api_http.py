@@ -9,14 +9,24 @@ _HTML_TYPES = {"text/html", "application/xhtml+xml"}
 _DISCONNECT: Message = {"type": "http.disconnect"}
 
 
+def _is_under(route_path: str, root: str) -> bool:
+    path = "/" + route_path.lstrip("/").lower()
+    return path == root or path.startswith(f"{root}/")
+
+
 def is_api(route_path: str) -> bool:
     """Whether a routing path (root_path stripped, see get_route_path) is under /api.
 
     Lenient on purpose: /API/... and //api/... count too. AuthMiddleware uses this same check,
     so whatever is treated as API here is also behind the session check.
     """
-    path = "/" + route_path.lstrip("/").lower()
-    return path == "/api" or path.startswith("/api/")
+    return _is_under(route_path, "/api")
+
+
+def is_mcp(route_path: str) -> bool:
+    """Whether a routing path is under /mcp, as leniently as is_api: whatever could be taken for
+    the MCP endpoint is behind its token check (core/mcp_server.py)."""
+    return _is_under(route_path, "/mcp")
 
 
 def _strip_html(accept: str) -> str:

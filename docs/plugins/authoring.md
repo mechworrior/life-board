@@ -72,9 +72,11 @@ Ask Tony before adding a dependency or a service that needs a key.
 
 - Share the logic with the HTTP route (`check_owned_for_session`), so a tool and its route use one matching. They can still differ: the route looks up an unknown ISBN at NDL and a read-only tool cannot, so a tool may answer `not_found` where the route finds the book.
 - Tools only read. Raise `ToolInputError` for a mistake the agent can fix, such as an invalid ISBN.
-- Refuse what the route refuses. A call with nothing to search for (`check_owned_tool`) or an empty `series` (`series_status_tool`) raises `ToolInputError` with the route's message. An empty answer would read as "you own nothing".
+- Refuse what the route refuses. A call with nothing to search for (`check_owned_tool`) or an empty `series` (`series_status_tool`) raises `ToolInputError` with the route's message. An empty answer would read as "you own nothing". For the same reason `series_status_tool` refuses a series no book is in, where the route answers with empty lists.
 - Set `model_config = ConfigDict(extra="forbid")` on the args model, so a misspelled field fails instead of being dropped and the call running without it.
 - Write the description for the agent: what it answers, not how.
+
+To let the agent read the records themselves, add `entries()` to the plugin class. Library's is in `entries.py`: not deleted, newest first by `created_at`, one page at a time by `(created_at, id)`, with the search the page uses. The rules are in the server README and [ADR 0016](../adr/0016-entries-contract.md). A plugin without it still works; the agent is told it has no entries.
 
 ## 7. Web
 
@@ -111,6 +113,7 @@ To answer questions offline, keep a copy: a route that pages through changes by 
 | `summary()` with a fixed range | `api/tests/library/test_library_summary.py` |
 | Outside HTTP from fixtures, and when it fails | `api/tests/library/test_library_ndl.py` |
 | Tools, including bad input | `api/tests/library/test_library_matching.py` |
+| Tools and entries as an agent calls them | `api/tests/library/test_library_mcp.py` |
 | Pages and sheets with a fake API | `web/plugins/library/src/library.test.tsx` |
 | Queued writes: repeat, mixed results, refusals | `api/tests/library/test_library_sync.py` |
 | Queue and offline copy in the browser | `web/plugins/library/src/offline.test.tsx` |
