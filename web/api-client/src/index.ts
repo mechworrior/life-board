@@ -2,6 +2,7 @@ import type { components, paths } from "./schema";
 
 export * from "./client";
 export * from "./offline";
+export * from "./rows";
 export type { components, paths };
 export type Summary = components["schemas"]["Summary"];
 export type AttentionItem = components["schemas"]["AttentionItem"];

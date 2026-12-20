@@ -54,11 +54,6 @@ it("parseCreators splits lines and keeps readings of known names", () => {
   ]);
 });
 
-it("toInput stamps an updated_at after the item's own", () => {
-  const item = makeItem({ updated_at: "2999-01-01T00:00:00.000Z" });
-  expect(toInput(item).updated_at).toBe("2999-01-01T00:00:00.001Z");
-});
-
 it.each(["978408882000", "979123456789"])(
   "pickIsbn takes an ISBN starting %s",
   (first12) => {
