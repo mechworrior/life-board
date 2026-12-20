@@ -10,7 +10,7 @@ import {
   withSyncLock,
 } from "@lifeboard/api-client";
 import type { QueryClient } from "@tanstack/react-query";
-import { meQueryOptions } from "@/auth/session";
+import { meQueryOptions, recheckSessionOptions } from "@/auth/session";
 import type { WebPlugin } from "@/plugin";
 
 const FIRST_RETRY_MS = 5_000;
@@ -34,11 +34,7 @@ export function startSync(queryClient: QueryClient, plugins: WebPlugin[]) {
   async function round(): Promise<boolean> {
     if (me()?.offline) {
       // Opened without the server: is it there now, and is the session still good?
-      const now = await queryClient.fetchQuery({
-        ...meQueryOptions,
-        retry: 0,
-        staleTime: 0,
-      });
+      const now = await queryClient.fetchQuery(recheckSessionOptions);
       if (!now) window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
       else if (now.offline) return true;
       else refetchAll();

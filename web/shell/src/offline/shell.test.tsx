@@ -40,6 +40,8 @@ const server = {
   up: true,
   session: true,
   expiresAt: "2099-01-01T00:00:00Z",
+  me: 200,
+  meDelay: 0,
   logout: 204,
   refuse: undefined as string | undefined,
   keep: false, // a newer row for every synced write
@@ -75,6 +77,8 @@ beforeEach(async () => {
     up: true,
     session: true,
     expiresAt: "2099-01-01T00:00:00Z",
+    me: 200,
+    meDelay: 0,
     logout: 204,
     refuse: undefined,
     keep: false,
@@ -99,7 +103,18 @@ beforeEach(async () => {
       return new Response(null, { status: server.logout });
     }
     if (!server.session) return new Response("", { status: 401 });
-    if (pathname === "/api/auth/me") return Response.json(me);
+    if (pathname === "/api/auth/me") {
+      if (server.meDelay)
+        await new Promise((resolve, reject) => {
+          setTimeout(resolve, server.meDelay);
+          request.signal.addEventListener("abort", () =>
+            reject(request.signal.reason),
+          );
+        });
+      return server.me === 200
+        ? Response.json(me)
+        : new Response("", { status: server.me });
+    }
     if (pathname === "/api/plugins")
       return Response.json([{ id: "dummy", name: "Dummy", description: "d" }]);
     if (pathname === "/api/summaries")
@@ -190,6 +205,31 @@ it("opens offline with the last known session, apps and summaries", async () => 
 
   server.up = true;
   online();
+  await waitFor(() =>
+    expect(screen.queryByText(banner)).not.toBeInTheDocument(),
+  );
+});
+
+it("a server that is slower than the app waits when opening still gets the queue", async () => {
+  open();
+  await screen.findByText("pings: 3");
+  close();
+  server.up = false;
+  await enqueue(write());
+  // Fifty times as fast: 5 s is 100 ms, 20 s is 400 ms, and the server takes 10 s.
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const waits = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation((ms) => timeout(ms / 50));
+  open();
+  await screen.findByText(banner);
+  expect(waits.mock.calls[0]).toEqual([5_000]); // opening does not wait longer
+  // The round that the opening started has failed too.
+  await withSyncLock(async () => {});
+  server.up = true;
+  server.meDelay = 200;
+  online();
+  await waitFor(() => expect(server.synced).toEqual(["1"]));
   await waitFor(() =>
     expect(screen.queryByText(banner)).not.toBeInTheDocument(),
   );
@@ -430,6 +470,23 @@ it("signing out without a server fails before it asks to lose anything", async (
   click("Log out");
   expect(await screen.findByRole("alert")).toHaveTextContent("Sign-out failed");
   expect(confirm).not.toHaveBeenCalled();
+  expect(await listQueue()).toHaveLength(1);
+});
+
+it("signing out of a server in trouble fails before it asks to lose anything", async () => {
+  open("/settings");
+  await screen.findByRole("button", { name: "Log out" });
+  server.refuse = "no";
+  await enqueue(write());
+  await waitFor(async () =>
+    expect(await listQueue()).toMatchObject([{ error: "no" }]),
+  );
+  server.me = 500;
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  click("Log out");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Sign-out failed");
+  expect(confirm).not.toHaveBeenCalled();
+  expect(server.paths).not.toContain("/api/auth/logout");
   expect(await listQueue()).toHaveLength(1);
 });
 
