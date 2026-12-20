@@ -1,5 +1,6 @@
 """NDL OpenSearch client and parser."""
 
+import logging
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator
@@ -22,6 +23,8 @@ from lifeboard.plugins.library.models import (
     LookupResult,
 )
 from lifeboard.plugins.library.normalize import normalize_isbn, normalize_name
+
+logger = logging.getLogger(__name__)
 
 NDL_OPENSEARCH_URL = "https://ndlsearch.ndl.go.jp/api/opensearch"
 
@@ -234,24 +237,32 @@ async def retry_pending(session: Session, client: NdlClient) -> int:
     session.rollback()
     resolved = 0
     for item_id, isbn13 in pending:
-        result = await lookup(session, client, isbn13)
-        if result.status != "found":
-            continue
-        with write_transaction(session):
-            # Re-read under the lock: the item may have changed while we fetched.
-            item = session.get(LibraryItem, item_id)
-            if (
-                item is None
-                or item.isbn13 != isbn13
-                or not item.metadata_pending
-                or item.deleted_at is not None
-            ):
-                continue
-            item.lookup_metadata = result.metadata
-            item.metadata_source = "ndl"
-            item.metadata_fetched_at = datetime.now(UTC)
-            item.metadata_pending = False
-            session.add(item)
-            index_item(session, item)
-        resolved += 1
+        try:
+            resolved += await _retry_one(session, client, item_id, isbn13)
+        except Exception:  # one bad record must not stop the others
+            session.rollback()
+            logger.exception("library retry of item %s failed", item_id)
     return resolved
+
+
+async def _retry_one(session: Session, client: NdlClient, item_id: str, isbn13: str) -> bool:
+    result = await lookup(session, client, isbn13)
+    if result.status != "found":
+        return False
+    with write_transaction(session):
+        # Re-read under the lock: the item may have changed while we fetched.
+        item = session.get(LibraryItem, item_id)
+        if (
+            item is None
+            or item.isbn13 != isbn13
+            or not item.metadata_pending
+            or item.deleted_at is not None
+        ):
+            return False
+        item.lookup_metadata = result.metadata
+        item.metadata_source = "ndl"
+        item.metadata_fetched_at = datetime.now(UTC)
+        item.metadata_pending = False
+        session.add(item)
+        index_item(session, item)
+    return True
