@@ -28,12 +28,12 @@ Design, not built yet. Follow [the authoring guide](authoring.md); this page say
 A goal is a row with `from_day` and a value. The goal for a day is the row with the latest `from_day` up to that day; if two have the same one, the newest `updated_at` wins. Saving a goal adds a row from today. An empty value means "no goal from here on". Earlier days keep theirs.
 
 ### Writing, correcting and deleting offline
-The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `web/plugins/library/src/api.ts`:
+The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `web/plugins/library/src/api.ts` and `items.ts`:
 
 | Entry | Offline |
 |---|---|
 | New | Queued with `sendOrQueue`. The form says "Saved on this device". |
-| Still waiting | Can be corrected or deleted with `editQueued`. A delete is sent too, with `deleted_at`: the server may already have the first version. |
+| Still waiting | Can be corrected or deleted with `editRow`. A delete is sent too, with `deleted_at`: the server may already have the first version. |
 | Already on the server | Read only; the form says a change needs a connection. A full copy from an old screen could undo a change from another device. |
 | Goals and settings | Need a connection. |
 
@@ -47,8 +47,8 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 - Nothing is pushed. Home reloads summaries when it opens, when the app becomes visible again and after a save, not on a timer. A reminder can appear late.
 - An entry logged offline clears the desktop's item only after the phone has sent it.
 
-### First step, one small PR
-Food is the second plugin with such writes. First move `write_transaction`, `UtcDatetime` and `SqliteInt` from Library to `api/lifeboard/core/`, as the authoring guide asks, and the general part of `useEditItem`, `isAhead` and `withUnsent` to `web/api-client/src/`. Without this, neither plugin fits in an evening.
+### Shared code
+Both plugins use what Library uses: `write_transaction`, `UtcDatetime` and `SqliteInt` from `api/lifeboard/core/writes.py`, and `editRow`, `readRow` and `withUnsent` from `web/api-client/src/rows.ts`, with one `RowKind` per kind of row.
 
 ## 2. Food
 
