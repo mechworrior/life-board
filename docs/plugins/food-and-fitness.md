@@ -10,7 +10,7 @@ Food is built (`api/lifeboard/plugins/food/`, `web/plugins/food/`); Fitness is s
 - Each row has a `day` (a date, no time). The form fills it in from the device's clock, shows it, and lets the user change it. The server never works it out again, so an entry sent two days late keeps its day.
 - A day runs from 04:00 to 04:00: at 00:30 the form offers yesterday's date. "Today" follows the same rule everywhere: the date of (local time minus 4 hours).
 - The shared code for this: `api/lifeboard/core/days.py` on the server, `web/api-client/src/days.ts` on the device. Days before 2000 and after 2099 are refused.
-- Travelling: the device's clock decides, and old entries never move. A flight can make one day longer or shorter. We accept that.
+- Travelling: the device's clock decides, and old entries never move. A flight can make one day longer or shorter. A goal saved after flying west past midnight can end a day later, when the goal saved before it starts; saving it again fixes that. We accept both.
 
 ### "Today" on the server
 `summary()` gets UTC times and nothing about the device (`DateRange` in `api/lifeboard/core/plugin.py`).
