@@ -62,7 +62,8 @@ export async function startProxy(): Promise<ServerProxy> {
               .replace(NAMES, "-$1v2.$2")
               .replace(/const VERSION = "/, "$&v2"),
           );
-        const headers = { ...answer.headers };
+        // Only what the service worker saved may help: nothing from the browser's own cache.
+        const headers = { ...answer.headers, "cache-control": "no-store" };
         delete headers["content-length"];
         res.writeHead(answer.statusCode ?? 500, headers).end(body);
       },

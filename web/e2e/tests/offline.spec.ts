@@ -284,6 +284,11 @@ test("an update: an open tab keeps working, offers a reload, and the new version
     await (await navigator.serviceWorker.ready).update();
   });
   await expect(page.getByText("A new version is ready")).toBeVisible();
+  // Old files are dropped while the new worker activates, which may be after the notice.
+  await page.waitForFunction(
+    async () =>
+      (await navigator.serviceWorker.ready).active?.state === "activated",
+  );
   // This sheet was never opened, and its file is gone from the server.
   await page.getByRole("button", { name: /Add book/ }).tap();
   await expect(
