@@ -151,12 +151,12 @@ export function useRegister() {
   });
 }
 
-// Throws unless the server answers and the session is good.
+// Throws unless the server can take a sign-out. It also takes one of a session that is over.
 export async function checkSession() {
   const { response } = await api.GET("/api/auth/me", {
     signal: AbortSignal.timeout(OPEN_OFFLINE_MS),
   });
-  if (!response.ok)
+  if (!response.ok && response.status !== 401)
     throw new Error(`session check failed (${response.status})`);
 }
 

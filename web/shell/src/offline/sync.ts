@@ -60,6 +60,7 @@ export function startSync(queryClient: QueryClient, plugins: WebPlugin[]) {
   let running = false;
   let asked = false;
   let stopped = false;
+  let failed = false;
   let retryMs = FIRST_RETRY_MS;
   let timer: number | undefined;
 
@@ -75,6 +76,8 @@ export function startSync(queryClient: QueryClient, plugins: WebPlugin[]) {
     }
     running = false;
     if (stopped) return;
+    if (failed && !again) refetchAll(); // what is shown may be an offline answer
+    failed = again;
     if (again) timer = window.setTimeout(run, retryMs);
     retryMs = again ? Math.min(retryMs * 2, MAX_RETRY_MS) : FIRST_RETRY_MS;
   }

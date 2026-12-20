@@ -2,10 +2,12 @@
 import "fake-indexeddb/auto";
 import {
   clearOfflineData,
+  discardQueued,
   enqueue,
   listQueue,
   type QueuedWrite,
   readCopy,
+  sendOrQueue,
   updateCopy,
   withSyncLock,
 } from "@lifeboard/api-client";
@@ -91,12 +93,13 @@ beforeEach(async () => {
       server.session = true;
       return Response.json(me);
     }
-    if (!server.session) return new Response("", { status: 401 });
-    if (pathname === "/api/auth/me") return Response.json(me);
+    // Like the real one, open to a session that is over.
     if (pathname === "/api/auth/logout") {
       if (server.logout === 204) server.session = false;
       return new Response(null, { status: server.logout });
     }
+    if (!server.session) return new Response("", { status: 401 });
+    if (pathname === "/api/auth/me") return Response.json(me);
     if (pathname === "/api/plugins")
       return Response.json([{ id: "dummy", name: "Dummy", description: "d" }]);
     if (pathname === "/api/summaries")
@@ -284,6 +287,45 @@ it("tries again by itself, waiting longer each time, up to a minute", async () =
   expect(waits).toEqual([5000, 10_000, 20_000, 40_000, 60_000, 60_000]);
 });
 
+it("a save still held by its form is not shown as unsent, until its time is over", async () => {
+  open();
+  await screen.findByText("pings: 3");
+  close();
+  server.up = false;
+  void sendOrQueue(write(), () => new Promise(() => {}));
+  await waitFor(async () => expect(await listQueue()).toHaveLength(1));
+  open("/sync");
+  // Settled once the queue has been read.
+  expect(
+    await screen.findByText("Everything is on the server."),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(syncTab()).toHaveAccessibleName("Sync"));
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + 11_000);
+  // Nothing tells the app: it looks again by itself.
+  await waitFor(
+    () => expect(syncTab()).toHaveAccessibleName("Sync, 1 unsent"),
+    { timeout: 3_000 },
+  );
+});
+
+it("a sync round that works after one that failed refreshes what is shown", async () => {
+  open();
+  await screen.findByText("pings: 3");
+  const asked = () => server.paths.filter((p) => p === "/api/summaries").length;
+  server.up = false;
+  await enqueue(write());
+  await waitFor(() => expect(server.paths.at(-1)).toBe("/api/sync"));
+  // Let the round end: nothing but the next one may refresh from here on.
+  await withSyncLock(async () => {});
+  await discardQueued((await listQueue())[0].seq);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  server.up = true;
+  const before = asked();
+  online();
+  await waitFor(() => expect(asked()).toBeGreaterThan(before));
+});
+
 it("after sending, every plugin brings its copy up to date; a failing one stops nobody", async () => {
   await enqueue(write());
   const pulled: string[][] = [];
@@ -390,6 +432,22 @@ it("signing out without a server fails before it asks to lose anything", async (
   expect(await screen.findByRole("alert")).toHaveTextContent("Sign-out failed");
   expect(confirm).not.toHaveBeenCalled();
   expect(await listQueue()).toHaveLength(1);
+});
+
+it("signing out of a session that is already over works, after the warning", async () => {
+  open("/settings");
+  await screen.findByRole("button", { name: "Log out" });
+  server.refuse = "no";
+  await enqueue(write());
+  await waitFor(async () =>
+    expect(await listQueue()).toMatchObject([{ error: "no" }]),
+  );
+  server.session = false;
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  click("Log out");
+  await screen.findByText("Sign in to Life-Board");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(await listQueue()).toEqual([]);
 });
 
 it("signing out waits for a send or pull in progress", async () => {
