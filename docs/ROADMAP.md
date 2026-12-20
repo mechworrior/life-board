@@ -59,7 +59,7 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3); barcode scanning follows in PR #4.
+Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4).
 
 The PR that completes a milestone updates its status line here.
 
