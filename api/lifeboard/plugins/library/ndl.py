@@ -12,7 +12,8 @@ import httpx
 from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
-from lifeboard.plugins.library.db import next_received_at, write_transaction
+from lifeboard.core.writes import write_transaction
+from lifeboard.plugins.library.db import next_received_at
 from lifeboard.plugins.library.fts import index_item
 from lifeboard.plugins.library.models import (
     BookAttrs,
