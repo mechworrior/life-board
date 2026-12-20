@@ -4,6 +4,7 @@ import {
   clearOfflineData,
   editQueued,
   isNewer,
+  type LibraryItemOut,
   listQueue,
   readCopy,
   sendOrQueue,
@@ -607,6 +608,20 @@ it("an edit made offline is not undone by the next one made online", async () =>
     { title: "Alpha", notes: "mine" },
   ]);
   expect(await listQueue()).toEqual([]);
+});
+
+it("a book added and then edited with a connection is in the copy for offline", async () => {
+  fakeLibrary();
+  const titles = async () =>
+    (await readCopy<LibraryItemOut>("library/items")).rows.map((r) => r.title);
+  await addBook("Alhpa");
+  await waitFor(async () => expect(await titles()).toEqual(["Alhpa"]));
+  cleanup();
+  renderWithQuery(<MobilePage />);
+  await openBook(/Alhpa/);
+  type("Title", "Alpha");
+  click("Save");
+  await waitFor(async () => expect(await titles()).toEqual(["Alpha"]));
 });
 
 it("add: signed out meanwhile, the book is kept for after the sign-in", async () => {

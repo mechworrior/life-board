@@ -14,6 +14,7 @@ import {
   isNewer,
   orOffline,
   readRow,
+  refreshCopy,
   sendOrQueue,
   unwrap,
   waitForServer,
@@ -32,6 +33,7 @@ import {
   type LocalItem,
   listOffline,
   matches,
+  pullItems,
   queueKey,
 } from "./offline";
 
@@ -108,7 +110,10 @@ export function useSaveItem() {
       sendOrQueue({ ...queueKey(save.id), ...save }, () =>
         ITEMS.put(save.id, save.body, waitForServer(FALLBACK_MS)),
       ),
-    onSuccess: () => refetchItems(qc),
+    onSuccess: (result) => {
+      refetchItems(qc);
+      if ("sent" in result) refreshCopy(pullItems);
+    },
   });
 }
 
@@ -119,9 +124,10 @@ export function useEditItem(id: string) {
     networkMode: "always",
     mutationFn: (changes: (fresh: LibraryItemOut) => Partial<LibraryItemIn>) =>
       editRow(ITEMS, id, changes),
-    onSuccess: ({ row }) => {
+    onSuccess: ({ row, outcome }) => {
       qc.setQueryData(["library", "item", id], row);
       refetchItems(qc);
+      if (outcome !== "queued") refreshCopy(pullItems);
     },
   });
 }

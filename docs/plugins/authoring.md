@@ -107,6 +107,7 @@ See [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md). Writes that foll
 
 1. Server: declare a `SyncHandler` per kind of row (`SYNC` in `routes.py`). Its `apply` calls the function the `PUT` route calls.
 2. Web: save through `sendOrQueue` (`useSaveItem` in `api.ts`) and tell the user which it was: saved, or saved on this device.
+   - After a save or an edit that reached the server, call `refreshCopy(<your pull>)` and don't await it. The shell pulls only after a sync and when the app wakes up, so without it the copy lacks what was just saved.
 3. Show waiting rows in your lists with `withUnsent` (`rows.ts`), and filter its result: it also returns deleted rows and rows outside the list you asked for. Edit and delete with `editRow`. It changes a waiting row in the queue, with the time ADR 0017 asks for. Any other row needs a connection; say so when it fails.
 4. Set `worksOffline` on the quick actions this covers, and `offlineWrites: true` when it covers every write.
 
