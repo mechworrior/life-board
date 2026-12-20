@@ -32,7 +32,7 @@ from mcp_types import (
     Tool,
     ToolAnnotations,
 )
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError
 from starlette._utils import get_route_path
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
@@ -105,17 +105,31 @@ class PluginList(BaseModel):
     plugins: list[PluginInfo]
 
 
+def _with_time(value: object) -> object:
+    # A date alone would be read as midnight UTC, so start = end = today would find nothing.
+    if isinstance(value, str) and ":" not in value:
+        raise ValueError("give a date with a time and offset, like 2026-01-31T09:00:00+09:00")
+    return value
+
+
+Time = Annotated[QueryDatetime, BeforeValidator(_with_time)]
+_TIME = (
+    "An ISO 8601 date and time with an offset, like 2026-01-31T09:00:00+09:00; "
+    "without an offset it is read as UTC."
+)
+
+
 class GetSummaryArgs(BaseModel):
     plugin: str | None = Field(None, description="A plugin id; leave out for every plugin.")
-    start: QueryDatetime = Field(None, description="ISO 8601; default: 24 hours before end.")
-    end: QueryDatetime = Field(None, description="ISO 8601; default: now.")
+    start: Time = Field(None, description=f"{_TIME} Default: 24 hours before end.")
+    end: Time = Field(None, description=f"{_TIME} Default: now.")
 
 
 class GetEntriesArgs(BaseModel):
     plugin: str = Field(description="A plugin id.")
     q: str | None = Field(None, max_length=1000, description="Text to search for.")
-    start: QueryDatetime = Field(None, description="Only entries from this time on (ISO 8601).")
-    end: QueryDatetime = Field(None, description="Only entries up to this time (ISO 8601).")
+    start: Time = Field(None, description=f"Only entries added at or after this. {_TIME}")
+    end: Time = Field(None, description=f"Only entries added at or before this. {_TIME}")
     limit: Annotated[int, Field(ge=1, le=100)] = 20
     cursor: str | None = Field(None, description="next_cursor of the page before this one.")
 
