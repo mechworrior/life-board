@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import AwareDatetime
+from pydantic import AfterValidator
 from sqlmodel import Session, col, delete, select
 
 from lifeboard.core.db import get_session
@@ -32,6 +32,7 @@ from lifeboard.plugins.library.models import (
     LibraryLookupCache,
     LookupResult,
     Status,
+    UtcDatetime,
     effective,
     to_out,
 )
@@ -51,6 +52,15 @@ logger = logging.getLogger(__name__)
 # How long check-owned (asked in a bookshop) waits for NDL before answering without it.
 CHECK_OWNED_LOOKUP_S = 4.0
 
+
+def _no_nul(value: str) -> str:
+    if "\0" in value:  # ends the query string inside SQLite's FTS5
+        raise ValueError("NUL is not allowed")
+    return value
+
+
+# Every text query parameter.
+QueryText = Annotated[str, AfterValidator(_no_nul)]
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
@@ -154,7 +164,7 @@ def _upsert_item(
 
 @router.get("/lookup", response_model=LookupResult)
 async def get_lookup(
-    isbn: Annotated[str, Query()],
+    isbn: QueryText,
     session: SessionDep,
     client: Annotated[NdlClient, Depends(get_ndl_client)],
 ) -> LookupResult:
@@ -176,11 +186,11 @@ def _sort_key(item: LibraryItem) -> tuple[str, bool, int, str]:
 @router.get("/items", response_model=LibraryItemList)
 def list_items(
     session: SessionDep,
-    q: str | None = None,
+    q: QueryText | None = None,
     status: Status | None = None,
-    collection_id: str | None = None,
-    series: str | None = None,
-    updated_since: AwareDatetime | None = None,
+    collection_id: QueryText | None = None,
+    series: QueryText | None = None,
+    updated_since: UtcDatetime | None = None,
     include_deleted: bool = False,
 ) -> LibraryItemList:
     """Items matching the filters, ordered by series, volume and title."""
@@ -285,9 +295,9 @@ async def _cache_lookup(session: Session, client: NdlClient, isbn13: str) -> Non
 async def get_check_owned(
     session: SessionDep,
     client: Annotated[NdlClient, Depends(get_ndl_client)],
-    isbn: str | None = None,
-    title: str | None = None,
-    creator: str | None = None,
+    isbn: QueryText | None = None,
+    title: QueryText | None = None,
+    creator: QueryText | None = None,
 ) -> CheckOwnedResponse:
     """Is this book already owned, lent or wanted?"""
     isbn13 = _clean_isbn(isbn)
@@ -302,7 +312,7 @@ async def get_check_owned(
 
 @router.get("/series-status", response_model=SeriesStatus)
 def get_series_status(
-    session: SessionDep, series: Annotated[str, Query(min_length=1)]
+    session: SessionDep, series: Annotated[QueryText, Query(min_length=1)]
 ) -> SeriesStatus:
     """Owned volumes of a series and the gaps below the highest."""
     return series_status_for_session(session, series)

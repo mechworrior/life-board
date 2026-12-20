@@ -4,6 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 import httpx
@@ -67,9 +68,15 @@ class NdlClient:
         return response.text
 
 
+# Loading the CA bundle takes 0.1 s or more, and every check-owned request gets a client.
+_ssl_context = lru_cache(maxsize=1)(httpx.create_ssl_context)
+
+
 def new_http_client() -> httpx.AsyncClient:
     """An HTTP client with a short timeout; the caller closes it."""
-    return httpx.AsyncClient(timeout=10, headers={"User-Agent": "life-board"})
+    return httpx.AsyncClient(
+        timeout=10, headers={"User-Agent": "life-board"}, verify=_ssl_context()
+    )
 
 
 async def get_ndl_client() -> AsyncIterator[NdlClient]:

@@ -338,3 +338,43 @@ def test_check_owned_does_not_wait_for_a_slow_lookup(client_with, monkeypatch) -
 
 def test_check_owned_lookup_wait_is_bounded() -> None:
     assert 0 < routes.CHECK_OWNED_LOOKUP_S <= 5
+
+
+@pytest.mark.parametrize("date", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"])
+def test_dates_with_no_utc_form_are_422(client, date) -> None:
+    for field in ("created_at", "updated_at", "deleted_at"):
+        for kind, body in (("items", _body()), ("collections", _coll())):
+            r = client.put(f"/api/library/{kind}/{uuid.uuid4()}", json=body | {field: date})
+            assert r.status_code == 422, (kind, field)
+    assert client.get("/api/library/items", params={"updated_since": date}).status_code == 422
+
+
+def test_digits_that_are_not_ascii_are_not_an_isbn(client) -> None:
+    for digit in ("\U00010a40", "١"):
+        for isbn in (digit * 10, digit * 13):
+            r = client.put(f"/api/library/items/{uuid.uuid4()}", json=_body(isbn13=isbn))
+            assert r.status_code == 422
+            assert client.get("/api/library/lookup", params={"isbn": isbn}).status_code == 422
+            assert _check(client, isbn=isbn).status_code == 422
+
+
+def test_sort_order_is_64_bit(client) -> None:
+    def put(n: int):
+        url = f"/api/library/collections/{uuid.uuid4()}"
+        return client.put(url, json=_coll(sort_order=n)).status_code
+
+    assert [put(2**63 - 1), put(-(2**63))] == [200, 200]
+    assert [put(2**63), put(-(2**63) - 1)] == [422, 422]
+
+
+def test_nul_in_a_query_is_422(client) -> None:
+    for path, param in (
+        ("items", "q"),
+        ("items", "series"),
+        ("items", "collection_id"),
+        ("check-owned", "title"),
+        ("check-owned", "creator"),
+        ("series-status", "series"),
+    ):
+        r = client.get(f"/api/library/{path}", params={param: "ab\0cd"})
+        assert r.status_code == 422, (path, param)
