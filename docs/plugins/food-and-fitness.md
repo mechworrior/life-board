@@ -1,6 +1,6 @@
 # Food and Fitness: design notes
 
-Design only, nothing is built. Follow [the authoring guide](authoring.md); this page says what is special about these two. Facts about the code were checked on 20 Dec 2026.
+Design, not built yet. Follow [the authoring guide](authoring.md); this page says what is special about these two. Facts about the code were checked on 20 Dec 2026.
 
 **In short:** every entry stores its own calendar day, set on the device. A new goal never changes the past. Settings live in each plugin's own tables. No contract change, ADR, background job or MCP tool is needed.
 
@@ -16,7 +16,7 @@ Design only, nothing is built. Follow [the authoring guide](authoring.md); this 
 
 - **The tile needs no time zone.** The summary returns several days (or weeks), including the next one. The tile shows the one its own clock says, or "no data" if it is not there. So an old summary, shown offline, never passes yesterday off as today.
 - **Reminders use a stored UTC offset**, `utc_offset_minutes`. When the device differs, the page says "Reminders use UTC+9, this device is on UTC+1", with a button "Use this device's time". It never switches by itself: a phone abroad and a PC at home would keep changing it back.
-- An offset is enough in Japan, which has no summer time. Elsewhere reminders are an hour off after a clock change until the button is pressed. A zone name would fix that, but `ZoneInfo("Asia/Tokyo")` fails with the project's Python on Windows without the `tzdata` package, a new dependency (question 5).
+- An offset is enough in Japan, which has no summer time. Elsewhere reminders are an hour off after a clock change until the button is pressed. A zone name would fix that, but `ZoneInfo("Asia/Tokyo")` fails with the project's Python on Windows without the `tzdata` package, a new dependency (decision 5).
 
 ### Settings: own table or contract addition?
 - **Own table in each plugin:** one small table and one form per plugin. `summary()` can read it through `ctx.session`. Weak point: the offset is stored twice, so a trip takes two taps.
@@ -130,12 +130,12 @@ A week uses the goal valid on its Sunday. A change on Wednesday counts for this 
 - `summary()` tests, goal 3 with 2 done: no item on Saturday at 03:59, one at 04:00, none after the third workout or on Monday at 04:00.
 - A goal changed on Wednesday counts for this week, not for last week.
 
-## 4. Questions for Tony
+## 4. Decisions
 
-Without an answer, we build the recommendation.
+Tony agreed to all five on 21 Dec 2026.
 
-1. **Does a day end at 04:00?** Recommended: yes, so a snack at 00:30 counts for the evening before. The other choice is midnight.
-2. **When should "Log dinner" appear?** Recommended: at 20:00; you can change it in the app.
-3. **When should Fitness remind you?** Recommended: on Saturday and Sunday, in a week that starts on Monday, also when more than one workout is missing. The other choice is "exactly one left", on any day; that could show as early as Tuesday.
-4. **On the phone, is a line in the tile enough?** Recommended: yes for now. An attention list on the phone home would help every plugin, but it is a separate change to the shell.
-5. **Will you spend long periods in a country with summer time?** Recommended: assume no and store a UTC offset. If yes, we store a zone name and need your approval for the `tzdata` package.
+1. **A day ends at 04:00**, not at midnight, so a snack at 00:30 counts for the evening before.
+2. **"Log dinner" appears at 20:00.** The time can be changed in the app.
+3. **Fitness reminds on Saturday and Sunday**, in a week that starts on Monday, also when more than one workout is missing.
+4. **On the phone, a line in the tile is the reminder** for now. An attention list on the phone home would be a separate change to the shell.
+5. **Reminders use a stored UTC offset.** A zone name would need the `tzdata` package; we add it only if Tony spends long periods in a country with summer time.
