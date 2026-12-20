@@ -14,6 +14,7 @@ from lifeboard.core.db import get_session
 from lifeboard.plugins.library.db import write_transaction
 from lifeboard.plugins.library.fts import index_item, search_item_ids
 from lifeboard.plugins.library.matching import (
+    NEED_A_QUERY,
     CheckOwnedResponse,
     SeriesStatus,
     check_owned_response,
@@ -305,7 +306,7 @@ async def get_check_owned(
     title = title if title and normalize_text(title) else None
     creator = creator if creator and normalize_name(creator) else None
     if not (isbn13 or title or creator):
-        raise HTTPException(status_code=422, detail="give an isbn, title or creator")
+        raise HTTPException(status_code=422, detail=NEED_A_QUERY)
     looked_up = True
     if isbn13:  # series and volume of a special edition come from its cached lookup
         looked_up = await _cache_lookup(session, client, isbn13)

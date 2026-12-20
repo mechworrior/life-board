@@ -3,6 +3,7 @@ import time
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from lifeboard.core.plugin import Ctx, ToolInputError
 from lifeboard.core.settings import get_settings
@@ -402,8 +403,8 @@ def test_tool_refuses_an_invalid_isbn(library_session) -> None:
         args = CheckOwnedArgs(isbn=isbn, title="進撃の巨人")
         with pytest.raises(ToolInputError, match="invalid ISBN"):
             asyncio.run(check_owned_tool(_ctx(library_session), args))
-    result = asyncio.run(check_owned_tool(_ctx(library_session), CheckOwnedArgs(isbn=" ")))
-    assert result.verdict == "not_found"
+    with pytest.raises(ToolInputError, match="give an isbn"):  # a blank ISBN is no ISBN
+        asyncio.run(check_owned_tool(_ctx(library_session), CheckOwnedArgs(isbn=" ")))
 
 
 def test_an_unknown_isbn_is_not_owned_through_another_book_by_the_same_creator() -> None:
@@ -560,3 +561,35 @@ def test_another_edition_of_a_book_without_a_volume(library_session, held, recor
     library_session.commit()
     result = check_owned_for_session(library_session, isbn=EXPANSION)
     assert (result.verdict, result.matches) == (verdict, [] if verdict == "not_found" else ["h"])
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ({}, "give an isbn, title or creator"),
+        ({"isbn": " ", "title": "", "creator": None}, "give an isbn, title or creator"),
+        ({"title": "・"}, "give an isbn, title or creator"),
+        ({"creator": " ・ "}, "give an isbn, title or creator"),
+        ({"series": "シャングリラ・フロンティア", "volume": 1}, "give an isbn, title or creator"),
+        ({"isbn": "123", "title": "x"}, "invalid ISBN"),
+    ],
+)
+def test_check_owned_tool_refuses_what_the_route_refuses(library_session, args, message) -> None:
+    with pytest.raises(ToolInputError, match=message):
+        asyncio.run(check_owned_tool(_ctx(library_session), CheckOwnedArgs(**args)))
+
+
+@pytest.mark.parametrize("series", ["", "x"])
+def test_series_status_tool_refuses_an_empty_series_only(library_session, series) -> None:
+    ctx = _ctx(library_session)
+    if series:
+        assert asyncio.run(series_status_tool(ctx, SeriesStatusArgs(series=series))).gaps == []
+    else:
+        with pytest.raises(ToolInputError, match="at least 1 character"):
+            asyncio.run(series_status_tool(ctx, SeriesStatusArgs(series=series)))
+
+
+@pytest.mark.parametrize("model", [CheckOwnedArgs, SeriesStatusArgs])
+def test_tool_args_refuse_unknown_fields(model) -> None:
+    with pytest.raises(ValidationError):
+        model(series="x", isbnn="9784065390917")
