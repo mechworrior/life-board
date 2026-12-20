@@ -34,15 +34,48 @@ def _until(check, timeout: float = 3.0) -> bool:
     return check()
 
 
-def _slow(seconds: float, calls: list[int], fail: bool = False):
+def _slow(seconds: float, calls: list[int]):
     async def slow(_: DateRange) -> Summary:
         calls.append(1)
         time.sleep(seconds)
-        if fail:
-            raise RuntimeError("boom")
         return Summary(metrics={"n": len(calls)})
 
     return slow
+
+
+def _hold_until_joined(monkeypatch: pytest.MonkeyPatch, release: threading.Event, n: int) -> None:
+    """Set `release` once n requests have each looked up their call.
+
+    A handler that waits on `release` is then still running when every request has
+    joined it, however slow the machine is: sharing is proved by the call count, not by
+    a sleep that has to outlast the requests.
+    """
+    real = plugin_routes._acquire
+    lock = threading.Lock()
+    seen = 0
+
+    def acquire(*args):
+        nonlocal seen
+        result = real(*args)
+        with lock:
+            seen += 1
+            if seen >= n:
+                release.set()
+        return result
+
+    monkeypatch.setattr(plugin_routes, "_acquire", acquire)
+
+
+def _held(release: threading.Event, calls: list[int], fail: bool = False):
+    async def held(_: DateRange) -> Summary:
+        calls.append(1)
+        n = len(calls)
+        assert release.wait(30)
+        if fail:
+            raise RuntimeError("boom")
+        return Summary(metrics={"n": n})
+
+    return held
 
 
 async def _gather(app, n: int) -> list[httpx.Response]:
@@ -54,9 +87,12 @@ async def _gather(app, n: int) -> list[httpx.Response]:
 
 
 @pytest.mark.parametrize("n", [2, 50])
-def test_concurrent_requests_on_one_loop_share_the_call(n: int) -> None:
+def test_concurrent_requests_on_one_loop_share_the_call(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event, n: int
+) -> None:
     calls: list[int] = []
-    app = create_app([FakePlugin("aa", handler=_slow(0.3, calls))])
+    _hold_until_joined(monkeypatch, gate, n)
+    app = create_app([FakePlugin("aa", handler=_held(gate, calls))])
     responses = asyncio.run(_gather(app, n))
     results = [r.json()["results"]["aa"] for r in responses]
     assert [r["status"] for r in results] == ["ok"] * n
@@ -64,9 +100,12 @@ def test_concurrent_requests_on_one_loop_share_the_call(n: int) -> None:
     assert len(calls) == 1
 
 
-def test_concurrent_requests_across_loops_share_the_call() -> None:
+def test_concurrent_requests_across_loops_share_the_call(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
     calls: list[int] = []
-    app = create_app([FakePlugin("aa", handler=_slow(0.3, calls))])
+    _hold_until_joined(monkeypatch, gate, 8)
+    app = create_app([FakePlugin("aa", handler=_held(gate, calls))])
     out: list[dict] = []
 
     def hit() -> None:
@@ -76,7 +115,7 @@ def test_concurrent_requests_across_loops_share_the_call() -> None:
     for t in threads:
         t.start()
     for t in threads:
-        t.join(timeout=10)
+        t.join(timeout=30)
     assert [r["status"] for r in out] == ["ok"] * 8
     assert len(calls) == 1
 
@@ -89,9 +128,12 @@ def test_sequential_requests_each_call_the_plugin() -> None:
     assert len(calls) == 3
 
 
-def test_request_for_another_range_runs_its_own_call() -> None:
+def test_request_for_another_range_runs_its_own_call(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
     calls: list[int] = []
-    plugin = FakePlugin("aa", handler=_slow(0.3, calls))
+    _hold_until_joined(monkeypatch, gate, 3)
+    plugin = FakePlugin("aa", handler=_held(gate, calls))
     app = create_app([plugin])
     week = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-08T00:00:00Z"}
 
@@ -110,19 +152,27 @@ def test_request_for_another_range_runs_its_own_call() -> None:
     assert [r.json()["results"]["aa"]["status"] for r in responses] == ["ok"] * 3
     assert len(calls) == 2
     assert [r.start.isoformat() for r in plugin.ranges].count("2026-01-01T00:00:00+00:00") == 1
+    # The two week requests got the one week call's result; the default's is another call's.
     week_metrics = {r.json()["results"]["aa"]["summary"]["metrics"]["n"] for r in responses[1:]}
-    assert week_metrics == {2}
+    default_metrics = responses[0].json()["results"]["aa"]["summary"]["metrics"]["n"]
+    assert len(week_metrics) == 1
+    assert week_metrics != {default_metrics}
 
 
 def test_failure_of_another_ranges_call_does_not_fail_ours() -> None:
     week_start = "2026-01-01T00:00:00+00:00"
+    week_running = threading.Event()
 
     async def fail_default(range: DateRange) -> Summary:
-        # The week's call is still running when the default range's call fails.
+        # The week's call is still running when the default range's call fails, and ends
+        # only after the failed call has been cleared and settled.
         if range.start.isoformat() == week_start:
-            time.sleep(0.6)
+            week_running.set()
+            assert _until(
+                lambda: plugin_routes.DEFAULT_RANGE not in plugin_routes._inflight.get("aa", {}), 30
+            )
             return Summary(metrics={})
-        time.sleep(0.3)
+        assert week_running.wait(30)
         raise RuntimeError("boom")
 
     plugin = FakePlugin("aa", handler=fail_default)
@@ -158,9 +208,12 @@ def test_waiters_get_a_bare_copy_of_the_error() -> None:
     assert error.__context__ is None
 
 
-def test_shared_failure_reaches_every_waiter() -> None:
+def test_shared_failure_reaches_every_waiter(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
     calls: list[int] = []
-    app = create_app([FakePlugin("aa", handler=_slow(0.3, calls, fail=True))])
+    _hold_until_joined(monkeypatch, gate, 3)
+    app = create_app([FakePlugin("aa", handler=_held(gate, calls, fail=True))])
     responses = asyncio.run(_gather(app, 3))
     assert [r.json()["results"]["aa"]["kind"] for r in responses] == ["failed"] * 3
     assert len(calls) == 1
@@ -173,30 +226,35 @@ def test_joiner_of_a_hung_call_times_out_at_its_deadline(
         gate.wait()
         return Summary(metrics={})
 
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.4)
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 1.0)
     app = create_app([FakePlugin("aa", handler=hang)])
 
-    async def staggered() -> tuple[list[str], float]:
+    async def staggered() -> tuple[list[str], float, float]:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://t", headers=auth_headers()
         ) as client:
-            first = asyncio.create_task(client.get("/api/summaries"))
-            await asyncio.sleep(0.2)
-            started = time.monotonic()
-            second = await client.get("/api/summaries")
-            elapsed = time.monotonic() - started
-            kinds = [(await first).json()["results"]["aa"]["kind"]]
-            kinds.append(second.json()["results"]["aa"]["kind"])
-            await asyncio.sleep(0.2)  # clearly past the deadline, not on its edge
-            third = await client.get("/api/summaries")
-            kinds.append(third.json()["results"]["aa"]["kind"])
-            return kinds, elapsed
 
-    kinds, elapsed = asyncio.run(staggered())
+            async def get() -> tuple[str, float]:
+                response = await client.get("/api/summaries")
+                return response.json()["results"]["aa"]["kind"], time.monotonic()
+
+            first_started = time.monotonic()
+            first = asyncio.create_task(get())
+            await asyncio.sleep(0.3)
+            second_started = time.monotonic()
+            second = await get()
+            first_kind, first_done = await first
+            await asyncio.sleep(0.05)  # past the deadline, not on its edge
+            third = await get()
+            kinds = [first_kind, second[0], third[0]]
+            # Both end at the call's deadline, not the joiner a full timeout after it joined.
+            return kinds, second_started - first_started, abs(second[1] - first_done)
+
+    kinds, stagger, gap = asyncio.run(staggered())
     # The joiner waits only for what is left of the call's deadline, then the call is overdue.
     assert kinds == ["timeout", "timeout", "busy"]
-    assert elapsed < 0.4
+    assert gap < stagger / 2
 
 
 def test_timeout_is_logged_once_per_call(
@@ -206,7 +264,7 @@ def test_timeout_is_logged_once_per_call(
         gate.wait()
         return Summary(metrics={})
 
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.6)
     caplog.set_level(logging.WARNING, logger="lifeboard")
     responses = asyncio.run(_gather(create_app([FakePlugin("aa", handler=hang)]), 10))
     assert [r.json()["results"]["aa"]["kind"] for r in responses] == ["timeout"] * 10
@@ -232,25 +290,63 @@ async def _get_ranges(app, params: list[dict[str, str]]) -> list[str]:
 
 def test_two_ranges_run_concurrently(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.8)
-    app = create_app([FakePlugin("aa", handler=_slow(0.5, calls))])
-    started = time.monotonic()
+    inside = threading.Barrier(2, timeout=20)
+
+    async def meet(_: DateRange) -> Summary:
+        calls.append(1)
+        inside.wait()  # returns only while the other range's call is inside too
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 30.0)
+    app = create_app([FakePlugin("aa", handler=meet)])
     assert asyncio.run(_get_ranges(app, _ranges(2))) == ["ok", "ok"]
-    assert time.monotonic() - started < 0.8
     assert len(calls) == 2
 
 
 def test_third_range_waits_for_a_slot(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[int] = []
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.8)
-    app = create_app([FakePlugin("aa", handler=_slow(0.5, calls))])
+    release = threading.Event()
+    lock = threading.Lock()
+    entered: list[str] = []
+    running = 0
+    most = 0
+
+    async def handler(range: DateRange) -> Summary:
+        nonlocal running, most
+        with lock:
+            entered.append(range.start.isoformat())
+            running += 1
+            most = max(most, running)
+        try:
+            assert release.wait(30)
+        finally:
+            with lock:
+                running -= 1
+        return Summary(metrics={})
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 30.0)
+    app = create_app([FakePlugin("aa", handler=handler)])
     three = _ranges(3)
+    result: list[list[str]] = []
     # Same-range requests still share their call; the third range starts when one ends.
-    started = time.monotonic()
-    kinds = asyncio.run(_get_ranges(app, [three[0], three[1], three[0], three[1], three[2]]))
-    assert kinds == ["ok"] * 5
-    assert len(calls) == 3
-    assert 0.9 < time.monotonic() - started < 1.6
+    runner = threading.Thread(
+        target=lambda: result.append(
+            asyncio.run(_get_ranges(app, [three[0], three[1], three[0], three[1], three[2]]))
+        ),
+        daemon=True,
+    )
+    runner.start()
+    try:
+        assert _until(lambda: len(entered) >= 2, 30)
+        # The third range had every chance to start (a grace of up to 0.5 s, ended early the
+        # moment it does) and has not: both slots are held.
+        _until(lambda: len(entered) > 2, 0.5)
+        assert len(entered) == 2
+    finally:
+        release.set()
+        runner.join(30)
+    assert result == [["ok"] * 5]
+    assert len(entered) == 3
+    assert most == 2  # the third started only after one of the first two ended
 
 
 def test_many_ranges_of_a_quick_plugin_are_all_ok() -> None:
@@ -265,10 +361,7 @@ def _two_hung_ranges(app, gate: threading.Event) -> list[threading.Thread]:
     threads = [threading.Thread(target=hit, args=(p,), daemon=True) for p in _ranges(2)]
     for t in threads:
         t.start()
-    deadline = time.monotonic() + 3
-    while len(plugin_routes._inflight.get("aa", {})) < 2 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert len(plugin_routes._inflight["aa"]) == 2
+    assert _until(lambda: len(plugin_routes._inflight.get("aa", {})) == 2, 30)
     return threads
 
 
@@ -280,36 +373,37 @@ def test_default_range_is_not_held_up_by_other_ranges(
             gate.wait()
         return Summary(metrics={})
 
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.5)
+    # Long enough that nothing here can time out: only a held-up default shows as "busy".
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 20.0)
     app = create_app([FakePlugin("aa", handler=hang_unless_default)])
     _two_hung_ranges(app, gate)
-    started = time.monotonic()
     assert auth_client(app).get("/api/summaries").json()["results"]["aa"]["status"] == "ok"
-    assert time.monotonic() - started < 0.3
 
 
 def test_held_default_call_does_not_use_up_a_slot_of_the_others(
     monkeypatch: pytest.MonkeyPatch, gate: threading.Event
 ) -> None:
+    both_inside = threading.Barrier(2, timeout=20)
+
     async def hang_default(range: DateRange) -> Summary:
         if range.start.isoformat().startswith("2026-01-0"):
-            time.sleep(0.6)  # overlap, so both others are in flight together
+            both_inside.wait()  # returns only while the other range's call is inside too
         else:
             gate.wait()
         return Summary(metrics={})
 
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 30.0)
     app = create_app([FakePlugin("aa", handler=hang_default)])
     held = threading.Thread(target=lambda: auth_client(app).get("/api/summaries"), daemon=True)
     held.start()
     try:
-        assert _until(lambda: plugin_routes.DEFAULT_RANGE in plugin_routes._inflight.get("aa", {}))
-        started = time.monotonic()
+        assert _until(
+            lambda: plugin_routes.DEFAULT_RANGE in plugin_routes._inflight.get("aa", {}), 30
+        )
         assert asyncio.run(_get_ranges(app, _ranges(2))) == ["ok", "ok"]
-        assert time.monotonic() - started < 0.9
     finally:
         gate.set()
-        held.join(5)
+        held.join(30)
 
 
 def test_range_over_the_cap_is_busy_at_its_deadline(
@@ -319,20 +413,29 @@ def test_range_over_the_cap_is_busy_at_its_deadline(
         gate.wait()
         return Summary(metrics={})
 
+    # Busy comes at the deadline, not before it. Not waiting on past it is shown by the answer
+    # coming at all: the two calls it waits for stay hung until the gate opens.
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.5)
     app = create_app([FakePlugin("aa", handler=hang)])
     _two_hung_ranges(app, gate)
     third = {"start": "2026-03-01T00:00:00Z", "end": "2026-04-01T00:00:00Z"}
-    started = time.monotonic()
-    result = auth_client(app).get("/api/summaries", params=third).json()["results"]["aa"]
-    elapsed = time.monotonic() - started
-    assert result["kind"] == "busy"
-    assert 0.45 < elapsed < 0.9
+    out: list[tuple[str, float]] = []
+
+    def hit() -> None:
+        started = time.monotonic()
+        result = auth_client(app).get("/api/summaries", params=third).json()["results"]["aa"]
+        out.append((result["kind"], time.monotonic() - started))
+
+    request = threading.Thread(target=hit, daemon=True)
+    request.start()
+    request.join(60)
+    assert [kind for kind, _ in out] == ["busy"]
+    assert out[0][1] > 0.45
 
 
-def test_cancelled_waiter_does_not_cancel_the_shared_call() -> None:
+def test_cancelled_waiter_does_not_cancel_the_shared_call(gate: threading.Event) -> None:
     calls: list[int] = []
-    app = create_app([FakePlugin("aa", handler=_slow(0.4, calls))])
+    app = create_app([FakePlugin("aa", handler=_held(gate, calls))])
 
     async def run() -> dict:
         transport = httpx.ASGITransport(app=app)
@@ -340,9 +443,13 @@ def test_cancelled_waiter_does_not_cancel_the_shared_call() -> None:
             transport=transport, base_url="http://t", headers=auth_headers()
         ) as client:
             first = asyncio.create_task(client.get("/api/summaries"))
+            while not calls:  # the call is running, held open by the gate
+                await asyncio.sleep(0.01)
             second = asyncio.create_task(client.get("/api/summaries"))
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.1)  # let the second join the call
             first.cancel()  # e.g. the client disconnected
+            await asyncio.sleep(0.1)  # and let the cancellation reach the shared call
+            gate.set()
             return (await second).json()["results"]["aa"]
 
     assert asyncio.run(run())["status"] == "ok"

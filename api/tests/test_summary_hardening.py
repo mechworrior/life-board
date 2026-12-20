@@ -81,7 +81,9 @@ def test_computed_field_base_exception_is_invalid() -> None:
     assert client.get("/api/health").json() == {"status": "ok"}
 
 
-def test_slow_field_times_out_and_is_evaluated_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_slow_field_times_out_and_is_evaluated_once(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
     evaluated: list[int] = []
 
     class Slow(BaseModel):
@@ -89,16 +91,16 @@ def test_slow_field_times_out_and_is_evaluated_once(monkeypatch: pytest.MonkeyPa
         @property
         def slow(self) -> int:
             evaluated.append(1)
-            time.sleep(1)
+            gate.wait(30)  # stuck until the test lets go
             return 1
 
     async def slow(_: DateRange) -> Summary:
         return Summary(metrics={"x": Slow()})
 
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.3)
-    started = time.monotonic()
+    # Answered at the deadline while the field is still stuck: waiting for it would take 30 s.
     assert _result(FakePlugin("aa", handler=slow))["kind"] == "timeout"
-    assert time.monotonic() - started < 0.9
+    gate.set()
     assert _until(lambda: "aa" not in plugin_routes._inflight)
     assert evaluated == [1]
 
@@ -167,19 +169,18 @@ def test_decimal_beyond_js_safe_range_is_invalid(value: str) -> None:
     assert _result(FakePlugin("aa", handler=num))["kind"] == "invalid"
 
 
-# 1E+300000 takes ~2s to int() without the guard (bounded, so a removed guard fails fast).
-@pytest.mark.parametrize("value", ["1E+300000", "-1E+300000"])
+# 1E+1000000 takes ~20s to int() without the guard, far past the 5s deadline: a removed guard
+# shows as "timeout" instead of "invalid", while the guarded path has seconds to spare.
+@pytest.mark.parametrize("value", ["1E+1000000", "-1E+1000000"])
 def test_huge_decimal_is_invalid_without_building_the_int(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
 ) -> None:
     async def num(_: DateRange) -> Summary:
         return Summary(metrics={"x": Decimal(value)})
 
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 1.0)
-    started = time.monotonic()
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 5.0)
     result = _result(FakePlugin("aa", handler=num))
     assert result["kind"] == "invalid"
-    assert time.monotonic() - started < 0.5
     # The size guard raised, not decimal.Overflow from abs().
     assert _until(lambda: len(caplog.records) == 1)
     [record] = caplog.records
@@ -200,7 +201,7 @@ except Exception as exc:
     print(type(exc).__name__)
 """
     out = subprocess.run(
-        [sys.executable, "-c", code], cwd=API_DIR, capture_output=True, text=True, timeout=5
+        [sys.executable, "-c", code], cwd=API_DIR, capture_output=True, text=True, timeout=120
     )
     assert out.stdout.strip() == "ValueError", out.stderr
 
@@ -462,15 +463,16 @@ def test_upgrade_head_on_a_wal_database(data_dir: Path) -> None:
 
 
 def test_failure_after_the_deadline_is_logged(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, gate: threading.Event
 ) -> None:
     async def late(_: DateRange) -> Summary:
-        time.sleep(0.4)
+        gate.wait(30)  # fails only once the request has timed out
         raise ValueError("late boom")
 
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.1)
     caplog.set_level(logging.WARNING, logger="lifeboard")
     assert _result(FakePlugin("aa", handler=late))["kind"] == "timeout"
+    gate.set()
     assert _until(lambda: "aa" not in plugin_routes._inflight)
     assert _until(
         lambda: any(
@@ -572,10 +574,12 @@ def test_log_stops_at_a_context_cycle() -> None:
     assert plugin_routes._describe(first).count("builtins.ValueError") == 2
 
 
-def test_late_failure_leaves_no_unretrieved_future(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_late_failure_leaves_no_unretrieved_future(
+    monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
     # The loop outlives the request, as under uvicorn; the late exception is not "never retrieved".
     async def late(_: DateRange) -> Summary:
-        time.sleep(0.3)
+        gate.wait(30)  # fails only once the request has timed out
         raise ValueError("late boom")
 
     monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.1)
@@ -591,6 +595,7 @@ def test_late_failure_leaves_no_unretrieved_future(monkeypatch: pytest.MonkeyPat
             transport=transport, base_url="http://t", headers=auth_headers()
         ) as client:
             kind = (await client.get("/api/summaries")).json()["results"]["aa"]["kind"]
+        gate.set()
         while "aa" in plugin_routes._inflight:
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.05)  # let the loop copy the late result into its future
