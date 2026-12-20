@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { loadDecoder } from "./decoder";
+import { DecoderLoadError, loadDecoder } from "./decoder";
 
 const prepare = vi.fn();
 const purge = vi.fn();
@@ -73,6 +73,34 @@ it("uses the wasm ponyfill when native cannot list its formats", async () => {
   const native = stubNative(["ean_13"]);
   native.getSupportedFormats.mockRejectedValue(new Error("no service"));
   const detect = await loadDecoder();
+  expect(await detect(image)).toEqual(["from-wasm"]);
+});
+
+it("reads the same image with the ponyfill once native rejects, and stays there", async () => {
+  const native = stubNative(["ean_13"]);
+  native.detect.mockRejectedValue(new DOMException("x", "NotSupportedError"));
+  const detect = await loadDecoder();
+  expect(await detect(image)).toEqual(["from-wasm"]);
+  expect(ponyDetect).toHaveBeenCalledWith(image);
+  expect(await detect(image)).toEqual(["from-wasm"]);
+  expect(native.detect).toHaveBeenCalledTimes(1);
+  expect(prepare).toHaveBeenCalledTimes(1);
+});
+
+it("says so when native rejects and the ponyfill cannot load", async () => {
+  const native = stubNative(["ean_13"]);
+  native.detect.mockRejectedValue(new DOMException("x", "NotSupportedError"));
+  prepare.mockRejectedValueOnce(new Error("offline"));
+  const detect = await loadDecoder();
+  await expect(detect(image)).rejects.toBeInstanceOf(DecoderLoadError);
+});
+
+it("an image the ponyfill cannot read is not a load failure", async () => {
+  vi.stubGlobal("BarcodeDetector", undefined);
+  ponyDetect.mockRejectedValueOnce(new Error("bad frame"));
+  const detect = await loadDecoder();
+  const error = await detect(image).catch((e) => e);
+  expect(error).not.toBeInstanceOf(DecoderLoadError);
   expect(await detect(image)).toEqual(["from-wasm"]);
 });
 

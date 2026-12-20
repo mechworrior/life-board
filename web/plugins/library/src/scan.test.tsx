@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AddItemSheet from "./AddItemSheet";
 import BarcodeScanner from "./BarcodeScanner";
 import CheckOwnedSheet from "./CheckOwnedSheet";
-import { type Detect, loadDecoder } from "./decoder";
+import { DecoderLoadError, type Detect, loadDecoder } from "./decoder";
 import {
   type Call,
   deferred,
@@ -308,6 +308,53 @@ it("a photo result arriving after Cancel is dropped", async () => {
   result.resolve([ISBN]);
   await settle();
   expect(onDetected).not.toHaveBeenCalled();
+});
+
+it("live: a scanner that fails to load says so, stops, and loads again", async () => {
+  const { stop, stream } = fakeStream();
+  setCamera(true, async () => stream);
+  videoHasFrames();
+  decodes(ISBN);
+  vi.mocked(loadDecoder).mockRejectedValueOnce(new DecoderLoadError());
+  const onDetected = vi.fn();
+  renderWithQuery(<Closable onDetected={onDetected} />);
+  fireEvent.click(liveButton());
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /scanner failed to load/i,
+  );
+  expect(stop).toHaveBeenCalledTimes(2);
+  await settle(300);
+  expect(loadDecoder).toHaveBeenCalledTimes(1);
+  fireEvent.click(liveButton());
+  await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN));
+});
+
+it("live: a fallback decoder that fails to load is dropped too", async () => {
+  setCamera(true, async () => fakeStream().stream);
+  videoHasFrames();
+  decodes(ISBN);
+  vi.mocked(loadDecoder).mockResolvedValueOnce(async () => {
+    throw new DecoderLoadError();
+  });
+  const onDetected = vi.fn();
+  renderWithQuery(<Closable onDetected={onDetected} />);
+  fireEvent.click(liveButton());
+  await screen.findByText(/scanner failed to load/i);
+  fireEvent.click(liveButton());
+  await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN));
+});
+
+it("photo: a scanner that fails to load says so and loads again", async () => {
+  decodes(ISBN);
+  vi.mocked(loadDecoder).mockRejectedValueOnce(new DecoderLoadError());
+  const onDetected = vi.fn();
+  renderWithQuery(<Closable onDetected={onDetected} />);
+  photo("From library");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /scanner failed to load/i,
+  );
+  photo("From library");
+  await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN));
 });
 
 it("an unreadable photo says so, and another one can be chosen", async () => {

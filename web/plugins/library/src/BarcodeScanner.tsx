@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { Detect } from "./decoder";
+import { DecoderLoadError, type Detect, loadDecoder } from "./decoder";
 import { pickIsbn } from "./lib";
 import { primaryBtn, secondaryBtn } from "./ui";
 
 const NO_ISBN =
   "No ISBN barcode found. The ISBN is the barcode starting with 978 or 979.";
+const LOAD_FAILED =
+  "The scanner failed to load. Check your connection and try again.";
 const SCAN_MS = 220;
 
 // Camera access needs HTTPS or localhost; the photo inputs work anywhere.
@@ -33,6 +35,11 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
     stream.current = null;
   }
 
+  function stopLive() {
+    stopCamera();
+    setLive(false);
+  }
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: stopCamera only touches a ref
   useEffect(() => {
     gone.current = false;
@@ -44,13 +51,19 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
 
   function detector(): Promise<Detect> {
     // the decoder (and its wasm) load on first use
-    decoder.current ??= import("./decoder").then((m) => m.loadDecoder());
+    decoder.current ??= loadDecoder();
     return decoder.current;
   }
 
+  // Whether the decoder failed to load; if so, drop it so the next try reloads.
+  function failedToLoad(e: unknown): boolean {
+    if (!(e instanceof DecoderLoadError)) return false;
+    decoder.current = null;
+    return true;
+  }
+
   function found(isbn: string) {
-    stopCamera();
-    setLive(false);
+    stopLive();
     onDetected(isbn);
     onClose();
   }
@@ -72,8 +85,9 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
       const isbn = pickIsbn(values);
       if (isbn) found(isbn);
       else setMessage(NO_ISBN);
-    } catch {
-      if (!gone.current) setMessage("Could not read that image.");
+    } catch (e) {
+      const text = failedToLoad(e) ? LOAD_FAILED : "Could not read that image.";
+      if (!gone.current) setMessage(text);
     } finally {
       if (!gone.current) setBusy(false);
     }
@@ -136,7 +150,12 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
             return;
           }
         }
-      } catch {
+      } catch (e) {
+        if (failedToLoad(e) && !stopped) {
+          stopLive();
+          setMessage(LOAD_FAILED);
+          return;
+        }
         // a bad frame is not fatal; try the next one
       }
       if (!stopped) timer = setTimeout(tick, SCAN_MS);
@@ -149,8 +168,7 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
   }, [live]);
 
   function close() {
-    stopCamera();
-    setLive(false);
+    stopLive();
     onClose();
   }
 
