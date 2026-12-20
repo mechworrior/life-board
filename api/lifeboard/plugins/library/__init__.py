@@ -5,6 +5,8 @@ from sqlmodel import SQLModel
 from lifeboard.core.plugin import Ctx, DateRange, McpTool, Summary
 from lifeboard.plugins.library.matching import (
     CheckOwnedArgs,
+    CheckOwnedResult,
+    SeriesStatus,
     SeriesStatusArgs,
     check_owned_tool,
     series_status_tool,
@@ -32,15 +34,17 @@ class LibraryPlugin:
     ]
     tools: list[McpTool] = [
         McpTool(
-            name="library.check_owned",
+            name="library_check_owned",
             description="Check whether a book is already owned, lent or on the wishlist.",
             input_model=CheckOwnedArgs,
+            output_model=CheckOwnedResult,
             handler=check_owned_tool,
         ),
         McpTool(
-            name="library.series_status",
+            name="library_series_status",
             description="List owned volumes of a series and the gaps below the highest.",
             input_model=SeriesStatusArgs,
+            output_model=SeriesStatus,
             handler=series_status_tool,
         ),
     ]

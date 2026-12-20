@@ -1,31 +1,22 @@
-# Adding a server plugin
+# Server plugins
 
-1. Copy `api/lifeboard/plugins/dummy` to `api/lifeboard/plugins/<id>`. `<id>` is a lowercase
-   slug with no `_` (`^[a-z][a-z0-9]*$`) and not one of the reserved ids (`plugins`,
-   `summaries`, `health`, `sync`, `auth`, `core`, `mcp`, `alembic`, `sqlite`).
-2. Set `id`, `name` and `description` on the plugin class. Its router is mounted at `/api/<id>`.
-   Rename the copied response models too (`DummyHello` -> `<Id>Hello`): OpenAPI schema names
-   come from class names, and two models with the same name do not fail; both are silently
-   renamed to module-qualified names (`lifeboard__plugins__dummy__DummyHello`), which renames
-   the existing type in `web/api-client` and breaks web code that refers to it.
-3. Add one line to `PLUGINS` in `api/lifeboard/core/registry.py`.
-4. Generated steps:
-   - If the plugin adds routes or models: `make api-client` and commit `web/api-client`.
-   - If it adds tables (each `__tablename__` starts with `<id>_`):
-     `make migration m="<id> tables"`, then review and commit the new file in
-     `api/migrations/versions`. List each model in the plugin class's `tables` first, so the
-     autogenerate sees it. It upgrades the database first, then autogenerates, against
-     `DATA_DIR` (default `<repo>/data`, the same as `make migrate`).
-   - Autogenerate ignores tables that exist only in the database. Create an FTS3/4/5 or rtree (or other
-     virtual) table in a migration with `op.execute("CREATE VIRTUAL TABLE ...")`; it and its
-     shadow tables are left alone. The same goes for a removed plugin's tables: write their
-     `op.drop_table` by hand.
-   - A new migration also needs, once you have reviewed the file (editing it afterwards changes
-     its hash): set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision (without it the app
-     refuses to start and the migration and architecture tests fail), then run `make release-migrations`
-     (`api/migrations/released.txt` must list every migration).
-5. `make check` passes only once the regenerated `web/api-client` is committed: `make api-client-check`
-   diffs git. An uncommitted `web/pnpm-lock.yaml` is caught by CI's frozen install, not by `make check`.
+Start with `make new-plugin id=<id>`, then follow [the authoring guide](../../../docs/plugins/authoring.md).
+This page holds the rules. The web half is in `web/plugins/README.md`.
+
+- The id is a lowercase slug with no `_` and is not reserved (`SLUG` and `RESERVED_IDS` in
+  `core/registry.py`). Its router is mounted at `/api/<id>`.
+- Response model names are unique across plugins (`<Id>Hello`). Two models with one name do not fail:
+  OpenAPI renames both to module-qualified names, which renames the existing type in `web/api-client`
+  and breaks web code that refers to it.
+- Each `__tablename__` starts with `<id>_`, and each model is listed in the plugin class's `tables`, so
+  `make migration` sees it. That target upgrades the database in `DATA_DIR` (default `<repo>/data`)
+  first, then autogenerates.
+- Autogenerate ignores tables that exist only in the database. Create a virtual table (FTS3/4/5, rtree)
+  with `op.execute("CREATE VIRTUAL TABLE ...")`; it and its shadow tables are left alone. Drop a removed
+  plugin's tables by hand with `op.drop_table`.
+- Review a new migration first (editing it later changes its hash). Then set `SCHEMA_HEAD` in
+  `api/lifeboard/core/db.py` to its revision, or the app refuses to start, and run
+  `make release-migrations`.
 
 Startup fails if an id is reserved, duplicated or not a slug, or if any table in the metadata
 is not listed in the `tables` of the plugin its `<id>_` prefix names.
@@ -72,8 +63,23 @@ Between 2^52 and 2^53 a JS double has no fractional bits, so a non-integral valu
 fraction on the client.
 Datetimes go out in UTC; naive ones are taken to be UTC already.
 
+## MCP tools
+
+`tools` lists `McpTool`s (ADR 0014; the MCP server that serves them arrives in M5):
+
+- The handler is `async def handler(ctx: Ctx, args: <input_model>) -> <output_model>`; both models are
+  pydantic models.
+- The name is `<id>_<snake_case>`, at most 64 characters (Claude's clients refuse a `.`), for example `library_check_owned`. The description tells the agent
+  when to call it.
+- Tools are read-only: `ctx.session` is the same kind of write-refusing session `summary()` gets.
+- Raise `ToolInputError("...")` when the caller can fix the call; that message is shown. Any other
+  exception is logged and reported without its message.
+
+Startup refuses a tool with a bad or duplicate name, no description, a model that is not a pydantic
+model or has no JSON schema with `type: object` at its root (MCP requires it; the input schema is
+built in validation mode, the output schema in serialization mode), or a handler that is not
+`async def`.
+
 Design note: `/api/summaries` gathers every plugin into one response, so one slow plugin
 delays every tile by up to the deadline (5s). If that hurts, the options are a summary
 endpoint per plugin, or streaming each result as it arrives.
-
-The web half is in `web/plugins/README.md`.

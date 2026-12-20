@@ -21,6 +21,7 @@ make lint-api     # ruff only
 make lint-web     # biome + tsc only
 make e2e          # Playwright (Chromium) on :8300 against a temp DATA_DIR
 make api-client   # regenerate web/api-client from the OpenAPI schema
+make new-plugin id=<id>          # scaffold a plugin on both sides; name="<Name>" is optional
 make migrate      # alembic upgrade head against $DATA_DIR/lifeboard.db
 make migration m="<id> tables"   # autogenerate a revision
 make issue-setup-token           # one-time passkey token; ARGS=--reset-passkeys if a device may be stolen
@@ -48,7 +49,8 @@ web/plugins/<id>/          one folder per plugin
 web/api-client/            generated, never hand-edited
 web/e2e/                   Playwright
 deploy/docker/             Dockerfile, compose.yml, Caddyfile
-docs/                      ROADMAP, OPERATIONS, WORKFLOW, adr/
+docs/                      ROADMAP, OPERATIONS, WORKFLOW, plugins/, adr/
+scripts/                   new_plugin.py (scaffold), live_guard.py (live-stack guard)
 .claude/                   settings.json (deny rules, hooks), agents/, skills/
 ```
 
@@ -61,6 +63,7 @@ Area rules: `api/AGENTS.md` and `web/AGENTS.md`. Claude Code loads them through 
 - The server owns `name` and `description` (`GET /api/plugins`); the web side owns icon and UI.
 - `summary()` returns structured data, never HTML, and is read-only.
 - Notifications come only from `Summary.attention`.
+- MCP tools (`McpTool`) are read-only, typed and named `<id>_<snake_case>`; only a `ToolInputError` message reaches the caller (ADR 0014).
 - Contract files `api/lifeboard/core/plugin.py` and `web/shell/src/plugin.ts` change only with Tony's approval.
 <!-- source: Tony's standing rule (docs/ROADMAP.md escalation) -->
 
@@ -69,21 +72,17 @@ Isolation, registration and response-model rules are enforced by `api/tests/test
 
 ## Adding a plugin
 
-Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library (M3) will become the template (Phase 5).
+Guide and plugin definition of done: `docs/plugins/authoring.md` (Library is the example). Rules: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`.
 
-1. Copy `dummy` to `<id>` on both sides (web: without `node_modules`).
-2. Set the ids (`web/plugins/<id>/src/index.ts`, `web/plugins/<id>/package.json` name, plugin class) and the dummy-specific route and heading.
-3. Rename the copied response models (`DummyHello` -> `<Id>Hello`).
+1. `make new-plugin id=<id> name="<Name>"` copies the dummy plugin on both sides, renames it, registers it and updates `web/pnpm-lock.yaml`. Commit the lockfile with the plugin.
+<!-- failure: hand copies kept dummy ids; CI's --frozen-lockfile failed with ERR_PNPM_PACKAGE_MANAGER_NO_IMPORTER -->
+2. Replace the example route, summary and UI. Model names stay unique across plugins (`<Id>Hello`).
 <!-- failure: same-named models are silently renamed to module-qualified names in OpenAPI, renaming types in web/api-client -->
-4. Add one registry line each side: `api/lifeboard/core/registry.py`, `web/shell/src/registry.ts`.
-5. `pnpm install` in `web/` and commit `web/pnpm-lock.yaml`.
-<!-- failure: CI's --frozen-lockfile fails with ERR_PNPM_PACKAGE_MANAGER_NO_IMPORTER without it -->
-6. `make api-client` and commit the result.
-7. Tables: list each model in the plugin class `tables`, then `make migration m="<id> tables"`; write virtual (FTS5) tables and drops by hand.
+3. Tables: list each model in the plugin class `tables`, then `make migration m="<id> tables"`; write virtual (FTS5) tables and drops by hand.
 <!-- failure: autogenerate dropped FTS tables and their shadow tables (commits cf6389c, 5745d5f) -->
-8. With a new migration, after reviewing it: set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision, then `make release-migrations`. If you change it after that and its line is not on main yet, delete the line and run the target again.
+4. With a new migration, after reviewing it: set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision, then `make release-migrations`. If you change it after that and its line is not on main yet, delete the line and run the target again.
 <!-- failure: without the bump the app refuses to start and the migration and architecture tests fail; released.txt must list every migration -->
-9. Run `make check`. It passes only once the regenerated `web/api-client` is committed (`make api-client-check`
+5. `make api-client`, commit, then `make check`. It passes only once the regenerated `web/api-client` is committed (`make api-client-check`
    diffs git). An uncommitted `web/pnpm-lock.yaml` is caught by CI's frozen install, not by `make check`.
 
 ## Safety
@@ -113,6 +112,7 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 - `docs/ROADMAP.md`: milestones and status. Mirrors Tony's plan; agents can't read the plan, so a doubt goes to Tony.
 - `docs/OPERATIONS.md`: database files, backups, Windows notes, live-stack guard.
 - `docs/WORKFLOW.md`: definition of done, review loop, session report.
+- `docs/plugins/authoring.md`: how to write a plugin, and the plugin definition of done.
 - `docs/adr/README.md`: decision index (ADRs 0001 onward).
 - `docs/research/agent-first/`: research snapshot (ADR 0013).
 - `.env.example`: every env var.

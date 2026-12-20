@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { display, normalizeIsbn, parseCreators, toInput } from "./lib";
+import { withCheck } from "./ean13";
+import {
+  display,
+  normalizeIsbn,
+  parseCreators,
+  pickIsbn,
+  toInput,
+} from "./lib";
 import { makeItem } from "./test-utils";
 
 it("display prefers my value over the looked-up one", () => {
@@ -51,3 +58,11 @@ it("toInput stamps an updated_at after the item's own", () => {
   const item = makeItem({ updated_at: "2999-01-01T00:00:00.000Z" });
   expect(toInput(item).updated_at).toBe("2999-01-01T00:00:00.001Z");
 });
+
+it.each(["978408882000", "979123456789"])(
+  "pickIsbn takes an ISBN starting %s",
+  (first12) => {
+    const isbn = withCheck(first12);
+    expect(pickIsbn([withCheck("192012345678"), isbn])).toBe(isbn);
+  },
+);

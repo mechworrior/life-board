@@ -1,7 +1,10 @@
 """Plugin registry and startup validation."""
 
+import inspect
 import re
 
+from pydantic import BaseModel
+from pydantic.json_schema import JsonSchemaMode
 from sqlalchemy import MetaData
 
 from lifeboard.core.plugin import ServerPlugin
@@ -12,7 +15,9 @@ PLUGINS: list[ServerPlugin] = [
     library.plugin,
 ]
 
-_SLUG = re.compile(r"^[a-z][a-z0-9]*$")
+SLUG = re.compile(r"[a-z][a-z0-9]*")
+_TOOL = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")  # the part after "<plugin id>_"
+MAX_TOOL_NAME = 64  # Claude's tool-name limit; its pattern is ^[a-zA-Z0-9_-]{1,64}$
 
 
 # Ids the core owns under /api (auth, core, mcp included), plus names of internal tables
@@ -47,7 +52,7 @@ def validate_plugins(plugins: list[ServerPlugin]) -> None:
     seen: set[str] = set()
     tables: set[str] = set()
     for plugin in plugins:
-        if not _SLUG.fullmatch(plugin.id):
+        if not SLUG.fullmatch(plugin.id):
             raise PluginRegistryError(f"plugin id {plugin.id!r} is not a lowercase slug")
         if plugin.id in RESERVED_IDS:
             raise PluginRegistryError(f"plugin id {plugin.id!r} is reserved")
@@ -63,6 +68,46 @@ def validate_plugins(plugins: list[ServerPlugin]) -> None:
             if name in tables:
                 raise PluginRegistryError(f"duplicate table name {name!r}")
             tables.add(name)
+        _validate_tools(plugin)
+
+
+def _validate_tools(plugin: ServerPlugin) -> None:
+    """MCP tools follow the McpTool contract (ADR 0014)."""
+    seen: set[str] = set()
+    for tool in plugin.tools:
+        prefix, _, rest = tool.name.partition("_")
+        if prefix != plugin.id or not _TOOL.fullmatch(rest) or len(tool.name) > MAX_TOOL_NAME:
+            raise PluginRegistryError(
+                f"plugin {plugin.id!r} tool name {tool.name!r} must be '{plugin.id}_<snake_case>',"
+                f" at most {MAX_TOOL_NAME} characters"
+            )
+        if tool.name in seen:
+            raise PluginRegistryError(f"duplicate tool {tool.name!r}")
+        seen.add(tool.name)
+        if not tool.description.strip():
+            raise PluginRegistryError(f"tool {tool.name!r} needs a description")
+        for field in ("input_model", "output_model"):
+            model = getattr(tool, field)
+            if not (inspect.isclass(model) and issubclass(model, BaseModel)):
+                raise PluginRegistryError(f"tool {tool.name!r} {field} must be a pydantic model")
+            mode: JsonSchemaMode = "validation" if field == "input_model" else "serialization"
+            _check_schema(tool.name, field, model, mode)
+        if not inspect.iscoroutinefunction(tool.handler):
+            raise PluginRegistryError(f"tool {tool.name!r} handler must be an async def function")
+
+
+def _check_schema(tool: str, field: str, model: type[BaseModel], mode: JsonSchemaMode) -> None:
+    """The model has a JSON schema, and its root is an object (MCP requires that)."""
+    try:
+        schema = model.model_json_schema(mode=mode)
+    except Exception as exc:
+        raise PluginRegistryError(
+            f"tool {tool!r} {field} has no JSON schema ({type(exc).__name__}: {exc})"
+        ) from exc
+    if schema.get("type") != "object":
+        raise PluginRegistryError(
+            f"tool {tool!r} {field} schema must have type 'object' at its root"
+        )
 
 
 def validate_metadata(metadata: MetaData, plugins: list[ServerPlugin]) -> None:

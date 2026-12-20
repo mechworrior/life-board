@@ -14,7 +14,7 @@ A normal day, once it's finished:
 - **In a bookshop, no signal.** "Check owned" answers from the offline catalog copy: owned, different edition, lent, wishlist or not found.
 - **Desktop.** Home shows a sidebar and an app launcher. Each app logo carries a notification badge, beside a "Needs your attention" list ("Review PR #14", "Log dinner"). Clicking an item opens that app's page.
 - **Claude on the phone.** "What needs me today?" or "Do I already own vol. 25?" The agent calls the MCP tools and gets the same `summary()` data the dashboard shows.
-- **Adding an app** takes about an evening: copy a plugin on each side, add one registry line each, then the generated steps (see the checklist in `AGENTS.md`).
+- **Adding an app** takes about an evening: `make new-plugin` scaffolds both sides, then follow `docs/plugins/authoring.md`.
 
 Not goals: a task manager, Notion as a backend, work email, multi-user.
 
@@ -59,7 +59,7 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3); barcode scanning follows in PR #4.
+Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4).
 
 The PR that completes a milestone updates its status line here.
 
@@ -118,7 +118,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Goal:** Claude can answer from Life-Board data.
 - **In:**
   - MCP server at `/mcp` with token auth and call logging.
-  - Tools: `list_plugins`, `get_summary`, `get_entries`, and the plugin tools `library.check_owned` and `library.series_status`.
+  - Tools: `list_plugins`, `get_summary`, `get_entries`, and the plugin tools `library_check_owned` and `library_series_status`.
 - **Needs:** M1 (registry) and M3 (library summary and tools).
 - **Parallel:** can overlap with M4.
 - **Done when:** an MCP client asks "do I already own X?" and gets the right answer.
@@ -142,7 +142,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Needs:** M2 and M6 at minimum; ideally M0 to M7.
 - **Done when:** it's live over HTTPS and added as a custom connector in mobile Claude.
 
-### After M8, each about an evening, using the Library plugin as the template
+### After M8, each about an evening, with `make new-plugin` and the Library plugin as the example
 - **Food:** meal log, kcal against a goal, "log dinner" attention item, offline writes.
 - **Fitness:** workouts against a weekly goal, "one workout left" attention item, offline writes.
 - **Email:** one inbox across personal accounts only (no work email), unread and needs-reply counts, `summary()` for "what needs a reply today?". Read-only first.
@@ -189,7 +189,7 @@ Safe to run in parallel:
 - **API client:** regenerate it (`make api-client`). Never hand-merge it.
 
 **Contract changes**
-- Any change to `WebPlugin`, `QuickAction`, `ServerPlugin`, `Summary` or `AttentionItem` needs Tony's approval and a plan update first.
+- Any change to `WebPlugin`, `QuickAction`, `ServerPlugin`, `McpTool`, `Summary` or `AttentionItem` needs Tony's approval and a plan update first.
 - Contract changes happen only on the branch that owns `core` at the time.
 
 **Dependencies**

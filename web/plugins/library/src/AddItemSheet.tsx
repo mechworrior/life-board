@@ -1,5 +1,5 @@
 import type { LibraryItemIn } from "@lifeboard/api-client";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { isInvalidInput, useCheckOwned, useLookup, useSaveItem } from "./api";
 import {
   BAD_CHECK_DIGIT,
@@ -12,6 +12,8 @@ import {
   type Status,
 } from "./lib";
 import { inputCls, primaryBtn, secondaryBtn } from "./ui";
+
+const BarcodeScanner = lazy(() => import("./BarcodeScanner"));
 
 const DUPLICATE_TEXT: Record<string, string> = {
   owned: "You already own this book.",
@@ -39,6 +41,7 @@ export default function AddItemSheet() {
   const [id, setId] = useState(() => crypto.randomUUID());
   const [phase, setPhase] = useState<Phase>("isbn");
   const [raw, setRaw] = useState("");
+  const [scanning, setScanning] = useState(false);
   const [isbnError, setIsbnError] = useState("");
   const [isbn, setIsbn] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY);
@@ -55,18 +58,27 @@ export default function AddItemSheet() {
   const hints = lookup.data?.fields;
   const verdict = owned.data?.verdict;
 
-  function submitIsbn(e: React.FormEvent) {
-    e.preventDefault();
-    const n = normalizeIsbn(raw);
+  function lookUp(value: string) {
+    const n = normalizeIsbn(value);
     if (n === null) {
       setIsbnError(
-        looksLikeIsbn(raw) ? BAD_CHECK_DIGIT : "Enter a 10 or 13 digit ISBN.",
+        looksLikeIsbn(value) ? BAD_CHECK_DIGIT : "Enter a 10 or 13 digit ISBN.",
       );
       return;
     }
     setIsbnError("");
     setIsbn(n);
     setPhase("review");
+  }
+
+  function submitIsbn(e: React.FormEvent) {
+    e.preventDefault();
+    lookUp(raw);
+  }
+
+  function scanned(value: string) {
+    setRaw(value);
+    lookUp(value);
   }
 
   function skipIsbn() {
@@ -136,6 +148,17 @@ export default function AddItemSheet() {
     );
   }
 
+  if (phase === "isbn" && scanning) {
+    return (
+      <Suspense fallback={<p>Loading scanner...</p>}>
+        <BarcodeScanner
+          onDetected={scanned}
+          onClose={() => setScanning(false)}
+        />
+      </Suspense>
+    );
+  }
+
   if (phase === "isbn") {
     return (
       <form className="space-y-3" onSubmit={submitIsbn}>
@@ -156,6 +179,13 @@ export default function AddItemSheet() {
         <div className="flex items-center gap-4">
           <button type="submit" className={primaryBtn}>
             Look up
+          </button>
+          <button
+            type="button"
+            className={secondaryBtn}
+            onClick={() => setScanning(true)}
+          >
+            Scan
           </button>
           <button
             type="button"

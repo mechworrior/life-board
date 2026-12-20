@@ -17,7 +17,7 @@ lucide-react, Vitest, Biome, pnpm 12 workspace. Root rules: `../AGENTS.md`.
   `noRestrictedImports` override in `biome.json` and by `architecture.test.ts`.
 - `shell/src/registry.ts` must list every `plugins/*` folder (tested). The shell joins it with `GET /api/plugins`
   by id; a plugin missing on either side is skipped with a console warning.
-- Shared code lives in `web/shell`. Steps for a new plugin: `plugins/README.md`.
+- Shared code lives in `web/shell`. A new plugin: `make new-plugin`, then `docs/plugins/authoring.md`; rules in `plugins/README.md`.
 <!-- failure: a folder named notes-app with package @lifeboard/plugin-notes fails with TS2307 -->
 - A `QuickAction` opens its lazy `Sheet`: from the quick actions row on phone, and from an attention item with
   `action == "quick"` (matched via `quick_action`) on desktop. `worksOffline` is stored for the M4 offline queue.
