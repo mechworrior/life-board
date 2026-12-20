@@ -29,7 +29,7 @@ Food is built (`api/lifeboard/plugins/food/`, `web/plugins/food/`); Fitness is s
 A goal is a row with `from_day` and a value. The goal for a day is the row with the latest `from_day` up to that day; if two have the same one, the newest `updated_at` wins. Saving a goal adds a row from today. An empty value means "no goal from here on". Earlier days keep theirs.
 
 ### Writing, correcting and deleting offline
-The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `web/plugins/library/src/api.ts`:
+The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `web/plugins/library/src/api.ts` and `items.ts`:
 
 | Entry | Offline |
 |---|---|
@@ -49,7 +49,7 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 - An entry logged offline clears the desktop's item only after the phone has sent it.
 
 ### Shared code
-Done before and with Food: `put_row` (the last-write-wins upsert) and `write_transaction` in `api/lifeboard/core/writes.py`; in `web/api-client/src/`, `rows.ts` (edits, waiting rows), `answers.ts` (the server's answer, or else the offline copy) and `days.ts`.
+Both plugins use `put_row` (the last-write-wins upsert) and `write_transaction` in `api/lifeboard/core/writes.py`; in `web/api-client/src/`, `rows.ts` (edits and waiting rows, with one `RowKind` per kind of row), `answers.ts` (the server's answer, or else the offline copy) and `days.ts`.
 
 ## 2. Food
 
