@@ -248,14 +248,47 @@ jobs:
           in_data sh -c 'cat lifeboard.db' | cmp - good.db
           kept="$(in_data sh -c 'ls lifeboard.db.before-restore-*')"
           dc up -d --wait app
+          cat >> ci-helpers.sh <<'HELPERS'
+          # How many rows with this id the database file holds.
           has() { app_python "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT count(*) FROM library_collections WHERE id = ?', (sys.argv[2],)).fetchone()[0])" "$1" "$2"; }
+          HELPERS
+          . ./ci-helpers.sh
           test "$(has /data/lifeboard.db before-backup)" = 1
           test "$(has /data/lifeboard.db after-backup)" = 0
           test "$(has "/data/$kept" after-backup)" = 1
+      - name: A new machine, with an empty volume
+        run: |
+          . ./ci-helpers.sh
+          dc rm -sf app
+          docker volume rm lbci_app_data
+          # No --replace: there is nothing to replace.
+          backup backup restore latest
+          test "$(in_data ls -A)" = lifeboard.db
+          dc up -d --wait app
+          test "$(has /data/lifeboard.db before-backup)" = 1
+      - name: A failed night shows as unhealthy until a good one
+        run: |
+          . ./ci-helpers.sh
+          s3 delete "$STORE"
+          docker stop minio
+          grep '^BACKUP_S3_' .env > nightly.env
+          # The image's own loop and health check, only with shorter waits.
+          docker run -d --name nightly --network lbci_default -v lbci_app_data:/data --env-file nightly.env \
+            --health-interval 2s -w /app --entrypoint python lbci-backup \
+            -c "import sys, backup; backup.POLL_S = 1; backup.RETRY_S = 5; sys.exit(backup.main(['run']))"
+          health() { docker inspect -f '{{.State.Health.Status}}' nightly; }
+          becomes() { for _ in $(seq 120); do test "$(health)" != "$1" || return 0; sleep 1; done; docker logs nightly; return 1; }
+          becomes unhealthy
+          docker logs nightly 2>&1 | grep "backup failed"
+          docker start minio
+          becomes healthy
+          docker logs nightly 2>&1 | tee -a all.log | grep "backup stored"
+          docker rm -f nightly
+          test "$(s3 lsf "$STORE" | wc -l)" = 1
+          s3 delete "$STORE"
       - name: The service backs up by itself
         run: |
           . ./ci-helpers.sh
-          s3 deletefile "$STORE/$NAME"
           dc up -d backup
           for _ in $(seq 24); do sleep 5; test -z "$(s3 lsf "$STORE")" || break; done
           dc logs backup | tee -a all.log
