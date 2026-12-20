@@ -7,8 +7,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { Ago } from "./Ago";
 import { useOverview } from "./api";
-import { ERRORS, timeAgo } from "./lib";
+import { ERRORS } from "./lib";
 
 type Ci = NonNullable<GithubItemOut["ci"]>;
 
@@ -64,7 +65,9 @@ function Row({ item, author }: { item: GithubItemOut; author: boolean }) {
           {item.repo} #{item.number}
         </span>
         {author && <span>by {item.author}</span>}
-        <span>updated {timeAgo(item.updated_at)}</span>
+        <span>
+          updated <Ago iso={item.updated_at} />
+        </span>
       </p>
     </li>
   );
@@ -73,10 +76,12 @@ function Row({ item, author }: { item: GithubItemOut; author: boolean }) {
 function Section({
   title,
   items,
+  partial,
   author = false,
 }: {
   title: string;
   items: GithubItemOut[];
+  partial: boolean; // there may be more than what is here
   author?: boolean;
 }) {
   return (
@@ -86,7 +91,9 @@ function Section({
         <span className="font-normal text-foreground/60">{items.length}</span>
       </h3>
       {items.length === 0 ? (
-        <p className="text-sm text-foreground/60">None.</p>
+        <p className="text-sm text-foreground/60">
+          {partial ? "None found." : "None."}
+        </p>
       ) : (
         <ul className="divide-y overflow-hidden rounded-lg border">
           {items.map((i) => (
@@ -134,34 +141,43 @@ function Content({ data }: { data: GithubOverview }) {
         Waiting for the first answer from GitHub. This can take a minute.
       </p>
     );
+  const partial = data.incomplete || data.unreadable_owners.length > 0;
   return (
     <>
       <Problem data={data} />
+      {data.unreadable_owners.length > 0 && (
+        <p className="text-sm">
+          The token cannot read the repos of{" "}
+          {data.unreadable_owners.join(" and ")}. Items there may be missing or
+          out of date.
+        </p>
+      )}
       {data.refreshed_at && (
         <>
           <p className="text-xs text-foreground/60">
-            Updated {timeAgo(data.refreshed_at)}.
+            Updated <Ago iso={data.refreshed_at} />.
           </p>
-          {data.unreadable_owners.length > 0 && (
-            <p className="text-sm">
-              The token cannot read the repos of{" "}
-              {data.unreadable_owners.join(" and ")}, so they are missing here.
-            </p>
-          )}
           {data.incomplete && (
             <p className="text-sm">
-              GitHub did not send everything, so these lists may be incomplete.
+              GitHub did not send everything. These lists may be incomplete, or
+              still show something that is closed.
             </p>
           )}
           <Section
             title="Review requests"
             items={data.review_requests}
+            partial={partial}
             author
           />
-          <Section title="My open pull requests" items={data.pull_requests} />
+          <Section
+            title="My open pull requests"
+            items={data.pull_requests}
+            partial={partial}
+          />
           <Section
             title="Assigned issues"
             items={data.assigned_issues}
+            partial={partial}
             author
           />
         </>

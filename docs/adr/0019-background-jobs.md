@@ -12,9 +12,9 @@ This changes the plugin contract (`api/lifeboard/core/plugin.py`). Tony can stil
 - Library already had a daily loop of its own, started by its router and running on the app's event loop. There a job that blocks stops every request.
 
 ## Decision
-- A plugin may have `jobs: list[Job]` (`HasJobs`). A `Job` is a `name`, an `async def run()`, an `interval` and a `first_delay`, both in seconds. Startup refuses a bad or repeated name, a `run` that is not `async def`, and an interval that is not above zero.
-- Each job gets one daemon thread with its own event loop (`api/lifeboard/core/jobs.py`). It waits `first_delay`, runs, waits `interval`, and runs again. So a job never overlaps itself, and one that blocks or hangs stops only itself.
-- A run that raises is logged as `<plugin> <job> failed`, and the next one still happens.
+- A plugin may have `jobs: list[Job]` (`HasJobs`). A `Job` is a `name`, an `async def run()`, an `interval` and a `first_delay`, both in seconds. Startup refuses a bad or repeated name, a `run` that is not `async def`, and times that are not above zero (`first_delay` may be zero) or over 30 days.
+- Each job gets one daemon thread (`api/lifeboard/core/jobs.py`). It waits `first_delay`, runs, waits `interval`, and runs again. So a job never overlaps itself, and one that blocks or hangs stops only itself.
+- A run that raises is logged as `<plugin> <job> failed`, and the next one still happens. Each run has an event loop of its own, as with `asyncio.run`: tasks it leaves behind are cancelled when it ends, and nothing a run does to its tasks can end the job.
 - When the app stops, every job is cancelled and gets 5 seconds in total to clean up. A thread that is still busy is left behind, with a warning; as a daemon it does not keep the process alive.
 - The interval counts from the end of a run, as Library's loop did. Library's retry keeps its times (5 minutes after the start, then daily) and its log lines.
 - `run()` takes no arguments. It opens its own session and puts its own limit on every wait.

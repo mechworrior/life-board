@@ -1,7 +1,6 @@
 """Plugin registry and startup validation."""
 
 import inspect
-import math
 import re
 
 from pydantic import BaseModel
@@ -20,6 +19,7 @@ PLUGINS: list[ServerPlugin] = [
 
 SLUG = re.compile(r"[a-z][a-z0-9]*")
 _SNAKE = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
+MAX_JOB_WAIT_S = 30 * 24 * 60 * 60.0  # Windows can't wait for 50 days or more
 MAX_TOOL_NAME = 64  # Claude's tool-name limit; its pattern is ^[a-zA-Z0-9_-]{1,64}$
 
 
@@ -118,10 +118,10 @@ def _validate_jobs(plugin: ServerPlugin) -> None:
         seen.add(job.name)
         if not inspect.iscoroutinefunction(job.run):
             raise PluginRegistryError(f"{what} run must be an async def function")
-        if not 0 < job.interval < math.inf:
-            raise PluginRegistryError(f"{what} interval must be more than 0 seconds")
-        if not 0 <= job.first_delay < math.inf:
-            raise PluginRegistryError(f"{what} first_delay must be 0 seconds or more")
+        if not 0 < job.interval <= MAX_JOB_WAIT_S:
+            raise PluginRegistryError(f"{what} interval must be above 0 and at most 30 days")
+        if not 0 <= job.first_delay <= MAX_JOB_WAIT_S:
+            raise PluginRegistryError(f"{what} first_delay must be from 0 to 30 days")
 
 
 def _check_schema(tool: str, field: str, model: type[BaseModel], mode: JsonSchemaMode) -> None:

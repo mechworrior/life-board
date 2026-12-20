@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import threading
 
@@ -20,16 +19,16 @@ class FakeClock:
         self.slept: list[float] = []
         self.idle = threading.Event()
 
-    async def sleep(self, delay: float) -> None:
+    def wait(self, stop: threading.Event, delay: float) -> None:
         self.slept.append(delay)
         if len(self.slept) > self.turns:
             self.idle.set()
-            await asyncio.Event().wait()
+            stop.wait()
 
 
 def _run_app(monkeypatch: pytest.MonkeyPatch, turns: int) -> FakeClock:
     clock = FakeClock(turns)
-    monkeypatch.setattr(jobs, "SLEEP", clock.sleep)
+    monkeypatch.setattr(jobs, "WAIT", clock.wait)
     with TestClient(create_app([plugin])):
         assert clock.idle.wait(5)
     return clock

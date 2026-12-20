@@ -18,6 +18,7 @@ from lifeboard.plugins.github.models import (
     GithubOverview,
     GithubState,
     item_url,
+    personal_owners,
 )
 
 
@@ -46,15 +47,20 @@ def overview(session: Session, settings: Settings) -> GithubOverview:
 
 
 async def summary(ctx: Ctx) -> Summary:
-    """Counts are null until a first refresh has worked: 0 would read as "nothing to do"."""
+    """Counts are null until a first refresh has worked, and while the token can read no owner:
+    0 would read as "nothing to do"."""
     now = overview(ctx.session, ctx.settings)
-    known = now.refreshed_at is not None
+    known = now.refreshed_at is not None and len(now.unreadable_owners) < len(
+        personal_owners(now.login or "")
+    )
     failing = [pr for pr in now.pull_requests if pr.ci == "failing"]
     return Summary(
         metrics={
             "status": now.status,
             "error": now.error,
             "refreshed_at": now.refreshed_at.isoformat() if now.refreshed_at else None,
+            "incomplete": now.incomplete,
+            "unreadable_owners": now.unreadable_owners,
             "open_prs": len(now.pull_requests) if known else None,
             "failing_prs": len(failing) if known else None,
             "review_requests": len(now.review_requests) if known else None,
@@ -76,6 +82,13 @@ def _attention(kind: str, label: str, pr: GithubItemOut) -> AttentionItem:
     )
 
 
+def _missing(now: GithubOverview) -> str | None:
+    """Why there may be more than what is stored."""
+    if now.unreadable_owners:
+        return f"the token cannot read the repos of {' and '.join(now.unreadable_owners)}"
+    return "GitHub did not send everything" if now.incomplete else None
+
+
 async def entries(ctx: Ctx, query: EntriesQuery) -> EntriesPage:
     """Open items, newest first by when they were opened. There are a few hundred at most."""
     now = overview(ctx.session, ctx.settings)
@@ -90,6 +103,7 @@ async def entries(ctx: Ctx, query: EntriesQuery) -> EntriesPage:
         "review_request": now.review_requests,
         "assigned_issue": now.assigned_issues,
     }
+    missing = _missing(now)
     q = query.q.casefold() if query.q is not None else ""
     found = [
         Entry(
@@ -105,6 +119,8 @@ async def entries(ctx: Ctx, query: EntriesQuery) -> EntriesPage:
                 "ci": i.ci,
                 "updated_at": i.updated_at.isoformat(),
                 "as_of": now.refreshed_at.isoformat(),
+                # True: other items may be missing, and this one may be older than as_of.
+                "list_incomplete": missing is not None,
             },
         )
         for kind, items in kinds.items()
@@ -118,5 +134,7 @@ async def entries(ctx: Ctx, query: EntriesQuery) -> EntriesPage:
         and (query.end is None or e.timestamp <= query.end)
         and (query.after is None or (e.timestamp, e.id) < (query.after.timestamp, query.after.id))
     ]
+    if missing and not found and query.after is None:
+        raise ToolInputError(f"Nothing found, but the list is incomplete: {missing}.")
     found.sort(key=lambda e: (e.timestamp, e.id), reverse=True)
     return EntriesPage(entries=found[: query.limit], more=len(found) > query.limit)
