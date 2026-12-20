@@ -96,6 +96,16 @@ export function normalizeIsbn(raw: string): string | null {
   return `978${s.slice(0, 9)}${isbn13Check(`978${s.slice(0, 9)}`)}`;
 }
 
+// The ISBN among scanned EAN-13 values, else null. Japanese books carry a
+// second 191/192 code that can pass the checksum, so require 978/979.
+export function pickIsbn(values: string[]): string | null {
+  for (const v of values) {
+    const isbn = normalizeIsbn(v);
+    if (isbn && /^97[89]/.test(isbn)) return isbn;
+  }
+  return null;
+}
+
 // One creator per line; a line naming an existing creator keeps its reading
 // and role.
 export function parseCreators(
