@@ -39,6 +39,7 @@ The phone may send a write again after losing the answer, and two devices may ed
 - **Last write wins.** `_upsert_item` returns the stored row unchanged when the body's `updated_at` is not newer. The client compares the answer with what it sent (`editRow`, section 7).
 - **`updated_at` is the client's clock, `received_at` the server's.** Filter "changed since" by `received_at` (`list_items`), or a late offline write is missed.
 - **Deletes are soft.** A delete is a `PUT` with `deleted_at` set. The row stays as a tombstone, so an older copy from another device cannot bring it back. Every list, summary and tool filters `deleted_at`.
+- **Use `put_row`** (`api/lifeboard/core/writes.py`) when nothing else has to happen in the write, as Food does: it does the whole upsert, lock included, for a body that extends `RowBody`.
 - **Read and write under one lock.** Wrap the whole read-then-write in `write_transaction` (`api/lifeboard/core/writes.py`). It runs `BEGIN IMMEDIATE`, so nobody can write between your read and your write. Never `await` inside it.
 
 ## 4. summary()
@@ -107,6 +108,7 @@ See [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md). Writes that foll
 
 1. Server: declare a `SyncHandler` per kind of row (`SYNC` in `routes.py`). Its `apply` calls the function the `PUT` route calls.
 2. Web: save through `sendOrQueue` (`useSaveItem` in `api.ts`) and tell the user which it was: saved, or saved on this device.
+   - After a save or an edit that reached the server, call `refreshCopy(<your pull>)` and don't await it. The shell pulls only after a sync and when the app wakes up, so without it the copy lacks what was just saved.
 3. Show waiting rows in your lists with `withUnsent` (`rows.ts`), and filter its result: it also returns deleted rows and rows outside the list you asked for. Edit and delete with `editRow`. It changes a waiting row in the queue, with the time ADR 0017 asks for. Any other row needs a connection; say so when it fails.
 4. Set `worksOffline` on the quick actions this covers, and `offlineWrites: true` when it covers every write.
 

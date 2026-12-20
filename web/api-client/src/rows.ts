@@ -46,9 +46,9 @@ export const FALLBACK_MS = 8_000;
 // An edit without an answer fails after this long, so a form never hangs.
 const SAVE_TIMEOUT_MS = 20_000;
 
-// updated_at for an edit: now, but always after the row's stored one, so a
-// slow device clock can't make the server keep the old row.
-const nextUpdatedAt = (previous: string) =>
+/** updated_at for an edit: now, but always after the row's stored one, so a slow device clock
+ * can't make the server keep the old row. */
+export const nextUpdatedAt = (previous: string) =>
   new Date(Math.max(Date.now(), Date.parse(previous) + 1)).toISOString();
 
 const sameInstant = (a: string, b: string) => Date.parse(a) === Date.parse(b);

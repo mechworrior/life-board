@@ -447,6 +447,23 @@ export const updateCopy = (
     await result(store("copies").put({ cursor, syncedAt }, name));
   });
 
+const waitingPulls = new Set<() => Promise<void>>();
+
+/**
+ * Pulls a plugin's copy again after a save that reached the server, so that the copy has it too.
+ * Don't await it: the save is done, and the server may be slow. Pulls run one at a time, so an
+ * older answer never replaces a newer one, and saves made while one waits share it. A copy that
+ * can't be refreshed stays as old as it says it is.
+ */
+export function refreshCopy(pull: () => Promise<void>): void {
+  if (waitingPulls.has(pull)) return;
+  waitingPulls.add(pull);
+  withSyncLock(() => {
+    waitingPulls.delete(pull); // a save from here on may come too late for this one
+    return pull();
+  }).catch(() => {});
+}
+
 const clear = (stores: readonly Store[]) =>
   transact(stores, "readwrite", async (store) => {
     for (const name of stores) await result(store(name).clear());

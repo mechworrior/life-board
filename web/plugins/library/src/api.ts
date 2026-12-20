@@ -1,5 +1,6 @@
 import type {
   CheckOwnedResponse,
+  FromCopy,
   LibraryCollectionOut,
   LibraryItemIn,
   LibraryItemOut,
@@ -7,12 +8,15 @@ import type {
 } from "@lifeboard/api-client";
 import {
   ApiError,
+  askAgain,
   editRow,
   FALLBACK_MS,
   isNewer,
-  isUnreachable,
+  orOffline,
   readRow,
+  refreshCopy,
   sendOrQueue,
+  unwrap,
   waitForServer,
   withUnsent,
 } from "@lifeboard/api-client";
@@ -22,14 +26,14 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { api, ITEMS, unwrap } from "./items";
+import { api, ITEMS } from "./items";
 import {
   checkOwnedOffline,
   type ItemFilters,
   type LocalItem,
   listOffline,
   matches,
-  NoCopyError,
+  pullItems,
   queueKey,
 } from "./offline";
 
@@ -43,34 +47,6 @@ export const isInvalidInput = (e: unknown) =>
   e instanceof ApiError && e.status === 422;
 
 const clean = (s: string | undefined) => (s?.trim() ? s.trim() : undefined);
-
-// Set on an answer that came from the copy on this device.
-export interface FromCopy {
-  offline?: { copiedAt?: string }; // unset copiedAt: the copy is incomplete
-}
-
-// The server's answer, or this device's when the server can't be reached.
-async function orOffline<T>(
-  ask: (signal: AbortSignal) => Promise<T>,
-  offline: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await ask(waitForServer(FALLBACK_MS));
-  } catch (error) {
-    if (!isUnreachable(error)) throw error;
-    return offline().catch((e) => {
-      throw e instanceof NoCopyError ? e : error;
-    });
-  }
-}
-
-// An offline answer is replaced when the connection is back, or when the server answers again.
-const ASK_AGAIN_MS = 20_000;
-const askAgain = {
-  refetchOnReconnect: true, // not the default with networkMode "always"
-  refetchInterval: (query: { state: { data?: FromCopy } }) =>
-    query.state.data?.offline ? ASK_AGAIN_MS : (false as const),
-};
 
 export function useItems(filters: ItemFilters) {
   const query = {
@@ -134,7 +110,10 @@ export function useSaveItem() {
       sendOrQueue({ ...queueKey(save.id), ...save }, () =>
         ITEMS.put(save.id, save.body, waitForServer(FALLBACK_MS)),
       ),
-    onSuccess: () => refetchItems(qc),
+    onSuccess: (result) => {
+      refetchItems(qc);
+      if ("sent" in result) refreshCopy(pullItems);
+    },
   });
 }
 
@@ -145,9 +124,10 @@ export function useEditItem(id: string) {
     networkMode: "always",
     mutationFn: (changes: (fresh: LibraryItemOut) => Partial<LibraryItemIn>) =>
       editRow(ITEMS, id, changes),
-    onSuccess: ({ row }) => {
+    onSuccess: ({ row, outcome }) => {
       qc.setQueryData(["library", "item", id], row);
       refetchItems(qc);
+      if (outcome !== "queued") refreshCopy(pullItems);
     },
   });
 }

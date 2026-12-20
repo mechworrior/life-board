@@ -1,3 +1,4 @@
+import { NoCopyError } from "@lifeboard/api-client";
 import { lazy, Suspense, useState } from "react";
 import { type CheckOwnedParams, isInvalidInput, useCheckOwned } from "./api";
 import {
@@ -7,7 +8,6 @@ import {
   normalizeIsbn,
   VERDICT_LABEL,
 } from "./lib";
-import { NoCopyError } from "./offline";
 import {
   CopyNote,
   inputCls,

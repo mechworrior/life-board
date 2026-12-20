@@ -352,7 +352,15 @@ def test_no_hostile_field_or_query_gets_a_5xx() -> None:
                 cookie = session_cookie()
     assert not failures, "\n".join(map(str, failures))
     # The walk is only worth something if the handlers run and write.
-    for route in ("PUT /api/library/items/{id}", "PUT /api/library/collections/{id}"):
+    for route in (
+        "PUT /api/library/items/{id}",
+        "PUT /api/library/collections/{id}",
+        "PUT /api/food/meals/{id}",
+        "PUT /api/food/favourites/{id}",
+        "PUT /api/food/goals/{id}",
+        "PUT /api/food/settings",
+        "GET /api/food/log",
+    ):
         assert (route, "valid") in accepted
     assert ("PUT /api/library/items/{id}", ".creators[].name:nul_inside") in accepted
 
@@ -378,4 +386,5 @@ def test_no_hostile_field_fails_a_synced_write() -> None:
                     status = response.json()["results"][0]["status"]
                     outcomes.setdefault(status, set()).add(f"{plugin.id}/{handler.kind}:{name}")
     assert "failed" not in outcomes, outcomes["failed"]
-    assert {"library/items:valid", "library/collections:valid"} <= outcomes["applied"]
+    for kind in ("library/items", "library/collections", "food/meals", "food/favourites"):
+        assert f"{kind}:valid" in outcomes["applied"]
