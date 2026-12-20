@@ -1,8 +1,8 @@
 import type { LibraryItemOut } from "@lifeboard/api-client";
 import { LayoutGrid, Table2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useCollections, useItems } from "./api";
-import { ItemDetail } from "./ItemDetail";
+import { type DetailHandle, ItemDetail } from "./ItemDetail";
 import { display, STATUS_LABEL, STATUSES } from "./lib";
 import {
   Cover,
@@ -40,6 +40,7 @@ export default function Page() {
   const [series, setSeries] = useState("");
   const [view, setView] = useState<View>(readView);
   const [selected, setSelected] = useState<LibraryItemOut | null>(null);
+  const detail = useRef<DetailHandle>(null);
   const q = useDebounced(search);
   const debouncedSeries = useDebounced(series);
   const items = useItems({
@@ -53,6 +54,12 @@ export default function Page() {
   function chooseView(v: View) {
     setView(v);
     writeView(v);
+  }
+
+  function open(item: LibraryItemOut) {
+    if (item.id === selected?.id) return;
+    if (detail.current && !detail.current.canLeave()) return;
+    setSelected(item);
   }
 
   return (
@@ -141,7 +148,7 @@ export default function Page() {
               <tr
                 key={item.id}
                 className="cursor-pointer border-t hover:bg-neutral-50"
-                onClick={() => setSelected(item)}
+                onClick={() => open(item)}
               >
                 <td className="py-2">
                   <div>{itemTitle(item)}</div>
@@ -168,7 +175,7 @@ export default function Page() {
                 type="button"
                 className="block w-full text-left"
                 aria-label={itemTitle(item)}
-                onClick={() => setSelected(item)}
+                onClick={() => open(item)}
               >
                 <Cover item={item} />
               </button>
@@ -187,7 +194,7 @@ export default function Page() {
             key={selected.id}
             item={selected}
             onClose={() => setSelected(null)}
-            onSaved={setSelected}
+            ref={detail}
           />
         </div>
       )}
