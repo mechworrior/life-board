@@ -4,6 +4,7 @@ import {
   ApiError,
   copyCursor,
   createApiClient,
+  isHeld,
   isNewer,
   type LibraryItemIn,
   type LibraryItemOut,
@@ -27,7 +28,7 @@ export const queueKey = (id: string) => ({
 
 /** An item as this device knows it. */
 export interface LocalItem extends LibraryItemOut {
-  unsent?: "waiting" | "refused";
+  unsent?: "sending" | "waiting" | "refused"; // sending: by the form that made it
 }
 
 // ---- the copy ----
@@ -118,7 +119,8 @@ export async function withUnsent(
         copy && !row && entry.kept && entry.kept > (copy.copiedAt ?? "");
       if (!isAhead(entry, row) && !notCopied) return [];
       const item = fromBody(entry.id, bodyOf(entry), row);
-      return [{ ...item, unsent: entry.error ? "refused" : "waiting" }];
+      const pending = isHeld(entry) ? "sending" : "waiting";
+      return [{ ...item, unsent: entry.error ? "refused" : pending }];
     });
   const ids = new Set(unsent.map((i) => i.id));
   return [...unsent, ...rows.filter((r) => !ids.has(r.id))];

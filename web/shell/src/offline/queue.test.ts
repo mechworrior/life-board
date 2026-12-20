@@ -66,14 +66,27 @@ const queued = async () => (await listQueue()).map((e) => e.id);
 beforeEach(() => clearOfflineData());
 afterEach(() => vi.restoreAllMocks());
 
-it("after a request without an answer the next ones wait less, until one answers", async () => {
+it("after a request without an answer the next ones wait less, for a while", async () => {
+  let now = Date.now() + 3_600_000; // long after any failure of an earlier test
+  vi.spyOn(Date, "now").mockImplementation(() => now);
   const timeout = vi.spyOn(AbortSignal, "timeout");
   const waits = () => {
     waitForServer(8_000);
     return timeout.mock.lastCall?.[0];
   };
   await enqueue(write("a"));
+  expect(waits()).toBe(8_000);
   server(offline);
+  await sendQueue();
+  expect(waits()).toBe(2_000);
+  // A slow server keeps failing the short wait. That must not prolong it.
+  for (let i = 0; i < 8; i++) {
+    now += 2_000;
+    await sendQueue();
+  }
+  expect(waits()).toBe(8_000);
+  // It starts again only with a failure well after that.
+  now += 60_000;
   await sendQueue();
   expect(waits()).toBe(2_000);
   server(all("applied"));
@@ -307,6 +320,54 @@ it("sendOrQueue: an entry left by an app that was closed is sent once its time i
   const sent = server(all("applied"));
   expect(await sendQueue()).toBe("done");
   expect(ids(sent)).toEqual([["a"]]);
+});
+
+it("sendOrQueue: a clock set back does not hold an entry for longer", async () => {
+  void sendOrQueue(write("a"), () => new Promise(() => {}));
+  await vi.waitFor(async () => expect(await queued()).toEqual(["a"]));
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now - 3_600_000);
+  expect((await listQueue()).map(isHeld)).toEqual([false]);
+});
+
+it("sendOrQueue: no answer, but a sync sent it meanwhile: not a failed save", async () => {
+  server(all("applied"));
+  const saved = await sendOrQueue(write("a"), async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11_000);
+    expect(await sendQueue()).toBe("done");
+    clock.mockRestore();
+    return offline();
+  });
+  expect(saved).toEqual({ queued: true });
+  expect(await listQueue()).toEqual([]);
+});
+
+it("sendOrQueue: no answer, and signed out meanwhile: the save failed", async () => {
+  await expect(
+    sendOrQueue(write("a"), async () => {
+      await clearOfflineData();
+      return offline();
+    }),
+  ).rejects.toThrow("Failed to fetch");
+  expect(await listQueue()).toEqual([]);
+});
+
+it("sendOrQueue: other tabs hear when the entry is gone", async () => {
+  const otherTab = new BroadcastChannel(QUEUE_EVENT);
+  const heard = new Promise((resolve) => {
+    otherTab.onmessage = resolve;
+  });
+  await sendOrQueue(write("a"), async () => "ok");
+  await heard;
+  otherTab.close();
+});
+
+it("an entry that replaces another says so: the server may never have had it", async () => {
+  await enqueue(write("a"));
+  expect((await listQueue())[0].edited).toBeUndefined();
+  await enqueue(write("a", { body: at(1) }));
+  expect((await listQueue())[0].edited).toBe(true);
 });
 
 it("sendOrQueue: a 401 keeps the write for after the sign-in", async () => {

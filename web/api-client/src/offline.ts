@@ -19,6 +19,7 @@ export interface QueueEntry extends QueuedWrite {
   error?: string; // why it was not saved; set entries are not sent again by themselves
   kept?: string; // when it lost to a newer row on the server; sending it again is no use
   heldUntil?: number; // see isHeld
+  edited?: true; // it replaced an older version, so the server may never have had this one
 }
 
 // Fired on window when the queue changed, in this tab (detail "added": something new to send)
@@ -105,9 +106,12 @@ const otherTabs =
   typeof BroadcastChannel === "undefined"
     ? undefined
     : new BroadcastChannel(QUEUE_EVENT);
-otherTabs?.addEventListener("message", () =>
-  window.dispatchEvent(new CustomEvent(QUEUE_EVENT)),
-);
+// How often the queue was cleared, in any tab.
+let clears = 0;
+otherTabs?.addEventListener("message", (event) => {
+  if (event.data === "cleared") clears++;
+  window.dispatchEvent(new CustomEvent(QUEUE_EVENT));
+});
 
 function changed(detail?: "added") {
   window.dispatchEvent(new CustomEvent(QUEUE_EVENT, { detail }));
@@ -145,9 +149,14 @@ function nextMicrosecond(iso: string): string {
     .replace("Z", `${rest}Z`);
 }
 
+// Longer than a form waits for its own request.
+const HOLD_MS = 10_000;
+
 /** Being sent by the form that made it; left alone until then, in case that app is closed. */
-export const isHeld = (entry: QueueEntry) =>
-  (entry.heldUntil ?? 0) > Date.now();
+export function isHeld(entry: QueueEntry) {
+  const left = (entry.heldUntil ?? 0) - Date.now();
+  return left > 0 && left <= HOLD_MS; // more: the clock was set back
+}
 
 async function addEntry(
   store: IDBObjectStore,
@@ -156,7 +165,8 @@ async function addEntry(
   heldUntil?: number,
 ): Promise<number> {
   if (old) await result(store.delete(old.seq));
-  const entry = { plugin, kind, id, body, label, heldUntil };
+  const edited = old && true;
+  const entry = { plugin, kind, id, body, label, heldUntil, edited };
   const queuedAt = new Date().toISOString();
   return (await result(store.add({ ...entry, queuedAt }))) as number;
 }
@@ -202,7 +212,7 @@ export async function editQueued(
 // By seq, so an entry replaced meanwhile is left alone.
 async function settle(
   changes: { seq: number; error?: string; kept?: string }[],
-  quiet = false,
+  quiet = false, // here; other tabs may be listing the entry
 ) {
   if (changes.length === 0) return;
   await transact(["queue"], "readwrite", async (store) => {
@@ -217,10 +227,20 @@ async function settle(
       }
     }
   });
-  if (!quiet) changed();
+  if (quiet) otherTabs?.postMessage(null);
+  else changed();
 }
 
+const lost = (seq: number) => ({
+  seq,
+  error: KEPT,
+  kept: new Date().toISOString(),
+});
+
 export const discardQueued = (seq: number) => settle([{ seq }]);
+
+/** Marks an entry as lost to a newer row, as sending it would. */
+export const keepQueued = (seq: number) => settle([lost(seq)]);
 
 export async function retryQueued(seq: number) {
   await transact(["queue"], "readwrite", async (store) => {
@@ -231,9 +251,6 @@ export async function retryQueued(seq: number) {
   });
   changed("added");
 }
-
-// Longer than a form waits for its own request.
-const HOLD_MS = 10_000;
 
 /**
  * Sends a write, or queues it when the server can't be reached or wants a new sign-in. It is
@@ -261,6 +278,7 @@ export async function sendOrQueue<T>(
   }
   persist();
   const remove = () => settle([{ seq }], true).catch(() => {});
+  const clearsBefore = clears;
   let sent: T;
   try {
     sent = await send();
@@ -270,9 +288,10 @@ export async function sendOrQueue<T>(
       await remove();
       throw error;
     }
-    // Missing only if the user signed out in another tab. If the disk fails now, the entry
-    // is there all the same and its time runs out by itself.
-    if (!(await release(write).catch(() => true))) throw error;
+    // Missing: a sync has sent it meanwhile, or the user signed out. If the disk fails now, the
+    // entry is there all the same and its time runs out by itself.
+    const found = await release(write).catch(() => true);
+    if (!found && clears !== clearsBefore) throw error;
     return { queued: true };
   }
   await remove();
@@ -296,8 +315,7 @@ const SEND_TIMEOUT_MS = 20_000;
 const MAX_BATCH = 50;
 // In UTF-16 units, at most 3 bytes each: well under the server's 1 MiB body limit.
 const MAX_BATCH_LENGTH = 256 * 1024;
-const KEPT =
-  "A newer change from another device was kept; this one was not saved.";
+const KEPT = "A newer change was kept; this one was not saved.";
 
 let tail: Promise<unknown> = Promise.resolve();
 
@@ -363,8 +381,7 @@ export async function sendQueue(): Promise<"done" | "retry" | "signed-out"> {
         batch.flatMap(({ seq }, i) => {
           const { status, detail } = results[i];
           if (status === "applied") return [{ seq }];
-          if (status === "kept")
-            return [{ seq, error: KEPT, kept: new Date().toISOString() }];
+          if (status === "kept") return [lost(seq)];
           if (status === "refused")
             return [{ seq, error: detail ?? "The server refused it." }];
           failed.add(seq);
@@ -441,5 +458,7 @@ export const clearCopies = () => clear(["rows", "copies"]);
 /** Forgets everything, unsent entries too: the user signed out. */
 export async function clearOfflineData() {
   await clear(STORES);
-  changed();
+  clears++;
+  window.dispatchEvent(new CustomEvent(QUEUE_EVENT));
+  otherTabs?.postMessage("cleared");
 }

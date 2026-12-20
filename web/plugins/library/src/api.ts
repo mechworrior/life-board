@@ -13,6 +13,7 @@ import {
   findQueued,
   isNewer,
   isUnreachable,
+  keepQueued,
   sendOrQueue,
   waitForServer,
 } from "@lifeboard/api-client";
@@ -82,6 +83,14 @@ async function orOffline<T>(
   }
 }
 
+// An offline answer is replaced when the connection is back, or when the server answers again.
+const ASK_AGAIN_MS = 20_000;
+const askAgain = {
+  refetchOnReconnect: true, // not the default with networkMode "always"
+  refetchInterval: (query: { state: { data?: FromCopy } }) =>
+    query.state.data?.offline ? ASK_AGAIN_MS : (false as const),
+};
+
 export function useItems(filters: ItemFilters) {
   const query = {
     q: clean(filters.q),
@@ -92,6 +101,7 @@ export function useItems(filters: ItemFilters) {
   return useQuery({
     queryKey: ["library", "items", query],
     networkMode: "always", // offline: answer from the copy
+    ...askAgain,
     queryFn: (): Promise<{ items: LocalItem[] } & FromCopy> =>
       orOffline(
         async (signal) => {
@@ -241,8 +251,14 @@ export function useEditItem(id: string) {
       const item = await putItem(id, body, signal);
       // The server keeps its row when ours is not newer.
       const won = sameInstant(item.updated_at, body.updated_at);
-      // What waited is older than the row just saved. Not the entry's newer self, if any.
-      if (won && entry) await discardQueued(entry.seq).catch(() => {});
+      // What waited is now older than the server's row. It may go unseen only if the server has
+      // had it: as the first version, which is where its row comes from, or as the row re-read
+      // above. Otherwise it has lost, and the Sync screen says so.
+      if (won && entry) {
+        const { seq, edited, body: waited } = entry;
+        const had = !edited || !isNewer(fresh.updated_at, waited.updated_at);
+        await (had ? discardQueued(seq) : keepQueued(seq)).catch(() => {});
+      }
       return { item, outcome: won ? "saved" : "kept" };
     },
     onSuccess: ({ item }) => {
@@ -276,6 +292,7 @@ export function useCheckOwned(params: CheckOwnedParams | null) {
     queryKey: ["library", "check-owned", params],
     enabled: params !== null,
     networkMode: "always", // offline: answer now, from the copy
+    ...askAgain,
     retry: false,
     queryFn: (): Promise<CheckOwnedResponse & FromCopy> =>
       orOffline(

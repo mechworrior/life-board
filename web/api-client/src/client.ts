@@ -21,13 +21,21 @@ export function isUnreachable(error: unknown): boolean {
   );
 }
 
-// Whether the last request got no answer. Then the next ones don't wait for one as long.
-let gone = false;
-const GONE_MS = 2_000;
+// For a while after a request without an answer, the next ones don't wait for one as long.
+const GONE_FOR_MS = 15_000;
+const GONE_WAIT_MS = 2_000;
+let goneUntil = 0;
 
 /** A timeout for a request that this device can answer, or queue, itself. */
 export const waitForServer = (ms: number) =>
-  AbortSignal.timeout(gone ? Math.min(ms, GONE_MS) : ms);
+  AbortSignal.timeout(Date.now() < goneUntil ? Math.min(ms, GONE_WAIT_MS) : ms);
+
+// A request cut off by the short wait proves nothing about a slow server, so it must not prolong
+// it. Such a request ends soon after the short waits do.
+function noAnswer() {
+  const now = Date.now();
+  if (now > goneUntil + 2 * GONE_WAIT_MS) goneUntil = now + GONE_FOR_MS;
+}
 
 // Fired on window when a data request gets a 401 (session expired).
 export const UNAUTHORIZED_EVENT = "lifeboard:unauthorized";
@@ -38,10 +46,11 @@ const middleware: Middleware = {
     return request;
   },
   onError({ error }) {
-    if (isUnreachable(error)) gone = true;
+    if (isUnreachable(error)) noAnswer();
   },
   onResponse({ request, response }) {
-    gone = isUnreachable(response);
+    if (isUnreachable(response)) noAnswer();
+    else goneUntil = 0;
     if (
       response.status === 401 &&
       !new URL(request.url).pathname.startsWith("/api/auth/")

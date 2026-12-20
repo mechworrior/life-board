@@ -2,21 +2,31 @@
 import "fake-indexeddb/auto";
 import {
   clearOfflineData,
+  editQueued,
   isNewer,
   listQueue,
   readCopy,
+  sendOrQueue,
   sendQueue,
   updateCopy,
 } from "@lifeboard/api-client";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AddItemSheet from "./AddItemSheet";
 import CheckOwnedSheet from "./CheckOwnedSheet";
+import { toInput } from "./lib";
 import MobilePage from "./MobilePage";
-import { checkOwnedOffline, pullItems } from "./offline";
+import { checkOwnedOffline, pullItems, queueKey } from "./offline";
 import Page from "./Page";
 import {
   type Call,
+  deferred,
   echoPut,
   fakeLibrary,
   makeItem,
@@ -229,6 +239,250 @@ it.each(["edit", "delete"])(
     expect(await listQueue()).toMatchObject([{ kept: expect.any(String) }]); // and the user is told
   },
 );
+
+// What happened offline may go only when it is on the server or named on the Sync screen.
+it.each([
+  ["edit", "waiting"],
+  ["edit", "kept"],
+  ["delete", "waiting"],
+  ["delete", "kept"],
+])(
+  "an offline %s that lost (%s) is not dropped by a later edit online",
+  async (what, state) => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { server, id } = await lostThenEditedElsewhere();
+    const online = globalThis.fetch;
+    goOffline();
+    renderWithQuery(<MobilePage />);
+    await openBook(/Alpha/);
+    if (what === "edit") {
+      type("Location", "Shop note");
+      click("Save");
+      await screen.findByText(/Saved on this device/);
+    } else {
+      click("Delete");
+      await screen.findByText("No items found.");
+    }
+    cleanup();
+    globalThis.fetch = online;
+    if (state === "kept") await sendQueue();
+
+    renderWithQuery(<MobilePage />);
+    await openBook(/Alpha \(desktop\)/);
+    type("Lent to", "Bob");
+    click("Save");
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(server.db.get(id)).toMatchObject({ notes: "desk", lent_to: "Bob" });
+    const [entry] = await listQueue();
+    expect(entry).toMatchObject({
+      label: "Alpha",
+      kept: expect.any(String),
+      error: expect.stringMatching(/not saved/),
+      body:
+        what === "edit"
+          ? { location: "Shop note" }
+          : { deleted_at: expect.any(String) },
+    });
+  },
+);
+
+it("an offline edit the server has, unknown to this device, raises no false alarm", async () => {
+  const server = fakeLibrary();
+  const online = globalThis.fetch;
+  goOffline();
+  await addBook("Alpha");
+  cleanup();
+  renderWithQuery(<MobilePage />);
+  await openBook(/Alpha/);
+  type("Location", "Shelf 1");
+  click("Save");
+  await screen.findByText(/Saved on this device/);
+  cleanup();
+  // The sync's answer is lost, not the sync.
+  const [{ id, body }] = await listQueue();
+  server.db.set(id, makeItem({ ...body, id }));
+  globalThis.fetch = online;
+  renderWithQuery(<MobilePage />);
+  await openBook(/Alpha/);
+  type("Notes", "mine");
+  click("Save");
+  expect(await screen.findByText("Saved")).toBeInTheDocument();
+  expect(server.db.get(id)).toMatchObject({
+    location: "Shelf 1",
+    notes: "mine",
+  });
+  expect(await listQueue()).toEqual([]);
+});
+
+it.each(["waiting", "refused"])(
+  "a %s book the server does not have is edited in the queue, also online",
+  async (state) => {
+    goOffline();
+    await addBook("Alhpa");
+    cleanup();
+    if (state === "refused") {
+      mockApi(() => ({ results: [{ status: "refused", detail: "no" }] }));
+      await sendQueue();
+      expect(await listQueue()).toMatchObject([{ error: "no" }]);
+    }
+    const server = fakeLibrary();
+    renderWithQuery(<MobilePage />);
+    await openBook(/Alhpa/);
+    type("Title", "Alpha");
+    click("Save");
+    await screen.findByText(/Saved on this device/);
+    expect(server.puts()).toEqual([]);
+    expect(await sendQueue()).toBe("done");
+    expect([...server.db.values()]).toMatchObject([{ title: "Alpha" }]);
+    expect(await listQueue()).toEqual([]);
+  },
+);
+
+it.each([401, 500])(
+  "a %i while looking for the server's row is an error, not 'no row'",
+  async (status) => {
+    goOffline();
+    await addBook("Alpha");
+    cleanup();
+    const before = await listQueue();
+    mockApi((c) =>
+      c.path === "/api/library/items"
+        ? { items: [] }
+        : Response.json({}, { status }),
+    );
+    renderWithQuery(<MobilePage />);
+    await openBook(/Alpha/);
+    type("Notes", "mine");
+    click("Save");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not save",
+    );
+    expect(await listQueue()).toEqual(before);
+  },
+);
+
+it("an edit that lost leaves the waiting entry alone", async () => {
+  const { server, id } = await lostThenEditedElsewhere();
+  const before = await listQueue();
+  renderWithQuery(<MobilePage />);
+  await openBook(/Alpha/);
+  server.onPut = () =>
+    server.edit(id, { updated_at: "2999-01-01T00:00:00.000Z" });
+  type("Lent to", "Bob");
+  click("Save");
+  expect(await screen.findByText(/your edit was not saved/)).toBeVisible();
+  expect(await listQueue()).toEqual(before);
+});
+
+it("a waiting book deleted in another tab stays deleted when this one saves", async () => {
+  goOffline();
+  await addBook("Alpha");
+  cleanup();
+  renderWithQuery(<MobilePage />);
+  await openBook(/Alpha/);
+  type("Notes", "mine");
+  const [{ id }] = await listQueue();
+  await editQueued(queueKey(id), (entry, updated_at) => ({
+    ...entry,
+    body: { ...entry.body, updated_at, deleted_at: updated_at },
+  }));
+  const before = await listQueue();
+  click("Save");
+  expect(await screen.findByText(/has been deleted/)).toBeInTheDocument();
+  expect(await listQueue()).toEqual(before);
+});
+
+// ---- how long a request waits ----
+
+it("the list and a save wait less for a server that just gave no answer; a hold outlasts the wait", async () => {
+  // Long after any failure of an earlier test.
+  const now = Date.now() + HOURS;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const waits = () => timeout.mock.calls.splice(0).map(([ms]) => ms);
+  const server = fakeLibrary();
+  let held = 0;
+  server.onPut = async () => {
+    held = ((await listQueue())[0].heldUntil ?? 0) - now;
+  };
+  await addBook("Alpha");
+  const [wait] = waits();
+  expect(wait).toBe(8_000);
+  expect(held).toBeGreaterThan(wait);
+  cleanup();
+
+  goOffline();
+  renderWithQuery(<MobilePage />);
+  await screen.findByText(/Could not load|Offline answer|No items/);
+  expect(waits()).toEqual([8_000]);
+  cleanup();
+  await addBook("Beta");
+  expect(waits()).toEqual([2_000]);
+});
+
+// ---- back online ----
+
+it("an offline answer is asked again when the connection is back", async () => {
+  await saveCopy([makeItem({ title: "Alpha" })]);
+  goOffline();
+  renderWithQuery(
+    <>
+      <MobilePage />
+      <CheckOwnedSheet />
+    </>,
+  );
+  type("ISBN or title", "Alpha");
+  click("Check");
+  await waitFor(() =>
+    expect(screen.getAllByText(/Offline answer/)).toHaveLength(2),
+  );
+  mockApi((c) =>
+    c.path === "/api/library/check-owned"
+      ? { verdict: "not_found", items: [], lookup_unavailable: false }
+      : { items: [], collections: [] },
+  );
+  window.dispatchEvent(new Event("offline"));
+  window.dispatchEvent(new Event("online"));
+  await waitFor(() =>
+    expect(screen.queryByText(/Offline answer/)).not.toBeInTheDocument(),
+  );
+});
+
+it("the age of an offline answer goes on while the page is open", async () => {
+  await saveCopy([makeItem({ title: "Alpha" })], 3);
+  goOffline();
+  const tick = vi.spyOn(globalThis, "setInterval");
+  renderWithQuery(<MobilePage />);
+  await screen.findByText(/3 hours ago/);
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + 2 * HOURS);
+  const run = tick.mock.calls.find(([, ms]) => ms === 30_000)?.[0];
+  act(() => (run as () => void)());
+  expect(screen.getByText(/5 hours ago/)).toBeInTheDocument();
+});
+
+it("a book that another tab is saving is listed without a chip", async () => {
+  const server = fakeLibrary();
+  const answer = deferred();
+  server.onPut = () => answer.promise;
+  const saving = sendOrQueue(
+    {
+      ...queueKey(A),
+      label: "Alpha",
+      body: { ...toInput(makeItem({ id: A, title: "Alpha" })) },
+    },
+    () => answer.promise,
+  );
+  renderWithQuery(<MobilePage />);
+  expect(await screen.findByText("Alpha")).toBeInTheDocument();
+  expect(screen.queryByText("Waiting to send")).not.toBeInTheDocument();
+  type("Search", "zzz");
+  await waitFor(() =>
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument(),
+  );
+  answer.resolve();
+  await saving;
+});
 
 it("offline, an entry that lost still counts as owned, but can't be edited", async () => {
   const { id } = await lostThenEditedElsewhere();
