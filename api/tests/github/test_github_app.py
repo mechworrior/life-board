@@ -78,6 +78,8 @@ def test_summary_counts_and_attention(filled) -> None:
         "status": "ok",
         "error": None,
         "refreshed_at": "2026-01-10T12:00:00+00:00",
+        "incomplete": False,
+        "unreadable_owners": [],
         "open_prs": 2,
         "failing_prs": 1,
         "review_requests": 1,
@@ -130,6 +132,43 @@ def test_an_expired_token_keeps_the_old_data_and_its_age(filled, github, refresh
     assert len(summary["attention"]) == 2
 
 
+def test_an_unknown_ci_state_is_not_a_failure(github, refresh) -> None:
+    github.prs = [item(MINE, 1)]
+    github.answers[f"/repos/{MINE}/actions/runs"] = httpx.Response(404)
+    refresh()
+    summary = _summary()
+    assert _overview()["pull_requests"][0]["ci"] == "unknown"
+    assert (summary["metrics"]["failing_prs"], summary["attention"]) == (0, [])
+
+
+def test_the_summary_says_when_it_is_incomplete_and_keeps_what_it_knew(
+    filled, github, refresh
+) -> None:
+    github.cut_short = {"is:"}
+    github.prs, github.reviews, github.issues = [], [], []
+    refresh(NOW + timedelta(minutes=10))
+    summary = _summary()
+    assert summary["metrics"]["incomplete"] is True
+    assert summary["metrics"]["review_requests"] == 1
+    assert len(summary["attention"]) == 2
+
+
+def test_counts_are_unknown_when_no_owner_could_be_read(filled, github, refresh) -> None:
+    github.refused = {"user:mechworrior"}
+    refresh(NOW + timedelta(minutes=10))
+    metrics = _summary()["metrics"]
+    assert (metrics["status"], metrics["unreadable_owners"]) == ("ok", ["mechworrior"])
+    assert metrics["open_prs"] == 2
+    github.refused = {"user:"}
+    refresh(NOW + timedelta(minutes=20))
+    metrics = _summary()["metrics"]
+    assert (metrics["status"], metrics["error"]) == ("error", "forbidden")
+    assert metrics["unreadable_owners"] == ["mechworrior", ME]
+    counts = ("open_prs", "failing_prs", "review_requests", "assigned_issues")
+    assert [metrics[c] for c in counts] == [None] * 4
+    assert len(_summary()["attention"]) == 2  # what was known before is still shown
+
+
 def test_the_app_starts_and_answers_with_a_hopeless_token(github_session, monkeypatch) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "not a tokén")
     get_settings.cache_clear()
@@ -161,6 +200,7 @@ def test_the_agent_pages_through_open_items(filled) -> None:
             "ci": "failing",
             "updated_at": "2026-01-08T00:00:00+00:00",
             "as_of": "2026-01-10T12:00:00+00:00",
+            "list_incomplete": False,
         }
         seen, cursor = [], None
         while True:
@@ -194,6 +234,26 @@ def test_the_agent_is_told_why_there_is_nothing(github_session, monkeypatch) -> 
     _no_token(monkeypatch)
     with mcp_client(create_app()) as client:
         assert "GITHUB_TOKEN is not set" in error_text(_entries(client))
+
+
+@pytest.mark.parametrize(
+    ("cut_short", "refused", "why"),
+    [
+        ({"is:pr"}, set(), "GitHub did not send everything"),
+        (set(), {"user:mechworrior"}, "cannot read the repos of mechworrior"),
+    ],
+)
+def test_the_agent_hears_of_an_incomplete_list(github, refresh, cut_short, refused, why) -> None:
+    github.cut_short, github.refused = cut_short, refused
+    refresh()
+    with mcp_client(create_app()) as client:
+        assert why in error_text(_entries(client))
+    github.prs = [item(MINE, 1)]
+    refresh(NOW + timedelta(minutes=10))
+    with mcp_client(create_app()) as client:
+        [entry] = _entries(client)["structuredContent"]["entries"]
+        assert entry["data"]["list_incomplete"] is True
+        assert why in error_text(_entries(client, q="nothing like it"))
 
 
 def test_no_answer_holds_the_token(filled) -> None:

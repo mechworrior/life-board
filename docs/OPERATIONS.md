@@ -106,7 +106,11 @@ database, and pages read only that. What the page can say:
 
 - **GitHub refused the token**: it is wrong, expired or revoked. Set a new one and restart the app.
 - **The token lacks a permission**: compare it with the list above.
-- **CI unknown**: the token may not read Actions or Commit statuses, or the PR is not among the 30 most recently updated.
+- **The token cannot read the repos of ...**: GitHub refused a search there. Items found earlier stay, and may be
+  out of date. When no owner can be read, the tile shows no counts.
+- **GitHub did not send everything**: an item found earlier stays until a later, complete answer leaves it out.
+- **CI unknown**: the token may not read Actions or Commit statuses, the PR is not among the 30 most recently
+  updated, or GitHub gave a state that says nothing (such as "stale").
 - **GitHub asked us to wait**: a rate limit. The server waits as long as GitHub says.
 
 After any failure the last good data stays, with its age. CI state covers GitHub Actions and commit statuses. Checks

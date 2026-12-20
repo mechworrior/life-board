@@ -14,6 +14,14 @@ ErrorKind = Literal["token_rejected", "forbidden", "rate_limited", "unreachable"
 Status = Literal["not_configured", "waiting", "ok", "error"]
 
 
+# Personal repos only (Tony's decision): these, and those of the account the token belongs to.
+OWNERS = ("mechworrior",)
+
+
+def personal_owners(login: str) -> list[str]:
+    return list({o.lower(): o for o in (*OWNERS, login)}.values())
+
+
 class GithubItem(SQLModel, table=True):
     """An open pull request of Tony's (pr), one he should review, or an issue assigned to him."""
 
@@ -31,7 +39,8 @@ class GithubItem(SQLModel, table=True):
 
 
 class GithubState(SQLModel, table=True):
-    """Single row (id 1): how the last refresh went. The items are from `refreshed_at`."""
+    """Single row (id 1): how the last refresh went. The items are from `refreshed_at`, or
+    older where that refresh could not see everything."""
 
     __tablename__ = "github_state"
 
@@ -39,7 +48,7 @@ class GithubState(SQLModel, table=True):
     login: str | None = None  # whose token it is
     refreshed_at: datetime | None = None  # the last refresh that worked
     incomplete: bool = False  # that refresh could not list everything
-    # Owners whose repos the token may not search.
+    # Owners whose repos the token may not search. Their stored items may be out of date.
     unreadable_owners: list[str] = Field(
         default_factory=list, sa_column=Column(JSON, nullable=False)
     )

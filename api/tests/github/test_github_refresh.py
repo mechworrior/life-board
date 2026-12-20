@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 
 from lifeboard.plugins.github import client as client_module
 from lifeboard.plugins.github import refresh as refresh_module
+from lifeboard.plugins.github.client import GithubClient
 from lifeboard.plugins.github.models import GithubItem, GithubState
 from tests.github.conftest import ME, NOW, TOKEN, FakeGithub, item, run
 
@@ -128,6 +129,7 @@ def test_reads_every_page_and_stops_at_a_limit(
         ([run("timed_out")], None, "failing"),
         ([run("startup_failure")], None, "failing"),
         ([run("cancelled")], None, "failing"),
+        ([run("action_required")], None, "failing"),
         ([run("stale")], None, "unknown"),
         ([run("stale"), run("success", 2)], None, "unknown"),
         ([run("stale"), run(None, 2)], None, "pending"),
@@ -234,22 +236,180 @@ def test_a_huge_answer_is_dropped(
     assert _state(github_session).error == "unexpected"
 
 
+OWNERS = ["mechworrior", ME]
+EVERY = [("issue", MINE, 3), ("pr", MINE, 1), ("review", TEAM, 2)]
+
+
+@pytest.fixture
+def stored(github, refresh, github_session) -> None:
+    """One row of each kind is in the database; GitHub's next answers find nothing."""
+    github.prs = [item(MINE, 1)]
+    github.reviews = [item(TEAM, 2)]
+    github.issues = [item(MINE, 3, pr=False)]
+    github.runs = {f"{MINE}#1": [run("failure")]}
+    refresh()
+    assert _rows(github_session) == EVERY
+    github.prs, github.reviews, github.issues = [], [], []
+
+
 def test_an_owner_the_token_cannot_search_is_named_and_the_other_still_works(
-    github, refresh, github_session, monkeypatch: pytest.MonkeyPatch
+    github, refresh, github_session
 ) -> None:
     github.prs = [item(MINE, 1)]
-    handle = github.handle
-
-    def refuse(request: httpx.Request) -> httpx.Response:
-        if "user:mechworrior" in request.url.params.get("q", ""):
-            return httpx.Response(422, json={"message": "Validation Failed"})
-        return handle(request)
-
-    monkeypatch.setattr(github, "handle", refuse)
+    github.refused = {"user:mechworrior"}
     refresh()
     state = _state(github_session)
-    assert (state.error, state.unreadable_owners) == (None, ["mechworrior"])
+    assert (state.error, state.unreadable_owners, state.refreshed_at) == (
+        None, ["mechworrior"], NOW,
+    )  # fmt: skip
     assert _rows(github_session) == [("pr", MINE, 1)]
+
+
+@pytest.mark.parametrize("which", ["is:pr author", "is:issue assignee"])  # first and last
+def test_one_search_cut_short_makes_the_refresh_incomplete(
+    github, refresh, github_session, which
+) -> None:
+    owner = "mechworrior" if which == "is:pr author" else ME
+    github.cut_short = {f"{which}:{ME} user:{owner}"}
+    refresh()
+    assert _state(github_session).incomplete is True
+    github.cut_short = set()
+    refresh(NOW + timedelta(minutes=10))
+    assert _state(github_session).incomplete is False
+
+
+def test_a_first_page_cut_short_makes_the_search_incomplete(
+    github, refresh, github_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_module, "PER_PAGE", 1)
+    github.prs = [item(MINE, 1), item(MINE, 2)]
+    handle = github.handle
+
+    def first_page(request: httpx.Request) -> httpx.Response:
+        github.cut_short = {"is:pr author"} if request.url.params.get("page") == "1" else set()
+        return handle(request)
+
+    monkeypatch.setattr(github, "handle", first_page)
+    refresh()
+    assert len(_rows(github_session)) == 2
+    assert _state(github_session).incomplete is True
+
+
+def test_a_row_stays_until_a_complete_search_misses_it(
+    stored, github, refresh, github_session
+) -> None:
+    github.cut_short = {"is:pr review-requested"}
+    refresh(NOW + timedelta(minutes=10))
+    # The other searches were complete, so what they miss is closed.
+    assert _rows(github_session) == [("review", TEAM, 2)]
+    github.cut_short = set()
+    refresh(NOW + timedelta(minutes=20))
+    assert _rows(github_session) == []
+
+
+def test_a_cut_short_search_still_adds_and_updates(stored, github, refresh, github_session) -> None:
+    github.cut_short = {"is:pr author"}
+    github.prs = [item(MINE, 9)]
+    refresh(NOW + timedelta(minutes=10))
+    assert _rows(github_session) == [("pr", MINE, 1), ("pr", MINE, 9)]
+    assert github_session.get(GithubItem, ("pr", MINE, 1)).ci == "failing"  # the last one known
+    github.prs = [item(MINE, 1, title="Renamed")]
+    refresh(NOW + timedelta(minutes=20))
+    assert github_session.get(GithubItem, ("pr", MINE, 1)).title == "Renamed"
+
+
+def test_rows_of_a_refused_owner_stay(stored, github, refresh, github_session) -> None:
+    github.refused = {"user:mechworrior"}
+    refresh(NOW + timedelta(minutes=10))
+    assert _rows(github_session) == [("review", TEAM, 2)]
+
+
+def test_when_every_owner_is_refused_nothing_was_refreshed(
+    stored, github, refresh, github_session
+) -> None:
+    github.refused = {"user:"}
+    refresh(NOW + timedelta(minutes=10))
+    state = _state(github_session)
+    assert state.unreadable_owners == OWNERS
+    assert (state.error, state.refreshed_at) == ("forbidden", NOW)
+    assert _rows(github_session) == EVERY
+
+
+def test_rows_of_another_account_do_not_stay(stored, github, refresh, github_session) -> None:
+    github.login = "someone-else"
+    github.refused = {"user:"}
+    refresh(NOW + timedelta(minutes=10))
+    assert _rows(github_session) == []
+    assert _state(github_session).refreshed_at is None
+
+
+def test_asks_for_the_newest_first(github, refresh) -> None:
+    refresh()
+    params = [c.url.params for c in github.calls if c.url.path == "/search/issues"]
+    assert {(p["sort"], p["order"]) for p in params} == {("updated", "desc")}
+
+
+@pytest.mark.parametrize("headers", [{"retry-after": "60"}, {"x-ratelimit-remaining": "0"}])
+def test_either_header_alone_marks_a_rate_limit(github, refresh, github_session, headers) -> None:
+    github.answers["/user"] = httpx.Response(403, headers=headers, json={"message": "no"})
+    refresh()
+    assert _state(github_session).error == "rate_limited"
+
+
+def test_the_whole_refresh_has_a_time_limit(
+    stored, github_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Stuck(GithubClient):
+        def __init__(self) -> None:
+            pass
+
+        async def login(self) -> str:
+            await asyncio.Event().wait()
+            raise AssertionError
+
+    async def main() -> None:
+        async with asyncio.timeout(5):  # only ever reached by a failing test
+            await refresh_module.refresh(github_session, Stuck(), NOW + timedelta(minutes=10))
+
+    monkeypatch.setattr(refresh_module, "REFRESH_TIMEOUT_S", 0)
+    asyncio.run(main())
+    assert _state(github_session).error == "unreachable"
+    assert _state(github_session).refreshed_at == NOW
+    assert _rows(github_session) == EVERY
+
+
+@pytest.mark.parametrize(
+    ("path", "answer"),
+    [
+        ("pulls/1", {"head": {"sha": "main"}}),
+        ("pulls/1", {"head": {"sha": "../" * 20}}),
+        ("pulls/1", {"head": {"sha": "a" * 40 + "/x"}}),
+        ("actions/runs", {"workflow_runs": "x"}),
+        (f"commits/{1:040x}/status", []),
+    ],
+)
+def test_one_odd_ci_answer_is_unknown_and_the_rest_still_works(
+    github, refresh, github_session, path, answer
+) -> None:
+    github.prs = [item(TEAM, 1), item(MINE, 2)]
+    github.runs = {f"{MINE}#2": [run("success")]}
+    github.answers[f"/repos/{TEAM}/{path}"] = httpx.Response(200, json=answer)
+    refresh()
+    assert {i.number: i.ci for i in github_session.exec(select(GithubItem))} == {
+        1: "unknown",
+        2: "passing",
+    }
+    assert _state(github_session).error is None
+    asked = [c for c in github.calls if c.url.path.startswith(f"/repos/{TEAM}/")]
+    assert len(asked) == {"pulls/1": 1, "actions/runs": 2}.get(path, 3)  # no odd SHA is sent
+
+
+@pytest.mark.parametrize("login", ["", "a b", f"{ME} user:work-corp", "a" * 101, "a/b"])
+def test_an_odd_login_never_reaches_a_search(github, refresh, github_session, login) -> None:
+    github.login = login
+    refresh()
+    assert _state(github_session).error == "unexpected"
+    assert github.searches() == []
 
 
 @pytest.mark.parametrize("field", ["created_at", "updated_at"])

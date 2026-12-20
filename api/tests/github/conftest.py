@@ -64,6 +64,9 @@ class FakeGithub:
         self.issues: list[dict[str, Any]] = []
         self.runs: dict[str, list[dict[str, Any]]] = {}  # "owner/repo#1" -> workflow runs
         self.statuses: dict[str, str] = {}  # "owner/repo#1" -> combined state
+        # Searches (their text holds one of these) that GitHub cuts short, or refuses with 422.
+        self.cut_short: set[str] = set()
+        self.refused: set[str] = set()
         self.answers: dict[str, httpx.Response | Exception | Callable[[], httpx.Response]] = {}
         self.calls: list[httpx.Request] = []
 
@@ -108,10 +111,12 @@ class FakeGithub:
             if "review-requested:" in query
             else self.prs
         )
+        if any(part in query for part in self.refused):
+            return httpx.Response(422, json={"message": "Validation Failed"})
         size, page = int(request.url.params["per_page"]), int(request.url.params["page"])
         body = {
             "total_count": len(found),
-            "incomplete_results": False,
+            "incomplete_results": any(part in query for part in self.cut_short),
             "items": found[size * (page - 1) : size * page],
         }
         return httpx.Response(200, json=body)
