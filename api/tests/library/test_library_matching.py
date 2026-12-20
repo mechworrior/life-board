@@ -1,5 +1,8 @@
 import asyncio
+import time
 from datetime import UTC, datetime
+
+import pytest
 
 from lifeboard.core.plugin import Ctx
 from lifeboard.core.settings import get_settings
@@ -201,3 +204,186 @@ def test_wishlist_copy_of_another_edition_is_wishlist() -> None:
     lent = _item("l", "lent", series="S", series_index="3")
     result = check_owned([wish, lent], isbn=EXPANSION, series="S", volume=3)
     assert result.verdict == "different_edition"
+
+
+def _titan(volume: int | None, **kw) -> LibraryItem:
+    return _item(
+        f"t{volume}",
+        title="進撃の巨人",
+        title_yomi="シンゲキ ノ キョジン",
+        series="進撃の巨人",
+        series_index=None if volume is None else str(volume),
+        **kw,
+    )
+
+
+TITANS = [_titan(1), _titan(3)]
+JUJUTSU_10 = [_item("j10", title="呪術廻戦 10")]  # only a title, no series or index
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "進撃の巨人3",
+        "進撃の巨人 3",
+        "進撃の巨人 ３",
+        "進撃の巨人 vol.3",
+        "進撃の巨人 Vol. 3",
+        "進撃の巨人 volume 3",
+        "進撃の巨人vol3",
+        "進撃の巨人 #3",
+        "進撃の巨人（３）",
+        "進撃の巨人 (第3巻)",
+        "進撃の巨人 第3巻",
+        "進撃の巨人3巻",
+        "しんげきのきょじん 3",
+        "しんげきのきょじん3",
+        "シンゲキノキョジン 第3巻",
+    ],
+)
+def test_title_with_a_volume_finds_that_volume(title) -> None:
+    result = check_owned(TITANS, title=title)
+    assert (result.verdict, result.matches) == ("owned", ["t3"])
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"title": "進撃の巨人", "volume": 9},
+        {"title": "進撃の巨人", "volume": "9"},
+        {"title": "進撃の巨人", "volume": "上"},
+        {"title": "進撃の巨人", "volume": 1000},
+        {"title": "進撃の巨人", "volume": 13},
+        {"title": "進撃の巨人 3", "volume": 9},
+        {"series": "進撃の巨人", "volume": 9},
+        {"series": "進撃の巨人", "title": "進撃の巨人", "volume": 9},
+        {"series": "別の漫画", "title": "進撃の巨人 3"},
+        {"series": "別の漫画", "title": "進撃の巨人"},
+        {"title": "進撃の巨人9"},
+        {"title": "進撃の巨人 33"},
+        {"title": "進撃の巨人33"},
+        {"title": "進撃の巨人 #9"},
+        {"title": "進撃の巨人 vol.9"},
+        {"title": "進撃の巨人 3.5"},
+        {"title": "進撃の巨人展 3"},
+        {"title": "巨人 3"},
+        {"title": "巨人3"},
+        {"creator": "諫山創", "volume": 9},
+        {"title": "進撃の巨人 3", "creator": "別の人"},
+    ],
+)
+def test_a_given_volume_series_or_creator_is_never_ignored(asked) -> None:
+    items = [_titan(v, creators=[{"name": "諫山創"}]) for v in (1, 3)]
+    assert check_owned(items, **asked).verdict == "not_found"
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"title": "進撃の巨人", "volume": 3},
+        {"title": "進撃の巨人", "volume": "第3巻"},
+        {"title": "進撃の巨人", "volume": "vol.3"},
+        {"title": "進撃の巨人", "volume": "#3"},
+        {"title": "進撃の巨人 3", "volume": 3},
+        {"series": "しんげきのきょじん", "volume": 3},
+        {"series": "進撃の巨人", "title": "進撃の巨人", "volume": 3},
+        {"series": "進撃の巨人", "title": "進撃の巨人 3"},
+        {"series": "進撃の巨人", "title": "第3巻"},
+        {"creator": "諫山創", "volume": 3},
+        {"title": "進撃の巨人 3", "creator": "諫山創"},
+    ],
+)
+def test_volume_given_apart_from_the_title(asked) -> None:
+    items = [_titan(v, creators=[{"name": "諫山創"}]) for v in (1, 3)]
+    result = check_owned(items, **asked)
+    assert (result.verdict, result.matches) == ("owned", ["t3"])
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"series": "進撃の巨人"},
+        {"series": "しんげきのきょじん"},
+        {"title": "進撃の巨人"},
+        {"title": "進撃の巨人", "volume": " "},
+        {"title": "進撃の巨人", "series": "進撃の巨人"},
+    ],
+)
+def test_series_only_answers_for_the_series(asked) -> None:
+    result = check_owned(TITANS, **asked)
+    assert (result.verdict, result.matches) == ("owned", ["t1", "t3"])
+    assert check_owned([_item("x", title="別の本")], **asked).verdict == "not_found"
+
+
+def test_series_only_finds_an_item_that_only_has_a_title() -> None:
+    assert check_owned(JUJUTSU_10, series="呪術廻戦").matches == ["j10"]
+    assert check_owned(JUJUTSU_10, series="呪術").verdict == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("asked", "verdict"),
+    [
+        ({"title": "呪術廻戦 10"}, "owned"),
+        ({"title": "呪術廻戦10"}, "owned"),
+        ({"title": "呪術廻戦 第10巻"}, "owned"),
+        ({"title": "呪術廻戦（10）"}, "owned"),
+        ({"title": "呪術廻戦", "volume": 10}, "owned"),
+        ({"series": "呪術廻戦", "volume": 10}, "owned"),
+        ({"title": "呪術廻戦 1"}, "not_found"),
+        ({"title": "呪術廻戦1"}, "not_found"),
+        ({"title": "呪術廻戦 0"}, "not_found"),
+        ({"title": "呪術廻戦 100"}, "not_found"),
+        ({"title": "呪術廻戦", "volume": 1}, "not_found"),
+        ({"title": "呪術廻戦", "volume": 0}, "not_found"),
+    ],
+)
+def test_volume_held_only_in_the_item_title(asked, verdict) -> None:
+    assert check_owned(JUJUTSU_10, **asked).verdict == verdict
+
+
+@pytest.mark.parametrize(
+    ("held", "asked", "verdict"),
+    [
+        ("呪術廻戦 10 特装版", "呪術廻戦 10", "owned"),
+        ("呪術廻戦10", "呪術廻戦 10", "owned"),
+        ("呪術廻戦 第10巻", "呪術廻戦 10", "owned"),
+        ("劇場版 呪術廻戦 10", "呪術廻戦 10", "not_found"),
+        ("新進撃の巨人 3", "進撃の巨人3", "not_found"),
+        ("ジョジョ 第3部", "ジョジョ 3", "not_found"),
+        ("ジョジョ 2010年版", "ジョジョ 20", "not_found"),
+        ("X2 3", "X23", "not_found"),
+        ("X23", "X2 3", "not_found"),
+        ("C# 3", "C# 3", "owned"),
+        ("1984", "1984", "owned"),
+        ("2001年宇宙の旅", "2001", "owned"),
+        ("2001年宇宙の旅", "200", "not_found"),
+        ("14万人の本", "4万人", "not_found"),
+        ("ゴルゴ13", "ゴルゴ13", "owned"),
+        ("1Q84 BOOK1", "1Q84", "owned"),
+        ("1Q84 BOOK 1", "1Q84 BOOK 2", "not_found"),
+        ("謎解き1Q84", "1Q84", "not_found"),
+        ("Revol 3", "Revol 3", "owned"),
+        ("Re 3", "Revol 3", "not_found"),
+    ],
+)
+def test_digit_runs_match_whole(held, asked, verdict) -> None:
+    assert check_owned([_item("a", title=held)], title=asked).verdict == verdict
+
+
+def test_series_name_ending_in_a_number_is_not_a_volume() -> None:
+    items = [_item("g5", title="俺の列伝", series="ゴルゴ13", series_index="5")]
+    assert check_owned(items, title="ゴルゴ13").verdict == "owned"
+    assert check_owned(items, title="ゴルゴ13 5").verdict == "owned"
+    assert check_owned(items, title="ゴルゴ13 6").verdict == "not_found"
+    assert check_owned(items, title="ゴルゴ13", volume=6).verdict == "not_found"
+
+
+def test_title_with_an_empty_reading_matches_nothing() -> None:
+    assert check_owned(TITANS, title="、").verdict == "not_found"
+
+
+def test_long_titles_are_matched_in_linear_time() -> None:
+    started = time.monotonic()
+    for title in ("a" + " " * 200_000 + "b", "1 " * 100_000 + "x", "(" * 200_000):
+        assert check_owned(TITANS, title=title).verdict == "not_found"
+    assert time.monotonic() - started < 10
