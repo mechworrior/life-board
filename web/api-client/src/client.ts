@@ -1,6 +1,16 @@
 import createClient, { type Middleware } from "openapi-fetch";
 import type { paths } from "./schema";
 
+// A response that is not the one asked for; `status` is the HTTP status.
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    detail: unknown,
+  ) {
+    super(`Request failed: ${JSON.stringify(detail ?? null)}`);
+  }
+}
+
 // Fired on window when a data request gets a 401 (session expired).
 export const UNAUTHORIZED_EVENT = "lifeboard:unauthorized";
 

@@ -5,12 +5,14 @@ import { useCollections, useItems } from "./api";
 import { type DetailHandle, ItemDetail } from "./ItemDetail";
 import { display, STATUS_LABEL, STATUSES } from "./lib";
 import {
+  CopyNote,
   Cover,
   inputCls,
   itemTitle,
   StatusChip,
   secondaryBtn,
   seriesText,
+  UnsentChip,
   useDebounced,
 } from "./ui";
 
@@ -129,10 +131,11 @@ export default function Page() {
         </div>
       </div>
 
+      <CopyNote offline={items.data?.offline} />
       {items.isPending && <p>Loading...</p>}
       {items.isError && <p role="alert">Could not load the library.</p>}
-      {items.data && items.data.length === 0 && <p>No items found.</p>}
-      {items.data && items.data.length > 0 && view === "table" && (
+      {items.data && items.data.items.length === 0 && <p>No items found.</p>}
+      {items.data && items.data.items.length > 0 && view === "table" && (
         <table className="w-full text-left text-sm">
           <thead className="text-xs text-neutral-500">
             <tr>
@@ -144,7 +147,7 @@ export default function Page() {
             </tr>
           </thead>
           <tbody>
-            {items.data.map((item) => (
+            {items.data.items.map((item) => (
               <tr
                 key={item.id}
                 className="cursor-pointer border-t hover:bg-neutral-50"
@@ -159,7 +162,7 @@ export default function Page() {
                 <td>{seriesText(item)}</td>
                 <td>{display(item, "creators").value}</td>
                 <td>
-                  <StatusChip status={item.status} />
+                  <StatusChip status={item.status} /> <UnsentChip item={item} />
                 </td>
                 <td>{item.location}</td>
               </tr>
@@ -167,9 +170,9 @@ export default function Page() {
           </tbody>
         </table>
       )}
-      {items.data && items.data.length > 0 && view === "grid" && (
+      {items.data && items.data.items.length > 0 && view === "grid" && (
         <ul className="grid grid-cols-3 gap-3 md:grid-cols-5 xl:grid-cols-7">
-          {items.data.map((item) => (
+          {items.data.items.map((item) => (
             <li key={item.id}>
               <button
                 type="button"
@@ -178,6 +181,7 @@ export default function Page() {
                 onClick={() => open(item)}
               >
                 <Cover item={item} />
+                <UnsentChip item={item} />
               </button>
             </li>
           ))}

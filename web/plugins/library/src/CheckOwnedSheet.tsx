@@ -7,7 +7,9 @@ import {
   normalizeIsbn,
   VERDICT_LABEL,
 } from "./lib";
+import { NoCopyError } from "./offline";
 import {
+  CopyNote,
   inputCls,
   itemTitle,
   primaryBtn,
@@ -94,14 +96,21 @@ export default function CheckOwnedSheet() {
             ? params.isbn
               ? BAD_CHECK_DIGIT
               : "Enter a title or ISBN to check."
-            : "Could not check your library."}
+            : `Could not check your library.${
+                result.error instanceof NoCopyError
+                  ? " You are offline, and this device has no complete copy of it yet."
+                  : ""
+              }`}
         </p>
       )}
       {params && result.data && !result.isFetching && (
         <div className="space-y-2">
           <p role="status" className="text-lg font-semibold">
-            {VERDICT_LABEL[result.data.verdict] ?? result.data.verdict}
+            {result.data.offline && result.data.verdict === "not_found"
+              ? "Not in the copy on this device"
+              : (VERDICT_LABEL[result.data.verdict] ?? result.data.verdict)}
           </p>
+          <CopyNote offline={result.data.offline} />
           {result.data.lookup_unavailable &&
             result.data.verdict === "not_found" && (
               <p className="text-sm">

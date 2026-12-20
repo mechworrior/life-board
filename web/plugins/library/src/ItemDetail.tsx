@@ -1,4 +1,5 @@
 import type { LibraryItemIn, LibraryItemOut } from "@lifeboard/api-client";
+import { isUnreachable } from "@lifeboard/api-client";
 import { type Ref, useImperativeHandle, useState } from "react";
 import { useCollections, useEditItem, useItem } from "./api";
 import {
@@ -94,7 +95,9 @@ export function ItemDetail({
   const collections = useCollections();
   // Only what the user changed; every other field follows the item.
   const [edits, setEdits] = useState<Edits>({});
-  const [result, setResult] = useState<"saved" | "kept" | null>(null);
+  const [result, setResult] = useState<"saved" | "kept" | "queued" | null>(
+    null,
+  );
   const stored = valuesOf(item);
   const values: Values = { ...stored, ...edits };
   const dirty = Object.keys(pickChanged(edits, stored)).length > 0;
@@ -261,6 +264,8 @@ export function ItemDetail({
       {save.isError && (
         <p role="alert" className="text-sm text-red-700">
           Could not save. Try again.
+          {isUnreachable(save.error) &&
+            " A change to a book that is already on the server needs a connection."}
         </p>
       )}
       {deleted && (
@@ -275,6 +280,11 @@ export function ItemDetail({
       )}
       {save.isPending && <p>Saving...</p>}
       {result === "saved" && !dirty && <p role="status">Saved</p>}
+      {result === "queued" && !dirty && (
+        <p role="status">
+          Saved on this device; it will be sent when there is a connection.
+        </p>
+      )}
       <div className="flex gap-2">
         <button
           type="submit"

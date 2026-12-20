@@ -1,6 +1,7 @@
 import type { LibraryItemOut } from "@lifeboard/api-client";
 import { useEffect, useState } from "react";
-import { display, STATUS_LABEL } from "./lib";
+import { display, STATUS_LABEL, timeAgo } from "./lib";
+import type { LocalItem } from "./offline";
 
 export const inputCls =
   "w-full rounded-md border bg-background px-3 py-2 text-sm";
@@ -8,6 +9,28 @@ export const primaryBtn =
   "rounded-md bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50";
 export const secondaryBtn =
   "rounded-md border px-4 py-2 text-sm disabled:opacity-50";
+
+export function UnsentChip({ item }: { item: LocalItem }) {
+  if (!item.unsent) return null;
+  return (
+    <span className="inline-flex rounded-full border border-amber-500 px-2 py-0.5 text-xs">
+      {item.unsent === "waiting" ? "Waiting to send" : "Not saved"}
+    </span>
+  );
+}
+
+// Where an offline answer comes from, or nothing for the server's.
+export function CopyNote({ offline }: { offline?: { copiedAt?: string } }) {
+  if (!offline) return null;
+  return (
+    <p className="text-sm">
+      Offline answer from the copy on this device,{" "}
+      {offline.copiedAt
+        ? `last updated ${timeAgo(offline.copiedAt)}.`
+        : "which is incomplete."}
+    </p>
+  );
+}
 
 export function StatusChip({ status }: { status: string }) {
   return (

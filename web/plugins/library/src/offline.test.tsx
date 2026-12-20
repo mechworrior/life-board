@@ -1,0 +1,332 @@
+// The Library without a connection: what is queued, and what the offline copy answers.
+import "fake-indexeddb/auto";
+import {
+  clearOfflineData,
+  listQueue,
+  readCopy,
+  sendQueue,
+  updateCopy,
+} from "@lifeboard/api-client";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import AddItemSheet from "./AddItemSheet";
+import CheckOwnedSheet from "./CheckOwnedSheet";
+import MobilePage from "./MobilePage";
+import { pullItems } from "./offline";
+import Page from "./Page";
+import { type Call, makeItem, mockApi, renderWithQuery } from "./test-utils";
+
+beforeEach(() => clearOfflineData());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const ISBN = "9784065411100";
+const HOURS = 60 * 60 * 1000;
+
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const click = (name: string | RegExp) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+const goOffline = () =>
+  mockApi(() => {
+    throw new TypeError("Failed to fetch");
+  });
+
+// A complete copy, last brought up to date `hours` ago.
+const saveCopy = (items: ReturnType<typeof makeItem>[], hours = 3) =>
+  updateCopy("library/items", {
+    put: items,
+    remove: [],
+    cursor: undefined,
+    syncedAt: new Date(Date.now() - hours * HOURS).toISOString(),
+  });
+
+async function addBook(title: string) {
+  renderWithQuery(<AddItemSheet />);
+  click("No ISBN");
+  await screen.findByLabelText("Title");
+  type("Title", title);
+  click("Save");
+  await screen.findByText(new RegExp(title));
+}
+
+async function check(text: string) {
+  renderWithQuery(<CheckOwnedSheet />);
+  type("ISBN or title", text);
+  click("Check");
+}
+
+// ---- saving ----
+
+it.each([
+  ["offline", goOffline],
+  [
+    "behind a proxy whose server is down",
+    () => mockApi(() => new Response("bad gateway", { status: 502 })),
+  ],
+])(
+  "add: %s the book is kept on the device and sent later as it was",
+  async (_, down) => {
+    down();
+    await addBook("Alpha");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Saved on this device: Alpha",
+    );
+    const [entry] = await listQueue();
+    expect(entry).toMatchObject({
+      plugin: "library",
+      kind: "items",
+      label: "Alpha",
+      body: { title: "Alpha", status: "owned" },
+    });
+    expect(entry.id).toMatch(/^[0-9a-f-]{36}$/);
+  },
+);
+
+it("add: a book the server refuses is not queued", async () => {
+  mockApi(() => Response.json({ detail: "invalid ISBN" }, { status: 422 }));
+  renderWithQuery(<AddItemSheet />);
+  click("No ISBN");
+  await screen.findByLabelText("Title");
+  type("Title", "Alpha");
+  click("Save");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+  expect(await listQueue()).toEqual([]);
+});
+
+it("a book that is still waiting can be corrected, and goes out once, corrected", async () => {
+  goOffline();
+  await addBook("Alhpa");
+  cleanup();
+  const [before] = await listQueue();
+  renderWithQuery(<MobilePage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Alhpa/ }));
+  type("Title", "Alpha");
+  click("Save");
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    /Saved on this device/,
+  );
+  expect(screen.getByRole("heading")).toHaveTextContent("Alpha");
+  const queue = await listQueue();
+  expect(queue).toHaveLength(1);
+  expect(queue[0]).toMatchObject({ id: before.id, label: "Alpha" });
+  expect(Date.parse(queue[0].body.updated_at)).toBeGreaterThan(
+    Date.parse(before.body.updated_at),
+  );
+
+  const calls = mockApi(() => ({ results: [{ status: "applied" }] }));
+  expect(await sendQueue()).toBe("done");
+  expect(calls).toHaveLength(1);
+});
+
+it("a waiting book that is deleted is sent as deleted, in case the server has it", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  goOffline();
+  await addBook("Alpha");
+  cleanup();
+  renderWithQuery(<MobilePage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Alpha/ }));
+  click("Delete");
+  await waitFor(async () =>
+    expect(await listQueue()).toMatchObject([
+      { body: { deleted_at: expect.any(String) } },
+    ]),
+  );
+  // The list no longer shows it.
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: /Alpha|Delete/ }),
+    ).not.toBeInTheDocument(),
+  );
+});
+
+it("editing a book the server has says it needs a connection, and queues nothing", async () => {
+  await saveCopy([makeItem({ title: "Alpha" })]);
+  goOffline();
+  renderWithQuery(<MobilePage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Alpha/ }));
+  type("Title", "Beta");
+  click("Save");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /Could not save.*needs a connection/,
+  );
+  expect(await listQueue()).toEqual([]);
+});
+
+// ---- the copy ----
+
+const changes = (pages: { items: unknown[]; more: boolean }[]) =>
+  mockApi((c: Call) =>
+    c.path === "/api/library/changes" ? pages.shift() : {},
+  );
+const at = (n: number) => `2026-01-01T00:00:0${n}.123456Z`;
+
+it("pulls page by page from where it stopped, and drops deleted books", async () => {
+  const calls = changes([
+    {
+      items: [
+        makeItem({ id: A, received_at: at(1) }),
+        makeItem({ id: B, received_at: at(2) }),
+      ],
+      more: true,
+    },
+    {
+      items: [makeItem({ id: A, deleted_at: at(3), received_at: at(3) })],
+      more: false,
+    },
+    { items: [], more: false },
+  ]);
+  await pullItems();
+  await pullItems();
+  expect(
+    calls.map((c) => [c.query.get("after"), c.query.get("after_id")]),
+  ).toEqual([
+    [null, null],
+    [at(2), B],
+    [at(3), A],
+  ]);
+  const copy = await readCopy<{ id: string }>("library/items");
+  expect(copy.rows.map((r) => r.id)).toEqual([B]);
+  expect(copy.syncedAt).toBeDefined();
+});
+
+it("a pull that breaks off leaves an unfinished copy, which never says 'not found'", async () => {
+  const pages = [
+    {
+      items: [makeItem({ id: A, title: "Alpha", received_at: at(1) })],
+      more: true,
+    },
+  ];
+  mockApi(() => {
+    const page = pages.shift();
+    if (!page) throw new TypeError("Failed to fetch");
+    return page;
+  });
+  await expect(pullItems()).rejects.toThrow();
+  goOffline();
+  await check("Beta");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /Could not check your library.*no complete copy/,
+  );
+  cleanup();
+  await check("Alpha");
+  expect(await screen.findByText("Already owned")).toBeInTheDocument();
+});
+
+// ---- check owned ----
+
+it("check owned offline: answers from the copy, says so, and how old it is", async () => {
+  await saveCopy([makeItem({ title: "Alpha", status: "lent" })]);
+  goOffline();
+  await check("alpha");
+  expect(await screen.findByRole("status")).toHaveTextContent("Lent out");
+  expect(
+    screen.getByText(/Offline answer.*copy.*3 hours ago/),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Alpha")).toBeInTheDocument();
+});
+
+it("check owned offline: no match is not called 'not in your library'", async () => {
+  await saveCopy([makeItem({ title: "Alpha" })], 50);
+  goOffline();
+  await check("Beta");
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Not in the copy on this device",
+  );
+  expect(screen.getByText(/2 days ago/)).toBeInTheDocument();
+  expect(screen.queryByText("Not in your library")).not.toBeInTheDocument();
+  expect(screen.queryByText(/another edition/)).not.toBeInTheDocument();
+});
+
+it("check owned offline: an unknown ISBN warns about other editions", async () => {
+  await saveCopy([makeItem({ title: "Alpha" })]);
+  goOffline();
+  await check(ISBN);
+  expect(await screen.findByText(/another edition/)).toBeInTheDocument();
+});
+
+it("check owned offline: a book still waiting to be sent counts as owned", async () => {
+  await saveCopy([]);
+  goOffline();
+  await addBook("Alpha");
+  cleanup();
+  await check("Alpha");
+  expect(await screen.findByRole("status")).toHaveTextContent("Already owned");
+});
+
+it("check owned: an error from the server is not answered from the copy", async () => {
+  await saveCopy([makeItem({ title: "Alpha" })]);
+  mockApi(() => Response.json({}, { status: 500 }));
+  await check("Alpha");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not check your library.",
+  );
+});
+
+it("add: the duplicate warning works offline", async () => {
+  await saveCopy([makeItem({ title: "Alpha", isbn13: ISBN })]);
+  goOffline();
+  renderWithQuery(<AddItemSheet />);
+  type("ISBN", ISBN);
+  click("Look up");
+  expect(
+    await screen.findByText("You already own this book."),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/copy on this device.*3 hours/)).toBeInTheDocument();
+});
+
+// ---- lists ----
+
+it.each([
+  ["phone", MobilePage],
+  ["desktop", Page],
+])(
+  "%s list offline: the copy and waiting books, searchable",
+  async (_, Screen) => {
+    await saveCopy([
+      makeItem({
+        id: A,
+        title: "Berserk 2",
+        series: "Berserk",
+        series_index: "2",
+      }),
+      makeItem({ id: B, title: "Dune" }),
+    ]);
+    goOffline();
+    await addBook("Berserk 41");
+    cleanup();
+    renderWithQuery(<Screen />);
+    expect(await screen.findByText("Dune")).toBeInTheDocument();
+    expect(screen.getByText(/copy.*3 hours ago/)).toBeInTheDocument();
+    expect(screen.getByText("Waiting to send")).toBeInTheDocument();
+    type("Search", "BERSERK");
+    await waitFor(() =>
+      expect(screen.queryByText("Dune")).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByText("Berserk 41")).toBeInTheDocument();
+    expect(screen.queryByText("Dune")).not.toBeInTheDocument();
+    expect(screen.getByText("Berserk 2")).toBeInTheDocument();
+  },
+);
+
+it("the list online also shows what is still waiting, once", async () => {
+  goOffline();
+  await addBook("Alpha");
+  cleanup();
+  const [{ id }] = await listQueue();
+  // The server has it already; only its answer was lost.
+  mockApi((c) =>
+    c.path === "/api/library/items"
+      ? { items: [makeItem({ id, title: "Alpha" }), makeItem({ title: "B" })] }
+      : {},
+  );
+  renderWithQuery(<MobilePage />);
+  expect(await screen.findByText("B")).toBeInTheDocument();
+  expect(screen.getAllByText("Alpha")).toHaveLength(1);
+  expect(screen.getByText("Waiting to send")).toBeInTheDocument();
+  expect(screen.queryByText(/copy/)).not.toBeInTheDocument();
+});
