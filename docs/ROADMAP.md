@@ -189,7 +189,7 @@ Safe to run in parallel:
 - **API client:** regenerate it (`make api-client`). Never hand-merge it.
 
 **Contract changes**
-- Any change to `WebPlugin`, `QuickAction`, `ServerPlugin`, `Summary` or `AttentionItem` needs Tony's approval and a plan update first.
+- Any change to `WebPlugin`, `QuickAction`, `ServerPlugin`, `McpTool`, `Summary` or `AttentionItem` needs Tony's approval and a plan update first.
 - Contract changes happen only on the branch that owns `core` at the time.
 
 **Dependencies**

@@ -72,6 +72,21 @@ Between 2^52 and 2^53 a JS double has no fractional bits, so a non-integral valu
 fraction on the client.
 Datetimes go out in UTC; naive ones are taken to be UTC already.
 
+## MCP tools
+
+`tools` lists `McpTool`s (ADR 0014; the MCP server that serves them arrives in M5):
+
+- The handler is `async def handler(ctx: Ctx, args: <input_model>) -> <output_model>`; both models are
+  pydantic models.
+- The name is `<id>.<snake_case>`, for example `library.check_owned`. The description tells the agent
+  when to call it.
+- Tools are read-only: `ctx.session` is the same kind of write-refusing session `summary()` gets.
+- Raise `ToolInputError("...")` when the caller can fix the call; that message is shown. Any other
+  exception is logged and reported without its message.
+
+Startup refuses a tool with a bad or duplicate name, no description, a model that is not a pydantic
+model, or a handler that is not `async def`.
+
 Design note: `/api/summaries` gathers every plugin into one response, so one slow plugin
 delays every tile by up to the deadline (5s). If that hurts, the options are a summary
 endpoint per plugin, or streaming each result as it arrives.

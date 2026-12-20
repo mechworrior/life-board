@@ -1,8 +1,13 @@
+from dataclasses import replace
+from typing import Any
+
 import pytest
+from pydantic import BaseModel
 from sqlalchemy import Column, Integer, MetaData, Table
 from sqlmodel import SQLModel
 
 from lifeboard.core import registry as registry_module
+from lifeboard.core.plugin import Ctx, McpTool, ToolInputError
 from lifeboard.core.registry import (
     PLUGINS,
     RESERVED_IDS,
@@ -183,3 +188,91 @@ def test_plugin_cannot_claim_a_core_table() -> None:
         validate_plugins([FakePlugin("core", tables=[stub_table("core_session")])])
     with pytest.raises(PluginRegistryError, match="core_session"):
         validate_plugins([FakePlugin("fake", tables=[stub_table("core_session")])])
+
+
+class _Args(BaseModel):
+    q: str
+
+
+class _Answer(BaseModel):
+    n: int
+
+
+async def _count(ctx: Ctx, args: _Args) -> _Answer:
+    return _Answer(n=len(args.q))
+
+
+def _sync_count(ctx: Ctx, args: _Args) -> _Answer:
+    return _Answer(n=len(args.q))
+
+
+TOOL = McpTool(
+    name="fake.count_things",
+    description="Count things.",
+    input_model=_Args,
+    output_model=_Answer,
+    handler=_count,
+)
+
+
+def _tool_plugin(*tools: McpTool) -> FakePlugin:
+    plugin = FakePlugin("fake")
+    plugin.tools = list(tools)
+    return plugin
+
+
+@pytest.mark.parametrize("name", ["fake.count", "fake.count_things", "fake.top_10", "fake.x2"])
+def test_tool_with_a_good_name_accepted(name: str) -> None:
+    validate_plugins([_tool_plugin(replace(TOOL, name=name))])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "count",
+        "fake",
+        "fake.",
+        "other.count",
+        "fakecount",
+        "fake_count",
+        "fake.Count",
+        "fake.count-things",
+        "fake.count.things",
+        "fake.count__things",
+        "fake._count",
+        "fake.count_",
+        "fake.1count",
+        "fake.count\n",
+        " fake.count",
+    ],
+)
+def test_tool_with_a_bad_name_rejected(name: str) -> None:
+    with pytest.raises(PluginRegistryError, match="tool name"):
+        validate_plugins([_tool_plugin(replace(TOOL, name=name))])
+
+
+def test_duplicate_tool_rejected() -> None:
+    with pytest.raises(PluginRegistryError, match="duplicate tool 'fake.count_things'"):
+        validate_plugins([_tool_plugin(TOOL, replace(TOOL, description="Again."))])
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"handler": _sync_count}, "async def"),
+        ({"description": ""}, "description"),
+        ({"description": " \n"}, "description"),
+        ({"input_model": dict}, "input_model"),
+        ({"input_model": _Args(q="an instance")}, "input_model"),
+        ({"output_model": dict[str, int]}, "output_model"),
+        ({"output_model": None}, "output_model"),
+    ],
+)
+def test_bad_tool_rejected_at_startup(change: dict[str, Any], match: str) -> None:
+    with pytest.raises(PluginRegistryError, match=f"fake.count_things.*{match}"):
+        create_app([_tool_plugin(replace(TOOL, **change))])
+
+
+def test_tool_input_error_is_a_value_error() -> None:
+    assert issubclass(ToolInputError, ValueError)

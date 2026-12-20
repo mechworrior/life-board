@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from lifeboard.core.plugin import Ctx
+from lifeboard.core.plugin import Ctx, ToolInputError
 from lifeboard.core.settings import get_settings
 from lifeboard.plugins.library.matching import (
     CheckOwnedArgs,
@@ -400,7 +400,7 @@ def test_long_titles_are_matched_in_linear_time() -> None:
 def test_tool_refuses_an_invalid_isbn(library_session) -> None:
     for isbn in ("978-4-06-541110-1", "123"):
         args = CheckOwnedArgs(isbn=isbn, title="進撃の巨人")
-        with pytest.raises(ValueError, match="invalid ISBN"):
+        with pytest.raises(ToolInputError, match="invalid ISBN"):
             asyncio.run(check_owned_tool(_ctx(library_session), args))
     result = asyncio.run(check_owned_tool(_ctx(library_session), CheckOwnedArgs(isbn=" ")))
     assert result.verdict == "not_found"

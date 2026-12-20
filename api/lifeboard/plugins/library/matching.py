@@ -7,7 +7,7 @@ from typing import Literal, NamedTuple, cast
 from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
-from lifeboard.core.plugin import Ctx
+from lifeboard.core.plugin import Ctx, ToolInputError
 from lifeboard.plugins.library.models import (
     BookFields,
     LibraryItem,
@@ -413,7 +413,7 @@ def check_owned_response(session: Session, **kwargs) -> CheckOwnedResponse:
 async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
     """MCP tool: is this book already in the library?"""
     if args.isbn and args.isbn.strip() and normalize_isbn(args.isbn) is None:
-        raise ValueError("invalid ISBN")  # as the HTTP route's 422, not "not_found"
+        raise ToolInputError("invalid ISBN")  # as the HTTP route's 422, not "not_found"
     return check_owned_for_session(
         ctx.session,
         isbn=args.isbn,

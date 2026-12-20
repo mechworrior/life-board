@@ -27,6 +27,8 @@
 4. Add one line to `web/shell/src/registry.ts`:
    `import <id> from "@lifeboard/plugin-<id>";` and add it to `plugins`.
 
+MCP tools are server-only (`api/lifeboard/plugins/README.md`); the web half has nothing to declare.
+
 No change to `web/shell/package.json` is needed: the shell resolves
 `@lifeboard/plugin-*` to `web/plugins/*/src` through a tsconfig path
 (`tsconfig.app.json`) and a Vite alias (`vite.config.ts`, shared by Vitest).
