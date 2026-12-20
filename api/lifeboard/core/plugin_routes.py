@@ -420,6 +420,9 @@ async def run_call(
                 call = _Call(concurrent.futures.Future(), time.monotonic(), object(), pool, what)
                 _inflight.setdefault(pool, {})[call.key] = call
                 break
+        for overdue in running:  # again, in case it started another query since its deadline
+            if time.monotonic() >= overdue.deadline():
+                overdue.connections.interrupt()
         await _wait_for_slot([c.future for c in running], give_up, "tool calls", plugin_id)
     _launch(plugin_id, call, lambda: _run(work, model, settings))
     return await _join(plugin_id, call, True)

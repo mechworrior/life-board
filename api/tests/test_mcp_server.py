@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,7 +21,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from lifeboard.core import plugin_routes
 from lifeboard.core.auth import SESSION_COOKIE
-from lifeboard.core.json_body import MAX_JSON_BODY_BYTES
+from lifeboard.core.json_body import ANON_MAX_BODY, MAX_JSON_BODY_BYTES
 from lifeboard.core.plugin import (
     Ctx,
     EntriesPage,
@@ -295,6 +296,14 @@ def test_no_hostile_body_gets_a_5xx(migrated: None, shape: str, version: str) ->
                 assert response.json()["error"]["code"] == -32700, where
             assert "-32603" not in response.text, where
             assert "the server log" not in response.text, where
+
+
+def test_a_large_body_is_checked_too() -> None:
+    # Past ANON_MAX_BODY the check runs in the threadpool.
+    body = json.dumps(LIST)[:-1] + ', "pad": "' + "x" * ANON_MAX_BODY + '", "n": 1e999}'
+    with mcp_client(create_app()) as client:
+        response = client.post("/mcp", content=body.encode(), headers=JSON)
+    assert (response.status_code, response.json()["error"]["code"]) == (400, -32700)
 
 
 def test_a_batch_is_refused() -> None:
@@ -667,6 +676,34 @@ def test_a_query_past_the_deadline_is_interrupted(monkeypatch: pytest.MonkeyPatc
         monkeypatch.setattr(plugin_routes.OpenConnections, "interrupt", interrupt)
         assert "too long" in error_text(call(client, "aa_query"))
         assert interrupted.is_set()
+
+
+def test_a_query_started_after_the_deadline_gives_its_slot_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing was running to interrupt at the deadline, so the next call has to do it."""
+    endless = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT max(n) FROM c"
+    timed_out = threading.Event()
+
+    async def late(ctx: Ctx, args: _Args) -> _Answer:
+        ctx.session.connection()
+        assert timed_out.wait(20)
+        ctx.session.execute(text(endless))
+        return _Answer(n=1)
+
+    monkeypatch.setattr(plugin_routes, "MAX_TOOL_CALLS", 1)
+    with mcp_client(create_app([_plugin(late=late, ok=_ok)])) as client:
+        monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.5)
+        assert "too long" in error_text(call(client, "aa_late"))
+        [stuck] = plugin_routes._inflight["aa tools"].values()
+        timed_out.set()
+        try:
+            # A call can come just before the query starts; a later one then frees the slot.
+            assert any(not call(client, "aa_ok").get("isError") for _ in range(20))
+        finally:
+            while not stuck.future.done():
+                stuck.connections.interrupt()
+                time.sleep(0.02)
 
 
 # Logging.
