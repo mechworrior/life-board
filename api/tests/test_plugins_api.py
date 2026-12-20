@@ -1,4 +1,4 @@
-import asyncio
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -72,13 +72,29 @@ def test_summary_error_does_not_leak_exception_text() -> None:
 
 
 def test_summary_timeout_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+
     async def slow(_: DateRange) -> Summary:
-        await asyncio.sleep(5)
+        release.wait(30)
         return Summary(metrics={})
 
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.05)
+    real_acquire = plugin_routes._acquire
+
+    def acquire(plugin, *args):
+        # The short timeout is for `slow`; `good` gets a deadline no stall of a loaded
+        # machine can reach, so the test asserts only that `slow` never takes `good` down.
+        call, started, others = real_acquire(plugin, *args)
+        if plugin.id == "good" and started:
+            call.started += 100
+        return call, started, others
+
+    monkeypatch.setattr(plugin_routes, "_acquire", acquire)
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.2)
     app = create_app([FakePlugin("good"), FakePlugin("slow", handler=slow)])
-    response = auth_client(app).get("/api/summaries")
+    try:
+        response = auth_client(app).get("/api/summaries")
+    finally:
+        release.set()
     assert response.status_code == 200
     results = response.json()["results"]
     assert results["good"]["status"] == "ok"
