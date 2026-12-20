@@ -114,6 +114,31 @@ def test_check_owned_describes_the_match(client: TestClient) -> None:
     ]
 
 
+def test_details_known_only_from_the_lookup_are_given(
+    client: TestClient, add: Callable[..., None]
+) -> None:
+    looked_up = {
+        "title": "Scanned",
+        "subtitle": "A subtitle",
+        "series": "Scans",
+        "series_index": "9",
+        "creators": [{"name": "Ann Author"}],
+    }
+    add("scan", -1, isbn13=UNKNOWN, lookup_metadata=looked_up)
+    facts = {
+        "status": "owned",
+        "series": "Scans",
+        "volume": "9",
+        "creators": ["Ann Author"],
+        "isbn13": UNKNOWN,
+        "lent_to": None,
+    }
+    [item] = call(client, "library_check_owned", {"title": "Scanned"})["structuredContent"]["items"]
+    assert item == {"id": "scan", "title": "Scanned", **facts}
+    [entry] = _entries(client, limit=1)["entries"]
+    assert (entry["title"], entry["detail"], entry["data"]) == ("Scanned", "A subtitle", facts)
+
+
 def test_check_owned_agrees_with_the_http_route(client: TestClient, make_ndl_client) -> None:
     app = create_app()
     app.dependency_overrides[get_ndl_client] = lambda: make_ndl_client()
@@ -127,8 +152,10 @@ def test_check_owned_agrees_with_the_http_route(client: TestClient, make_ndl_cli
 
 
 def test_check_owned_says_when_an_isbn_has_no_cached_lookup(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, add: Callable[..., None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    add("sold", status="gone", title="Sold", isbn13=UNKNOWN)  # not a copy that answers
+
     async def fetch(*_: Any) -> str:
         raise AssertionError("a tool must not use the network")
 
@@ -258,10 +285,19 @@ def test_entries_search_as_the_library_page_does(client: TestClient) -> None:
 def test_entries_range_is_inclusive(client: TestClient) -> None:
     window = {"start": "2026-01-01T11:57:00Z", "end": "2026-01-01T20:58:00+09:00"}
     assert _ids(_entries(client, **window)) == ["v24", "v23"]
+    assert _ids(_entries(client, start="2026-01-01T11:58:00Z")) == ["dune", "v24"]
+    assert _ids(_entries(client, end="2026-01-01T11:58:00Z")) == ["v24", "v23"]
 
 
 def test_entries_refuse_a_nul_in_the_search(client: TestClient) -> None:
     assert "NUL" in error_text(call(client, "get_entries", {"plugin": "library", "q": "du\0x"}))
+
+
+def test_entries_pages_neither_repeat_nor_skip(client: TestClient) -> None:
+    pages = [_entries(client, limit=1)]
+    while cursor := pages[-1]["next_cursor"]:
+        pages.append(_entries(client, limit=1, cursor=cursor))
+    assert [_ids(p) for p in pages] == [["dune"], ["v24"], ["v23"]]
 
 
 def test_entries_pages_are_stable_while_rows_change(
