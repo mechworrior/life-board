@@ -185,10 +185,24 @@ def _corrupt(path: Path) -> None:
     path.write_bytes(data)
 
 
+def _break_index(path: Path) -> None:
+    """Damage that every ordinary query survives: the index no longer agrees with its table."""
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("INSERT INTO books VALUES ('needle')")
+        db.execute("CREATE INDEX by_title ON books (title)")
+        db.commit()
+        db.execute("PRAGMA journal_mode=DELETE")
+    data = path.read_bytes()
+    assert data.count(b"needle") == 2
+    at = data.rindex(b"needle")
+    path.write_bytes(data[:at] + b"noodle" + data[at + 6 :])
+
+
+@pytest.mark.parametrize("damage", [_corrupt, _break_index])
 def test_a_damaged_database_is_never_uploaded(
-    store: Path, db: Path, caplog: pytest.LogCaptureFixture
+    store: Path, db: Path, caplog: pytest.LogCaptureFixture, damage: Callable[[Path], None]
 ) -> None:
-    _corrupt(db)
+    damage(db)
     assert backup.main(["backup"]) == 1
     assert _objects(store) == []
     assert "backup failed" in caplog.text
