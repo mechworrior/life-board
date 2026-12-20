@@ -378,3 +378,13 @@ def test_nul_in_a_query_is_422(client) -> None:
     ):
         r = client.get(f"/api/library/{path}", params={param: "ab\0cd"})
         assert r.status_code == 422, (path, param)
+
+
+def test_check_owned_honours_creator(client) -> None:
+    ours = _add(client, title="短編集", creators=[{"name": "山田, 浩子", "yomi": "ヤマダ ヒロコ"}])
+    _add(client, title="短編集", creators=[{"name": "別の人"}])
+    for creator in ("山田浩子", "やまだひろこ"):
+        for params in ({"creator": creator}, {"creator": creator, "title": "短編集"}):
+            body = _check(client, **params).json()
+            assert (body["verdict"], [i["id"] for i in body["items"]]) == ("owned", [ours])
+    assert _check(client, title="短編集", creator="知らない人").json()["verdict"] == "not_found"
