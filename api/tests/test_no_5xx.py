@@ -5,16 +5,24 @@ mounts included), anonymous and signed in, and sends each one a fixed corpus of 
 non-finite and overflowing numbers, deep nesting, lone surrogates, invalid UTF-8, empty and
 non-JSON bodies, a huge string, wrong top-level types, and the bodies earlier review rounds found.
 
+Those bodies are refused before most handlers run, so a second walk starts from a valid request
+built from the OpenAPI schema and puts one hostile value at a time into every body field and query
+parameter. New routes and fields are covered without adding anything here.
+
 This is the stopping rule for the anonymous-500 class: when a new 5xx is found, add its body (or
 its shape) to the corpus here, then fix it.
 """
 
 import json
 import re
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -26,6 +34,7 @@ from tests.fakes import raw_routes_plugin
 from tests.test_auth_routes import setup_token
 from tests.test_auth_sessions import _all_routes
 
+API_DIR = Path(__file__).resolve().parents[1]
 DEEP = 1000
 JSON = "application/json"
 
@@ -34,13 +43,17 @@ def _app() -> FastAPI:
     return create_app([*registry.PLUGINS, raw_routes_plugin()])
 
 
+def _fill_path(path: str, value: str = "11111111-2222-4333-8444-555555555555") -> str:
+    return re.sub(r"\{[^}]+\}", value, path)
+
+
 def _requests(app: FastAPI) -> list[tuple[str, str]]:
-    """(method, url) for every HTTP route, path parameters filled with a dummy value."""
+    """(method, url) for every HTTP route, path parameters filled with a UUID."""
     out = set()
     for kind, path, methods in _all_routes(app):
         if kind != "http":
             continue
-        url = re.sub(r"\{[^}]+\}", "x", path)
+        url = _fill_path(path)
         out |= {(method, url) for method in methods}
     return sorted(out)
 
@@ -202,3 +215,142 @@ def test_corpus_reaches_every_public_post_route() -> None:
         "/api/auth/logout",
         "/api/raw/echo",
     } <= urls
+
+
+KHAROSHTHI_ONE = "\U00010a40"  # isdigit() but not int()
+# Hostile values of the right JSON type (as raw text); VALUES are mostly the wrong type.
+TYPED_VALUES = VALUES | {
+    "null": "null",
+    "empty": '""',
+    "nul": '"\\u0000"',
+    "nul_inside": '"ab\\u0000cd"',
+    "quotes": json.dumps("\"'%_\\*()"),
+    "long": json.dumps("あ" * 5_000),
+    "year_1": '"0001-01-01T00:00:00+14:00"',
+    "year_9999": '"9999-12-31T23:59:59-14:00"',
+    "min_date": '"0001-01-01"',
+    "non_ascii_isbn13": json.dumps(KHAROSHTHI_ONE * 13),
+    "non_ascii_isbn10": json.dumps(KHAROSHTHI_ONE * 10),
+    "arabic_isbn13": json.dumps("٩٧٨٤٠٦٥٤١١١٠٠"),
+    "int64_max": str(2**63 - 1),
+    "int64_over": str(2**63),
+    "int64_under": str(-(2**63) - 1),
+    "negative": "-1",
+    "empty_array": "[]",
+    "empty_object": "{}",
+    "true": "true",
+}
+SAMPLES = {"date-time": "2026-01-01T12:00:00+09:00", "date": "2026-01-01"}
+
+
+class _Raw(str):
+    """JSON text to insert as is."""
+
+
+def _to_json(value: Any) -> str:
+    if isinstance(value, _Raw):
+        return str(value)
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{json.dumps(k)}:{_to_json(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(map(_to_json, value)) + "]"
+    return json.dumps(value)
+
+
+class _Schema:
+    """Valid values for an OpenAPI schema, and the same with one part replaced."""
+
+    def __init__(self, spec: dict[str, Any]) -> None:
+        self.spec = spec
+
+    def resolve(self, schema: dict[str, Any]) -> dict[str, Any]:
+        if "$ref" in schema:
+            return self.spec["components"]["schemas"][schema["$ref"].rsplit("/", 1)[-1]]
+        if "anyOf" in schema:
+            return self.resolve(schema["anyOf"][0])
+        return schema
+
+    def sample(self, schema: dict[str, Any]) -> Any:
+        """A valid value with only the required properties."""
+        schema = self.resolve(schema)
+        if "enum" in schema:
+            return schema["enum"][0]
+        if schema.get("type") == "object":
+            required = schema.get("required", [])
+            return {k: self.sample(schema["properties"][k]) for k in required}
+        if schema.get("type") == "array":
+            return [self.sample(schema["items"])]
+        if schema.get("type") in ("integer", "number"):
+            return 1
+        if schema.get("type") == "boolean":
+            return True
+        return SAMPLES.get(schema.get("format", ""), "x")
+
+    def hostile(self, schema: dict[str, Any], path: str = "") -> Iterator[tuple[str, Any]]:
+        """(name, value) with every hostile value at every place in the schema, one at a time."""
+        for name, raw in TYPED_VALUES.items():
+            yield f"{path}:{name}", _Raw(raw)
+        schema = self.resolve(schema)
+        if schema.get("type") == "array":
+            for name, value in self.hostile(schema["items"], f"{path}[]"):
+                yield name, [value]
+        for key, prop in schema.get("properties", {}).items():
+            for name, value in self.hostile(prop, f"{path}.{key}"):
+                yield name, self.sample(schema) | {key: value}
+
+
+def _field_requests(app: FastAPI) -> Iterator[tuple[str, str, str, str | None, dict[str, str]]]:
+    """(name, method, url, body, query) for every documented route: the valid request, then one
+    hostile value at a time. PUTs come first, so GETs also read back what was accepted."""
+    spec = app.openapi()
+    schemas = _Schema(spec)
+    operations = [
+        (method.upper(), path, op)
+        for path, methods in spec["paths"].items()
+        for method, op in methods.items()
+    ]
+    for method, path, op in sorted(operations, key=lambda o: o[0] == "GET"):
+        params = [p for p in op.get("parameters", []) if p["in"] == "query"]
+        query = {p["name"]: str(schemas.sample(p["schema"])) for p in params if p["required"]}
+        body = op.get("requestBody", {}).get("content", {}).get(JSON, {}).get("schema")
+        bodies = [("valid", schemas.sample(body)), *schemas.hostile(body)] if body else []
+        for name, value in bodies or [("valid", None)]:
+            # A new id each time: an upsert ignores a second write with the same updated_at.
+            url = _fill_path(path, str(uuid.uuid4()))
+            yield name, method, url, None if value is None else _to_json(value), query
+        for param in params:
+            for name, raw in TYPED_VALUES.items():
+                try:
+                    text = json.loads(raw) if raw.startswith('"') else raw
+                    text.encode()
+                except UnicodeEncodeError:
+                    continue  # a lone surrogate has no URL form
+                hostile = query | {param["name"]: text}
+                yield f"?{param['name']}:{name}", method, _fill_path(path), None, hostile
+
+
+def test_no_hostile_field_or_query_gets_a_5xx() -> None:
+    # Migrated, not create_tables(): virtual tables (FTS5) exist only in the migrations.
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    app = create_app()
+    cookie = session_cookie()
+    failures: list[tuple[str, str, int]] = []
+    accepted: set[tuple[str, str]] = set()
+    with TestClient(app, base_url=BASE_URL, raise_server_exceptions=False) as client:
+        for name, method, url, body, query in _field_requests(app):
+            client.cookies.clear()
+            client.cookies.set(SESSION_COOKIE, cookie)
+            headers = {CSRF_HEADER: "1", "Content-Type": JSON}
+            response = client.request(method, url, content=body, params=query, headers=headers)
+            route = re.sub(r"[0-9a-f-]{36}", "{id}", url)
+            if response.status_code >= 500:
+                failures.append((f"{method} {route}", name, response.status_code))
+            elif response.status_code == 200:
+                accepted.add((f"{method} {route}", name))
+            if response.status_code == 401 or url == "/api/auth/logout":
+                cookie = session_cookie()
+    assert not failures, "\n".join(map(str, failures))
+    # The walk is only worth something if the handlers run and write.
+    for route in ("PUT /api/library/items/{id}", "PUT /api/library/collections/{id}"):
+        assert (route, "valid") in accepted
+    assert ("PUT /api/library/items/{id}", ".creators[].name:nul_inside") in accepted

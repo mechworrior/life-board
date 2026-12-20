@@ -5,10 +5,11 @@ import re
 from sqlalchemy import MetaData
 
 from lifeboard.core.plugin import ServerPlugin
-from lifeboard.plugins import dummy
+from lifeboard.plugins import dummy, library
 
 PLUGINS: list[ServerPlugin] = [
     dummy.plugin,
+    library.plugin,
 ]
 
 _SLUG = re.compile(r"^[a-z][a-z0-9]*$")

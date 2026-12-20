@@ -1,0 +1,434 @@
+"""Ownership matching and series gap detection."""
+
+import re
+import unicodedata
+from typing import Literal, NamedTuple, cast
+
+from pydantic import BaseModel
+from sqlmodel import Session, col, select
+
+from lifeboard.core.plugin import Ctx
+from lifeboard.plugins.library.models import (
+    BookFields,
+    LibraryItem,
+    LibraryItemOut,
+    LibraryLookupCache,
+    effective,
+    to_out,
+)
+from lifeboard.plugins.library.ndl import parse_opensearch
+from lifeboard.plugins.library.normalize import (
+    normalize_isbn,
+    normalize_name,
+    normalize_text,
+    normalize_yomi,
+    parse_volume,
+)
+
+Verdict = Literal["owned", "different_edition", "lent", "wishlist", "not_found"]
+
+_AFTER_VOLUME = r"(?=$|[ (\[「『【]|:(?!\d))"
+# A number in a title is a volume only when marked (第3巻, 3巻, (3), vol.3, #3), after a space,
+# or glued to a non-Latin name (進撃の巨人3, but not 1Q84), and only as a whole digit run.
+_TITLE_VOLUME = re.compile(
+    r"(?: ?\( ?第?(\d{1,4})巻? ?\)"
+    r"| ?第 ?(\d{1,4}) ?巻?"
+    r"| ?(?<!\d)(\d{1,4}) ?巻"
+    r"| ?(?:(?<![a-z])vol(?:ume)?\.? ?|\#)(\d{1,4}) ?巻?"
+    r"| (\d{1,4})"
+    r"|(?P<glued>(?<![\da-z .])\d{1,4}))"
+    rf"{_AFTER_VOLUME}"
+)
+# 上, 中, 下 and BOOK 1 are volumes under the same conditions.
+_WORD_VOLUME = re.compile(
+    r"(?: ?\( ?([上中下])巻? ?\)| ([上中下])巻?| ?([上中下])巻| ?(?<![a-z])(book ?\d{1,4}))"
+    rf"{_AFTER_VOLUME}"
+)
+# What may follow the volume in a typed title. Only publishers' labels in brackets, and editions
+# that number their volumes like the regular one (a 完全版 or manga 文庫 has other contents).
+_EDITION_NOTE = re.compile(
+    r" ?(?:[(\[【](?![上中下] )[^()\[\]【】\d巻]*"
+    r"(?:コミックス?|comics|(?<!漫画)(?<!コミック)文庫|新書|ノベルス|ブックス)(?: ?digital)?[)\]】]"
+    r"|[(\[【]?(?:(?:初回|数量|期間)?限定|特装|通常|特別)版[)\]】]?)$"
+)
+_VOLUME_MARK = re.compile(r"^(?:vol(?:ume)?\.?|#)\s*")
+_DIGIT_GAP = re.compile(r"(?<=\d)[\s・·‧]+(?=\d)")
+
+# A volume: its number, or the normalized index when it isn't only a number ("上").
+Volume = int | str
+
+
+class CheckOwnedResult(BaseModel):
+    verdict: Verdict
+    matches: list[str]
+
+
+class SeriesStatus(BaseModel):
+    series: str
+    owned_volumes: list[int]
+    gaps: list[int]
+    highest: int | None
+    other_volumes: list[str]
+
+
+class CheckOwnedArgs(BaseModel):
+    isbn: str | None = None
+    title: str | None = None
+    creator: str | None = None
+    series: str | None = None
+    volume: int | str | None = None
+
+
+class SeriesStatusArgs(BaseModel):
+    series: str
+
+
+def _series(item: LibraryItem) -> str | None:
+    return effective(item, "series")
+
+
+def _series_index(item: LibraryItem) -> str | None:
+    return effective(item, "series_index")
+
+
+def _status_verdict(matches: list[LibraryItem]) -> CheckOwnedResult:
+    ordered = sorted(matches, key=lambda i: ("owned", "lent", "wishlist").index(i.status))
+    verdict = cast(Verdict, ordered[0].status)
+    return CheckOwnedResult(verdict=verdict, matches=[i.id for i in ordered])
+
+
+def _volume(raw: int | str | None) -> Volume | None:
+    """A given volume or series index as a comparable value; None when blank."""
+    text = unicodedata.normalize("NFKC", str(raw if raw is not None else "")).casefold().strip()
+    number = parse_volume(_VOLUME_MARK.sub("", text))
+    if number is not None:
+        return number
+    return normalize_text(re.sub(r"^\(?([上中下])巻?\)?$", r"\1", text)) or None
+
+
+class _TitleVolume(NamedTuple):
+    name: str
+    volume: Volume
+    glued: bool = False
+
+
+def _clean(title: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", title).casefold().split())
+
+
+def _title_volumes(title: str, *, at_end: bool = False) -> list[_TitleVolume]:
+    """Every (name, volume) a title can be read as, or only those that end it."""
+    text = _clean(title)
+    found = []
+    for pattern in (_TITLE_VOLUME, _WORD_VOLUME):
+        for m in pattern.finditer(text):
+            volume = _volume(next(g for g in m.groups() if g))
+            # A str from _TITLE_VOLUME is a number past MAX_VOLUME: a year, not a volume.
+            if volume is None or isinstance(volume, str) == (pattern is _TITLE_VOLUME):
+                continue
+            if not at_end or m.end() == len(text):
+                glued = m.groupdict().get("glued") is not None
+                found.append(_TitleVolume(text[: m.start()], volume, glued))
+    return found
+
+
+def _without_edition_notes(title: str) -> list[str]:
+    """The title with its last one, two and three edition notes dropped."""
+    shorter = [_clean(title)]
+    while len(shorter) <= 3 and (cut := _EDITION_NOTE.sub("", shorter[-1])) != shorter[-1]:
+        shorter.append(cut)
+    return [t for t in shorter[1:] if _key(t)]
+
+
+def _key(s: str) -> str:
+    """normalize_text that keeps digit runs apart, so "X2 3" is not "X23"."""
+    return normalize_text(_DIGIT_GAP.sub("\0", unicodedata.normalize("NFKC", s)))
+
+
+def _yomi_key(s: str) -> str:
+    return normalize_yomi(_DIGIT_GAP.sub("\0", unicodedata.normalize("NFKC", s)))
+
+
+class _Names:
+    """What an item can be called, and which volume it is."""
+
+    def __init__(self, item: LibraryItem) -> None:
+        meta = item.lookup_metadata or {}
+        self.item = item
+        self.series = _series(item)
+        self.volume = _volume(_series_index(item))
+        titles = [t for t in (item.title, meta.get("title")) if t]
+        yomi = item.title_yomi or meta.get("title_yomi")
+        # Volumes written in the title count unless the item's own index says otherwise.
+        self._read = [
+            (key(v.name), v.volume)
+            for texts, key in ((titles, _key), ([yomi] if yomi else [], _yomi_key))
+            for text in texts
+            for v in _title_volumes(text)
+            if type(v.volume) is not type(self.volume) or v.volume == self.volume
+        ]
+        self._names = {_key(t) for t in (*titles, self.series) if t}
+        self._names |= {name for name, _ in self._read}
+        if yomi:
+            self._names.add(_yomi_key(yomi))
+        self._names.discard("")
+
+    def is_named(self, name: str) -> bool:
+        return _key(name) in self._names or _yomi_key(name) in self._names
+
+    def is_volume(self, name: str | None, volume: Volume) -> bool:
+        """Is this that volume of something called exactly name (or of anything, if None)?"""
+        if self.volume == volume and (name is None or self.is_named(name)):
+            return True
+        keys = None if name is None else (_key(name), _yomi_key(name))
+        return any(v == volume and (keys is None or n in keys) for n, v in self._read)
+
+    def in_series(self, series: str) -> bool:
+        """False only when the item is known to belong to another series."""
+        return not self.series or self.is_named(series)
+
+
+def _text_fields(item: LibraryItem) -> list[str]:
+    meta = item.lookup_metadata or {}
+    values = [item.title, item.subtitle, _series(item), meta.get("title"), meta.get("subtitle")]
+    return [_key(v) for v in values if v]
+
+
+def _contains(field: str, wanted: str) -> bool:
+    """Substring match that never cuts a digit run. A title ending in a number may be a volume
+    of something with a longer name, so it has to start the field."""
+    if not wanted:
+        return False
+    if wanted[-1].isdigit():
+        return re.match(re.escape(wanted) + r"(?!\d)", field) is not None
+    if wanted[0].isdigit():
+        return re.search(r"(?<!\d)" + re.escape(wanted), field) is not None
+    return wanted in field
+
+
+def _matches_title(item: LibraryItem, title: str) -> bool:
+    if any(_contains(f, _key(title)) for f in _text_fields(item)):
+        return True
+    yomi = item.title_yomi or (item.lookup_metadata or {}).get("title_yomi")
+    return bool(yomi) and _contains(_yomi_key(yomi), _yomi_key(title))
+
+
+def _creator_entries(item: LibraryItem) -> list[dict]:
+    return item.creators or (item.lookup_metadata or {}).get("creators") or []
+
+
+def _matches_creator(item: LibraryItem, creator: str) -> bool:
+    nc, ny = normalize_name(creator), normalize_yomi(creator)
+    for c in _creator_entries(item):
+        if nc in normalize_name(c.get("name") or ""):
+            return True
+        if c.get("yomi") and ny in normalize_yomi(c["yomi"]):
+            return True
+    return False
+
+
+def _find(
+    named: list[_Names], title: str | None, series: str | None, vol: Volume | None
+) -> tuple[list[LibraryItem], bool]:
+    """Items that are the title, series and volume asked for; and whether a volume was given."""
+    in_title = []
+    for read in _title_volumes(title or "", at_end=True):
+        if not _key(read.name):  # title "第3巻": the series says of what
+            if series:
+                in_title.append(read._replace(name=series))
+        # 進撃の巨人3 is a volume only of a series we know.
+        elif not read.glued or any(n.is_named(read.name) for n in named):
+            in_title.append(read)
+
+    if vol is not None:
+        names = [n for n in (series, title) if n] or [None]
+        names += [r.name for r in in_title if r.volume == vol]
+        found = [n.item for n in named if any(n.is_volume(name, vol) for name in names)]
+    elif title and in_title:
+        found = [n.item for n in named if any(n.is_volume(r.name, r.volume) for r in in_title)]
+        # The whole title may itself be a name that ends in a number (エリア 88).
+        found = found or [n.item for n in named if n.is_named(title)]
+    elif title:
+        found = [n.item for n in named if _matches_title(n.item, title)]
+    else:
+        found = [n.item for n in named if not series or n.is_named(series)]
+    if series:
+        in_series = {n.item.id for n in named if n.in_series(series)}
+        found = [i for i in found if i.id in in_series]
+    return found, vol is not None or bool(in_title)
+
+
+def _edition_verdict(found: list[LibraryItem]) -> CheckOwnedResult:
+    """The verdict when found is the book asked for by ISBN, under another ISBN."""
+    if any(i.status != "wishlist" for i in found):
+        return CheckOwnedResult(verdict="different_edition", matches=[i.id for i in found])
+    return _status_verdict(found)
+
+
+_NOT_FOUND = CheckOwnedResult(verdict="not_found", matches=[])
+
+
+def _live(items: list[LibraryItem]) -> list[LibraryItem]:
+    return [i for i in items if i.deleted_at is None and i.status in ("owned", "lent", "wishlist")]
+
+
+def check_owned(
+    items: list[LibraryItem],
+    *,
+    isbn: str | None = None,
+    title: str | None = None,
+    creator: str | None = None,
+    series: str | None = None,
+    volume: int | str | None = None,
+) -> CheckOwnedResult:
+    """Decide whether a book is already owned, lent, wanted or unknown."""
+    live = _live(items)
+    title = title if title and normalize_text(title) else None
+    creator = creator if creator and normalize_name(creator) else None
+    series = series if series and normalize_text(series) else None
+    vol = _volume(volume)
+    isbn13 = normalize_isbn(isbn) if isbn else None
+
+    if isbn13:
+        found = [i for i in live if i.isbn13 and normalize_isbn(i.isbn13) == isbn13]
+        if found:
+            return _status_verdict(found)
+    # An author never identifies an ISBN.
+    if not (title or series or vol is not None or (creator and not isbn13)):
+        return _NOT_FOUND
+
+    named = [_Names(i) for i in live if not creator or _matches_creator(i, creator)]
+    for asked in [title, *_without_edition_notes(title or "")]:
+        found, by_volume = _find(named, asked, series, vol)
+        if found:
+            return _edition_verdict(found) if isbn13 and by_volume else _status_verdict(found)
+    return _NOT_FOUND
+
+
+def _same_book(item: LibraryItem, fields: BookFields) -> bool:
+    """Is this the book of a record without a volume? Unlike a typed title, the record's has to
+    be the item's title exactly, and what both know of subtitle and creators has to agree."""
+    meta = item.lookup_metadata or {}
+    titles = {_key(t) for t in (item.title, meta.get("title")) if t}
+    subtitle = effective(item, "subtitle")
+    creators = [c.name for c in fields.creators if normalize_name(c.name)]
+    return (
+        _key(fields.title or "") in titles
+        and not _series_index(item)
+        and (not subtitle or not fields.subtitle or _key(subtitle) == _key(fields.subtitle))
+        and (
+            not creators
+            or not _creator_entries(item)
+            or any(_matches_creator(item, name) for name in creators)
+        )
+    )
+
+
+def series_status(items: list[LibraryItem], series: str) -> SeriesStatus:
+    """Which volumes of a series are held, which are missing below the highest."""
+    ns = normalize_text(series)
+    volumes: set[int] = set()
+    other: set[str] = set()
+    for item in items:
+        s = _series(item)
+        if item.deleted_at is not None or item.status not in ("owned", "lent"):
+            continue
+        if not s or normalize_text(s) != ns:
+            continue
+        idx = _series_index(item)
+        if not idx:
+            continue
+        vol = parse_volume(idx)
+        if vol is None:
+            other.add(idx)
+        else:
+            volumes.add(vol)
+    owned = sorted(volumes)
+    highest = owned[-1] if owned else None
+    gaps = [n for n in range(1, (highest or 0) + 1) if n not in volumes]
+    return SeriesStatus(
+        series=series,
+        owned_volumes=owned,
+        gaps=gaps,
+        highest=highest,
+        other_volumes=sorted(other),
+    )
+
+
+def _live_items(session: Session) -> list[LibraryItem]:
+    return list(session.exec(select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None))))
+
+
+def check_owned_for_session(
+    session: Session,
+    *,
+    isbn: str | None = None,
+    title: str | None = None,
+    creator: str | None = None,
+    series: str | None = None,
+    volume: int | str | None = None,
+) -> CheckOwnedResult:
+    """check_owned over the live items, taking series and volume from a cached lookup."""
+    isbn13 = normalize_isbn(isbn) if isbn else None
+    record = None
+    if isbn13 and series is None and volume is None:
+        cached = session.get(LibraryLookupCache, isbn13)
+        record = (
+            parse_opensearch(cached.raw, isbn13) if cached and cached.status == "found" else None
+        )
+        if record:
+            series, volume = record.fields.series, record.fields.series_index
+    items = _live_items(session)
+    result = check_owned(
+        items,
+        isbn=isbn,
+        title=title,
+        creator=creator,
+        series=series,
+        volume=volume,
+    )
+    if result.verdict == "not_found" and record and not record.fields.series_index:
+        found = [i for i in _live(items) if _same_book(i, record.fields)]
+        if creator and normalize_name(creator):
+            found = [i for i in found if _matches_creator(i, creator)]
+        if found:
+            return _edition_verdict(found)
+    return result
+
+
+class CheckOwnedResponse(BaseModel):
+    verdict: Verdict
+    items: list[LibraryItemOut]
+    # The ISBN could not be looked up just now, so another edition may have been missed.
+    lookup_unavailable: bool = False
+
+
+def check_owned_response(session: Session, **kwargs) -> CheckOwnedResponse:
+    """check_owned_for_session with the matches loaded as items."""
+    result = check_owned_for_session(session, **kwargs)
+    items = [row for i in result.matches if (row := session.get(LibraryItem, i)) is not None]
+    return CheckOwnedResponse(verdict=result.verdict, items=[to_out(i) for i in items])
+
+
+async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
+    """MCP tool: is this book already in the library?"""
+    if args.isbn and args.isbn.strip() and normalize_isbn(args.isbn) is None:
+        raise ValueError("invalid ISBN")  # as the HTTP route's 422, not "not_found"
+    return check_owned_for_session(
+        ctx.session,
+        isbn=args.isbn,
+        title=args.title,
+        creator=args.creator,
+        series=args.series,
+        volume=args.volume,
+    )
+
+
+def series_status_for_session(session: Session, series: str) -> SeriesStatus:
+    """series_status over the live items."""
+    return series_status(_live_items(session), series)
+
+
+async def series_status_tool(ctx: Ctx, args: SeriesStatusArgs) -> SeriesStatus:
+    """MCP tool: which volumes of a series are owned and which are missing?"""
+    return series_status_for_session(ctx.session, args.series)

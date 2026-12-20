@@ -1,0 +1,52 @@
+"""Library plugin: books I own, lend and want, with NDL lookups."""
+
+from sqlmodel import SQLModel
+
+from lifeboard.core.plugin import Ctx, DateRange, McpTool, Summary
+from lifeboard.plugins.library.matching import (
+    CheckOwnedArgs,
+    SeriesStatusArgs,
+    check_owned_tool,
+    series_status_tool,
+)
+from lifeboard.plugins.library.models import (
+    LibraryCollection,
+    LibraryItem,
+    LibraryItemCollection,
+    LibraryLookupCache,
+)
+from lifeboard.plugins.library.routes import router
+from lifeboard.plugins.library.summary import summary as build_summary
+
+
+class LibraryPlugin:
+    id = "library"
+    name = "Library"
+    description = "Books I own, lend and want, with NDL lookups."
+    router = router
+    tables: list[type[SQLModel]] = [
+        LibraryItem,
+        LibraryCollection,
+        LibraryItemCollection,
+        LibraryLookupCache,
+    ]
+    tools: list[McpTool] = [
+        McpTool(
+            name="library.check_owned",
+            description="Check whether a book is already owned, lent or on the wishlist.",
+            input_model=CheckOwnedArgs,
+            handler=check_owned_tool,
+        ),
+        McpTool(
+            name="library.series_status",
+            description="List owned volumes of a series and the gaps below the highest.",
+            input_model=SeriesStatusArgs,
+            handler=series_status_tool,
+        ),
+    ]
+
+    async def summary(self, ctx: Ctx, range: DateRange) -> Summary:
+        return await build_summary(ctx, range)
+
+
+plugin = LibraryPlugin()

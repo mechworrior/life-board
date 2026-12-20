@@ -8,6 +8,16 @@ export type PluginInfo = components["schemas"]["PluginInfo"];
 export type Summaries = components["schemas"]["Summaries"];
 export type SummaryOk = components["schemas"]["SummaryOk"];
 export type SummaryError = components["schemas"]["SummaryError"];
+export type SeriesStatus = components["schemas"]["SeriesStatus"];
+export type CheckOwnedResponse = components["schemas"]["CheckOwnedResponse"];
+export type LookupResult = components["schemas"]["LookupResult"];
+export type LibraryCollectionList =
+  components["schemas"]["LibraryCollectionList"];
+export type LibraryCollectionOut =
+  components["schemas"]["LibraryCollectionOut"];
+export type LibraryItemList = components["schemas"]["LibraryItemList"];
+export type LibraryItemIn = components["schemas"]["LibraryItemIn"];
+export type LibraryItemOut = components["schemas"]["LibraryItemOut"];
 export type Me = components["schemas"]["Me"];
 export type CreationOptions =
   components["schemas"]["PublicKeyCredentialCreationOptionsJSON"];
