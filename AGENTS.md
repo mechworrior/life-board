@@ -81,7 +81,7 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 6. `make api-client` and commit the result.
 7. Tables: list each model in the plugin class `tables`, then `make migration m="<id> tables"`; write virtual (FTS5) tables and drops by hand.
 <!-- failure: autogenerate dropped FTS tables and their shadow tables (commits cf6389c, 5745d5f) -->
-8. With a new migration, after reviewing it: set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision, then `make release-migrations`.
+8. With a new migration, after reviewing it: set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision, then `make release-migrations`. If you change it after that and its line is not on main yet, delete the line and run the target again.
 <!-- failure: without the bump the app refuses to start and the migration and architecture tests fail; released.txt must list every migration -->
 9. Run `make check`. It passes only once the regenerated `web/api-client` is committed (`make api-client-check`
    diffs git). An uncommitted `web/pnpm-lock.yaml` is caught by CI's frozen install, not by `make check`.
@@ -94,7 +94,10 @@ Details: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`. Library 
 <!-- failure: PR #1 review rounds 3-5 chased hostile-plugin "blockers" -->
 - Released migrations are immutable. Fix with a new revision; `api/migrations/released.txt` lists every migration and CI allows only added lines (ADR 0008).
 <!-- failure: in-place edits to released migration 70171a5ce8cc broke dev databases (commit 4ad436e) -->
-- Never leave two Alembic heads on main. CI's `migrations` job merges main and fails on two; re-point the later branch's migration onto main's head.
+- Never leave two Alembic heads on main. CI's `migrations` job merges main and fails on two. To join them on the later branch:
+  - If that branch's migration ran on any database you keep: `uv run alembic merge heads -m "<why>"` in `api/`. Re-pointing would silently skip main's migration on that database.
+  - Otherwise: point its `down_revision` at main's head, delete its own line from `released.txt`, and recreate dev databases that ran it.
+  - Either way, then bump `SCHEMA_HEAD` and run `make release-migrations`.
 <!-- failure: M2/M3 both branched off 25fe0203a888 (repo audit, live hazard) -->
 - Ask Tony before adding a dependency beyond the stack, changing the plugin contract, or touching secrets, auth or hosting.
 <!-- source: Tony's standing rule (docs/ROADMAP.md escalation) -->

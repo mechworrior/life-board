@@ -75,7 +75,7 @@ jobs:
           heads="$(cd api && uv run alembic heads)"
           echo "$heads"
           if [ "$(echo "$heads" | grep -c .)" -gt 1 ]; then
-            echo "::error::more than one Alembic head after merging origin/main; see Migrations in AGENTS.md"
+            echo "::error::more than one Alembic head after merging origin/main; see Alembic heads in AGENTS.md"
             exit 1
           fi
 

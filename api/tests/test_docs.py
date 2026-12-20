@@ -200,7 +200,7 @@ def _looks_like_path(token: str, bases: list[Path]) -> bool:
 
 
 def _clean(raw: str) -> str:
-    return re.sub(r"#.*$|:\d+$", "", raw)
+    return re.sub(r"#.*$|::.*$|:\d+(-\d+)?$", "", raw)
 
 
 def _paths(doc: str) -> set[str]:
@@ -281,7 +281,7 @@ def test_named_paths_exist(doc: str) -> None:
     bases = _bases(doc)
     allowed = SNAPSHOT_ALLOW.get(doc, set())
     missing = [p for p in sorted(_paths(doc) - allowed) if not _resolves(bases, p)]
-    assert not missing, f"{doc} names paths that do not exist: {missing}"
+    assert not missing, f"{doc} names paths that are missing or not git-added: {missing}"
 
 
 @pytest.mark.parametrize("doc", DOCS)
@@ -485,3 +485,10 @@ def test_tracked_but_missing_file_does_not_count_as_existing() -> None:
         assert not _exists(ROOT, "docs/moved-away-probe.md")
     finally:
         TRACKED_SET.discard("docs/moved-away-probe.md")
+
+
+@pytest.mark.parametrize(
+    "ref", ["x/nope.py::test_a", "x/nope.py:10-20", "x/nope.py:10", "x/nope.py#L1"]
+)
+def test_a_reference_into_a_file_is_checked_as_the_file(ref: str) -> None:
+    assert _clean(ref) == "x/nope.py"

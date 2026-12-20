@@ -186,7 +186,7 @@ Safe to run in parallel:
 - Merge in dependency order. The later branch rebases.
 
 **After a rebase**
-- **Alembic:** rebase the migration onto the new head, or run `alembic merge`. Never leave two heads on `main`.
+- **Alembic:** never leave two heads on `main`. AGENTS.md (Safety) says when to run `alembic merge` and when to re-point the migration.
 - **API client:** regenerate it (`make api-client`). Never hand-merge it.
 
 **Contract changes**

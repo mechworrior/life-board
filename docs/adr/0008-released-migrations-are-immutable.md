@@ -14,6 +14,7 @@
 - A revision that has shipped (merged to `main`, or applied to anyone's database) is never edited. A fix is a new revision, idempotent where an earlier state may or may not have the change.
 - `api/migrations/released.txt` lists a hash per released revision; the architecture test fails when a listed file changes.
 - `released.txt` must list every migration file (a test fails otherwise). CI rejects changed or removed rows compared with `origin/main`; rows may only be added.
+- Two heads: use `alembic merge heads` if the branch's migration ran on any database that is kept. Re-pointing its `down_revision` there skips the other branch's migration without an error, so re-point only a migration no kept database has seen.
 - The PR that adds a migration runs `make release-migrations` and commits the new line in the same PR.
 - `.github/CODEOWNERS` names the owner for `api/migrations/released.txt`; this is advisory (no branch protection on this plan), the real gate is CI and Tony's merge (decided by Tony, 2026-11-07).
 
