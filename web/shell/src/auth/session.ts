@@ -8,18 +8,41 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { forgetAll, remember, remembered } from "@/offline/remembered";
 import { usePasskey } from "./passkey";
+
+// offline: the server did not answer; this is the session as last seen on this device.
+export type Session = Me & { offline?: true };
+
+const ME = "me";
+// With a remembered session, how long to wait for the server before opening without it.
+const OPEN_OFFLINE_MS = 5_000;
 
 export const meQueryOptions = queryOptions({
   queryKey: ["auth", "me"],
   // Explicit: fetchQuery (the route guard) would default to no retries.
   // A 401 resolves to null, so only real failures (5xx, network) retry.
   retry: 3,
-  queryFn: async (): Promise<Me | null> => {
-    const { data, response } = await api.GET("/api/auth/me");
-    if (response.status === 401) return null;
-    if (!data) throw new Error(`session check failed (${response.status})`);
-    return data;
+  networkMode: "always", // offline: open with the remembered session, don't wait
+  queryFn: async (): Promise<Session | null> => {
+    const last = remembered<Me>(ME);
+    const known =
+      last && Date.parse(last.expiresAt) > Date.now() ? last : undefined;
+    try {
+      const { data, response } = await api.GET("/api/auth/me", {
+        signal: known && AbortSignal.timeout(OPEN_OFFLINE_MS),
+      });
+      if (response.status === 401) {
+        forgetAll();
+        return null;
+      }
+      if (!data) throw new Error(`session check failed (${response.status})`);
+      remember(ME, data);
+      return data;
+    } catch (error) {
+      if (known) return { ...known, offline: true };
+      throw error;
+    }
   },
 });
 
@@ -39,6 +62,7 @@ export function watchSession(queryClient: QueryClient) {
 }
 
 function signedIn(queryClient: QueryClient, me: Me) {
+  remember(ME, me);
   queryClient.setQueryData(meQueryOptions.queryKey, me);
 }
 
@@ -48,6 +72,7 @@ function signedIn(queryClient: QueryClient, me: Me) {
 // re-render, which rebuilds the removed queries (disabled until sign-in, and
 // fetched fresh then). Watchers of a cleared me keep stale data forever.
 export function endSession(queryClient: QueryClient) {
+  forgetAll(); // first: a query rebuilt below starts from what is remembered
   queryClient.setQueryData(meQueryOptions.queryKey, null);
   queryClient.removeQueries({
     predicate: (q) => q.queryKey[0] !== meQueryOptions.queryKey[0],

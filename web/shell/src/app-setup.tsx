@@ -7,8 +7,10 @@ import {
 import { type PasskeyClient, PasskeyProvider } from "./auth/passkey";
 import { watchSession } from "./auth/session";
 import { installUnauthorizedHandler } from "./auth/unauthorized";
+import { startSync } from "./offline/sync";
 import type { WebPlugin } from "./plugin";
 import { PluginsProvider } from "./plugins-context";
+import { plugins as registry } from "./registry";
 import { routeTree } from "./routeTree.gen";
 
 const createAppRouter = (queryClient: QueryClient, history?: RouterHistory) =>
@@ -24,14 +26,18 @@ declare module "@tanstack/react-router" {
 export function setupApp({
   queryClient = new QueryClient(),
   history,
+  plugins = registry,
 }: {
   queryClient?: QueryClient;
   history?: RouterHistory;
+  plugins?: WebPlugin[];
 } = {}) {
   const router = createAppRouter(queryClient, history);
   const stopUnauthorized = installUnauthorizedHandler(router, queryClient);
   const stopWatching = watchSession(queryClient);
+  const stopSync = startSync(queryClient, plugins);
   const cleanup = () => {
+    stopSync();
     stopUnauthorized();
     stopWatching();
   };

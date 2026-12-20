@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { useOffline } from "@/offline/hooks";
 
 export function OfflineNotice({
   what,
@@ -7,6 +8,7 @@ export function OfflineNotice({
   what: string;
   onRetry: () => void;
 }) {
+  if (useOffline()) return null; // the layout's one OfflineBanner says it
   return (
     <div
       role="status"
@@ -17,6 +19,15 @@ export function OfflineNotice({
         Retry
       </Button>
     </div>
+  );
+}
+
+export function OfflineBanner() {
+  if (!useOffline()) return null;
+  return (
+    <p role="status" className="text-xs text-foreground/60">
+      Offline &mdash; showing what this device last loaded
+    </p>
   );
 }
 

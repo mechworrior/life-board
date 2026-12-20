@@ -4,6 +4,7 @@ import { LoadError } from "@/components/offline-notice";
 import { PluginErrorBoundary } from "@/components/plugin-error-boundary";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
+import { useOffline } from "@/offline/hooks";
 import { usePlugins, useVisiblePlugins } from "@/plugins-context";
 
 export function AppsList() {
@@ -34,6 +35,7 @@ export function AppsList() {
 }
 
 export function AppPage({ id }: { id: string }) {
+  const offline = useOffline();
   const isDesktop = useIsDesktop();
   const { plugins, isLoading, isError, refetch } = usePlugins();
   if (isLoading) return <p className="text-sm">Loading...</p>;
@@ -47,6 +49,11 @@ export function AppPage({ id }: { id: string }) {
       : plugin.web.Page;
   return (
     <PluginErrorBoundary lazy key={id} message="This app failed to load">
+      {offline && !plugin.web.offlineWrites && (
+        <p className="text-xs text-foreground/60">
+          Changes here need a connection.
+        </p>
+      )}
       <Suspense fallback={<p className="text-sm">Loading...</p>}>
         <Page />
       </Suspense>

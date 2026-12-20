@@ -19,5 +19,5 @@ export default {
       worksOffline: true,
     },
   ],
-  offlineWrites: true,
+  offlineWrites: false, // the ping form only pretends to send
 };

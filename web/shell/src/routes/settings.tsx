@@ -1,33 +1,49 @@
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  clearOfflineData,
+  listQueue,
+  withSyncLock,
+} from "@lifeboard/api-client";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
 import { endSession, logout } from "@/auth/session";
 import { Button } from "@/components/ui/button";
+
+const confirmLoss = (n: number) =>
+  window.confirm(
+    `${n} unsent ${n === 1 ? "change exists" : "changes exist"} only on this device and will be lost. Log out anyway?`,
+  );
 
 function Settings() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [failed, setFailed] = useState(false);
+  const signOut = useMutation({
+    networkMode: "always",
+    // Under the lock: nothing may be sent or copied to this device meanwhile.
+    mutationFn: () =>
+      withSyncLock(async () => {
+        const unsent = (await listQueue().catch(() => [])).length;
+        if (unsent > 0 && !confirmLoss(unsent)) return false;
+        await logout();
+        await clearOfflineData().catch(() => {}); // no IndexedDB: nothing to clear
+        return true;
+      }),
+    onSuccess: async (done) => {
+      if (!done) return;
+      endSession(queryClient);
+      await navigate({ to: "/login", search: { redirect: "/" } });
+    },
+  });
   return (
     <div className="flex flex-col items-start gap-4">
       <h2 className="text-xl font-semibold">Settings</h2>
       <Button
         variant="outline"
-        onClick={async () => {
-          setFailed(false);
-          try {
-            await logout();
-          } catch {
-            setFailed(true);
-            return;
-          }
-          endSession(queryClient);
-          await navigate({ to: "/login", search: { redirect: "/" } });
-        }}
+        disabled={signOut.isPending}
+        onClick={() => signOut.mutate()}
       >
         Log out
       </Button>
-      {failed && (
+      {signOut.isError && (
         <p role="alert" className="text-sm text-destructive">
           Sign-out failed. Try again.
         </p>
