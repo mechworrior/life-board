@@ -17,7 +17,7 @@ from lifeboard.core.settings import ConfigError, Settings, get_settings
 
 # The latest Alembic revision; tests/test_migrations.py fails if a new one isn't named here.
 # Code, not the scripts, because the Docker image ships migrations outside the package.
-SCHEMA_HEAD = "5d069ddb1494"
+SCHEMA_HEAD = "9af142097730"
 
 
 def require_migrated(settings: Settings) -> None:

@@ -1,25 +1,15 @@
 // A book as the shared code reads and writes it (rows.ts in @lifeboard/api-client).
 import {
-  ApiError,
   createApiClient,
   type LibraryItemIn,
   type LibraryItemOut,
   type RowKind,
+  unwrap,
 } from "@lifeboard/api-client";
 import { toInput } from "./lib";
 
 // Created per call so the current global fetch is used.
 export const api = () => createApiClient(window.location.origin);
-
-export function unwrap<T>(res: {
-  data?: T;
-  error?: unknown;
-  response: Response;
-}): T {
-  if (res.data === undefined)
-    throw new ApiError(res.response.status, res.error);
-  return res.data;
-}
 
 /** A queued body as the item the server will make of it. */
 function fromBody(
