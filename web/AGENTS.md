@@ -17,16 +17,16 @@ lucide-react, Vitest, Biome, pnpm 12 workspace. Root rules: `../AGENTS.md`.
   `noRestrictedImports` override in `biome.json` and by `architecture.test.ts`.
 - `shell/src/registry.ts` must list every `plugins/*` folder (tested). The shell joins it with `GET /api/plugins`
   by id; a plugin missing on either side is skipped with a console warning.
-- Shared code lives in `web/shell`. A new plugin: `make new-plugin`, then `docs/plugins/authoring.md`; rules in `plugins/README.md`.
+- Shared code lives in `web/shell`; what plugins import too lives in `api-client/src`. A new plugin: `make new-plugin`, then `docs/plugins/authoring.md`; rules in `plugins/README.md`.
 <!-- failure: a folder named notes-app with package @lifeboard/plugin-notes fails with TS2307 -->
 - A `QuickAction` opens its lazy `Sheet`: from the quick actions row on phone, and from an attention item with
   `action == "quick"` (matched via `quick_action`) on desktop. Without `worksOffline` it is disabled while offline.
 - Offline (ADR 0017, 0018): a save goes through `sendOrQueue`, an offline copy through `pullOffline`; both live in
-  `api-client/src/offline.ts`. The service worker `shell/sw.js` exists only in a build; Playwright blocks it except in `offline.spec.ts`.
+  `api-client/src/offline.ts`. Edits and lists that include waiting rows go through `api-client/src/rows.ts`. The service worker `shell/sw.js` exists only in a build; Playwright blocks it except in `offline.spec.ts`.
 
 ## API client
 
-`api-client/` is generated (`api-client/openapi.json`, `api-client/src/schema.d.ts`); never edit by hand, run `make api-client`.
+`api-client/openapi.json` and `api-client/src/schema.d.ts` are generated; never edit them by hand, run `make api-client`.
 A hook blocks hand edits and CI fails when stale. Import types and the client from `@lifeboard/api-client`.
 
 ## Tests

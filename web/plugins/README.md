@@ -12,7 +12,7 @@ This page holds the rules. The server half is in `api/lifeboard/plugins/README.m
 - Offline (ADR 0017): `worksOffline` on a quick action means its form is useful without a connection; others are
   disabled then. `offlineWrites` means every write of the plugin can be queued; without it the app page says that
   changes need a connection. `pullOffline` brings the plugin's offline copy up to date. Queue and copies are in
-  `web/api-client/src/offline.ts`; sign-out clears them.
+  `web/api-client/src/offline.ts`, edits of queued rows in `rows.ts` beside it; sign-out clears them.
 - After any change to `package.json`, run `pnpm install` in `web/` and commit `web/pnpm-lock.yaml`. Without it
   CI's `--frozen-lockfile` fails with `ERR_PNPM_PACKAGE_MANAGER_NO_IMPORTER`; `make check` does not catch it.
 - `web/shell/package.json` needs no change: the shell resolves `@lifeboard/plugin-*` through a tsconfig path

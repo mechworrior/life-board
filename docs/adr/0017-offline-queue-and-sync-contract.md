@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-20
-- Enforced by: `check_sync_handlers` (`api/lifeboard/core/sync.py`, run by `validate_plugins`); `api/tests/test_sync.py`, `api/tests/library/test_library_sync.py`, `web/shell/src/offline/queue.test.ts`, `web/shell/src/offline/shell.test.tsx`, `web/plugins/library/src/queue.fuzz.test.tsx`, `web/e2e/tests/offline.spec.ts`. The shared matching cases are `api/tests/library/fixtures/check_owned.json`.
+- Enforced by: `check_sync_handlers` (`api/lifeboard/core/sync.py`, run by `validate_plugins`); `api/tests/test_sync.py`, `api/tests/library/test_library_sync.py`, `web/shell/src/offline/queue.test.ts`, `web/shell/src/offline/rows.test.ts`, `web/shell/src/offline/shell.test.tsx`, `web/plugins/library/src/queue.fuzz.test.tsx`, `web/e2e/tests/offline.spec.ts`. The shared matching cases are `api/tests/library/fixtures/check_owned.json`.
 - Source: `docs/ROADMAP.md`, M4 and the sync invariants (device-made UUIDs, upsert `PUT`, last write wins, soft deletes).
 
 This changes the plugin contract (`api/lifeboard/core/plugin.py`, `web/shell/src/plugin.ts`). Tony's handoff of 2026-12-20 allows contract changes a milestone needs, with an ADR; he can still reverse it on return.
