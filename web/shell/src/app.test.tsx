@@ -1,5 +1,5 @@
 import type { PluginInfo, Summaries } from "@lifeboard/api-client";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, useMutation } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   act,
@@ -183,6 +183,51 @@ it("closing a quick-action Sheet refetches the summaries", async () => {
   expect(summaryCalls()).toBe(before);
   fireEvent.keyDown(document, { key: "Escape" });
   await vi.waitFor(() => expect(summaryCalls()).toBe(before + 1));
+});
+
+let finishSave = () => {};
+function SlowForm() {
+  const save = useMutation({
+    mutationFn: () =>
+      new Promise<void>((resolve) => {
+        finishSave = resolve;
+      }),
+  });
+  return (
+    <button type="button" onClick={() => save.mutate()}>
+      Save it
+    </button>
+  );
+}
+
+it("a save that finishes after its Sheet was closed refetches the summaries", async () => {
+  stubApi({ plugins: [info("a")], results: {} });
+  renderApp({
+    webPlugins: [
+      mk("a", {
+        quickActions: [
+          {
+            id: "go",
+            label: "Go",
+            icon: Smile,
+            Sheet: lazy(async () => ({ default: SlowForm })),
+            worksOffline: false,
+          },
+        ],
+      }),
+    ],
+  });
+  const summaryCalls = () =>
+    fetchMock.mock.calls.filter(
+      ([req]) => new URL((req as Request).url).pathname === "/api/summaries",
+    ).length;
+  fireEvent.click(await screen.findByRole("button", { name: "A: Go" }));
+  fireEvent.click(await screen.findByText("Save it"));
+  const before = summaryCalls();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await vi.waitFor(() => expect(summaryCalls()).toBe(before + 1));
+  await act(async () => finishSave());
+  await vi.waitFor(() => expect(summaryCalls()).toBe(before + 2));
 });
 
 it("desktop home shows the badge count and attention list; the quick item opens the Sheet", async () => {
