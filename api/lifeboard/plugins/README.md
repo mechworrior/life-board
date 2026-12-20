@@ -13,12 +13,19 @@
    - If the plugin adds routes or models: `make api-client` and commit `web/api-client`.
    - If it adds tables (each `__tablename__` starts with `<id>_`):
      `make migration m="<id> tables"`, then review and commit the new file in
-     `api/migrations/versions`. It upgrades the database first, then autogenerates, against
+     `api/migrations/versions`. List each model in the plugin class's `tables` first, so the
+     autogenerate sees it. It upgrades the database first, then autogenerates, against
      `DATA_DIR` (default `<repo>/data`, the same as `make migrate`).
    - Autogenerate ignores tables that exist only in the database. Create an FTS3/4/5 or rtree (or other
      virtual) table in a migration with `op.execute("CREATE VIRTUAL TABLE ...")`; it and its
      shadow tables are left alone. The same goes for a removed plugin's tables: write their
      `op.drop_table` by hand.
+   - A new migration also needs, once you have reviewed the file (editing it afterwards changes
+     its hash): set `SCHEMA_HEAD` in `api/lifeboard/core/db.py` to its revision (without it the app
+     refuses to start and the migration and architecture tests fail), then run `make release-migrations`
+     (`api/migrations/released.txt` must list every migration).
+5. `make check` passes only once the regenerated `web/api-client` is committed: `make api-client-check`
+   diffs git. An uncommitted `web/pnpm-lock.yaml` is caught by CI's frozen install, not by `make check`.
 
 Startup fails if an id is reserved, duplicated or not a slug, or if any table in the metadata
 is not listed in the `tables` of the plugin its `<id>_` prefix names.
