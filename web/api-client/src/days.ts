@@ -23,7 +23,7 @@ export function addDays(day: Day, n: number): Day {
 }
 
 /** This device's offset from UTC in minutes: 540 in Japan. */
-export const deviceOffset = (at = new Date()) => -at.getTimezoneOffset();
+export const deviceOffset = (at = new Date()) => 0 - at.getTimezoneOffset(); // in UTC 0, not -0
 
 /** "UTC+9", "UTC-3:30". */
 export function offsetText(minutes: number): string {
