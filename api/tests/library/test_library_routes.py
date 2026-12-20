@@ -403,3 +403,27 @@ def test_a_book_ndl_just_said_it_does_not_have_is_not_pending(client, library_se
     library_session.add(cached)
     library_session.commit()
     assert put(3, isbn13=NONE) == (True, None, None)
+
+
+def test_saving_a_book_again_asks_again_when_the_not_found_is_old(client, library_session) -> None:
+    item_id = str(uuid.uuid4())
+
+    def put(minutes: int, **kw) -> dict:
+        return _put(client, item_id, _body(minutes, isbn13=NONE, **kw)).json()
+
+    client.get("/api/library/lookup", params={"isbn": NONE})
+    asked_at = library_session.get(LibraryLookupCache, NONE).fetched_at
+    first = put(0)
+    # When NDL answered, not when the book was saved.
+    assert datetime.fromisoformat(first["metadata_fetched_at"]) == asked_at
+    assert put(1, title="Typed")["metadata_pending"] is False
+    for row in (
+        library_session.get(LibraryItem, item_id),
+        library_session.get(LibraryLookupCache, NONE),
+    ):
+        field = "metadata_fetched_at" if isinstance(row, LibraryItem) else "fetched_at"
+        setattr(row, field, asked_at - timedelta(days=1))
+        library_session.add(row)
+    library_session.commit()
+    again = put(2, title="Typed again")
+    assert (again["metadata_pending"], again["title"]) == (True, "Typed again")

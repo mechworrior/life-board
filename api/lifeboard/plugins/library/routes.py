@@ -37,6 +37,7 @@ from lifeboard.plugins.library.models import (
     LookupResult,
     Status,
     effective,
+    lookup_missed,
     to_out,
 )
 from lifeboard.plugins.library.ndl import NdlClient, get_ndl_client, lookup, parse_opensearch
@@ -104,6 +105,15 @@ def _fill_lookup(session: Session, row: LibraryItem) -> None:
         row.metadata_pending = True
 
 
+def _missed_long_ago(row: LibraryItem) -> bool:
+    """NDL adds new books late, so saving a book that it did not have asks again after a day."""
+    return (
+        lookup_missed(row)
+        and row.metadata_fetched_at is not None
+        and datetime.now(UTC) - row.metadata_fetched_at >= NOT_FOUND_FRESH
+    )
+
+
 @router.put("/items/{item_id}", response_model=LibraryItemOut)
 def put_item(item_id: uuid.UUID, body: LibraryItemIn, session: SessionDep) -> LibraryItemOut:
     """Idempotent last-write-wins upsert of one item."""
@@ -158,7 +168,7 @@ def _upsert_item(
         row.lent_at = None
     elif not was_lent or row.lent_at is None:
         row.lent_at = body.updated_at
-    if isbn_changed:
+    if isbn_changed or _missed_long_ago(row):
         _fill_lookup(session, row)
 
     session.add(row)

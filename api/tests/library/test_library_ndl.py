@@ -237,6 +237,26 @@ def test_a_not_found_for_the_old_isbn_does_not_settle_the_new_one(
     assert asyncio.run(retry_pending(library_session, make_ndl_client())) == 1
 
 
+def test_a_late_not_found_does_not_wipe_details_found_meanwhile(
+    library_session, make_ndl_client, ndl_xml
+) -> None:
+    library_session.add(_item("a", NONE))
+    library_session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        db = sqlite3.connect(get_settings().data_dir / "lifeboard.db", isolation_level=None)
+        db.execute(
+            "UPDATE library_items SET metadata_pending = 0, metadata = ? WHERE id = 'a'",
+            ('{"title": "Found"}',),
+        )
+        db.close()
+        return httpx.Response(200, text=ndl_xml(NONE))
+
+    assert asyncio.run(retry_pending(library_session, make_ndl_client(handler))) == 0
+    a = library_session.get(LibraryItem, "a", populate_existing=True)
+    assert a.lookup_metadata == {"title": "Found"}
+
+
 def _item(item_id: str, isbn: str | None, **kw) -> LibraryItem:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     return LibraryItem(
