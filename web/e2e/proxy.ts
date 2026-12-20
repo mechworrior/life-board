@@ -4,14 +4,16 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { PORT } from "./env";
 
-type Rule = "down" | "lost" | number;
+type Rule = "down" | "hang" | "lost" | number;
 
 export interface ServerProxy {
   url: string;
   /** What happens to requests whose path starts with a key ("" is every request).
-   * down: no connection; lost: the server acts on it but the answer never arrives;
+   * down: no connection; hang: the connection opens and nothing more happens; lost: the server acts on it but the answer never arrives;
    * a number: that status, without asking the server. */
   rules: Record<string, Rule>;
+  /** Milliseconds before a request to /api is passed on. */
+  delay: number;
   /** Serve a rebuilt app: every asset has a new name and the old names are gone. */
   updated: boolean;
   /** The path of every request that reached the server. */
@@ -23,13 +25,14 @@ const NAMES = /-([\w-]{8})\.(js|css|wasm)\b/g;
 const NEW_NAMES = /-([\w-]{8})v2\.(js|css|wasm)$/;
 
 export async function startProxy(): Promise<ServerProxy> {
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     let path = req.url ?? "/";
     const key = Object.keys(proxy.rules).find((prefix) =>
       path.startsWith(prefix),
     );
     const rule = key === undefined ? undefined : proxy.rules[key];
     if (rule === "down") return void req.socket.destroy();
+    if (rule === "hang") return;
     if (typeof rule === "number") return void res.writeHead(rule).end();
     if (proxy.updated && path.startsWith("/assets/")) {
       if (!NEW_NAMES.test(path)) return void res.writeHead(404).end();
@@ -40,6 +43,8 @@ export async function startProxy(): Promise<ServerProxy> {
       delete req.headers["if-none-match"];
       delete req.headers["if-modified-since"];
     }
+    if (proxy.delay && path.startsWith("/api/"))
+      await new Promise((done) => setTimeout(done, proxy.delay));
     proxy.forwarded.push(path);
     const onward = http.request(
       {
@@ -75,6 +80,7 @@ export async function startProxy(): Promise<ServerProxy> {
   const proxy: ServerProxy = {
     url: `http://localhost:${(server.address() as AddressInfo).port}`,
     rules: {},
+    delay: 0,
     updated: false,
     forwarded: [],
     close: () =>

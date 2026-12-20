@@ -24,8 +24,11 @@ class SpaCacheMiddleware:
 
         async def send_cached(message: Message) -> None:
             if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
                 keep = path.startswith(HASHED) and message["status"] in (200, 206, 304)
-                MutableHeaders(scope=message).setdefault(
+                if headers.get("Content-Type", "").startswith("text/html"):
+                    keep = False  # index.html, in place of an asset that is gone
+                headers.setdefault(
                     "Cache-Control", "public, max-age=31536000, immutable" if keep else "no-cache"
                 )
             await send(message)

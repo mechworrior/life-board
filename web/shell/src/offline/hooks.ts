@@ -1,4 +1,4 @@
-import { listQueue } from "@lifeboard/api-client";
+import { isHeld, listQueue } from "@lifeboard/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { meQueryOptions } from "@/auth/session";
@@ -19,13 +19,19 @@ export function useOffline(): boolean {
 }
 
 // What has not been sent, in send order. startSync refetches it when the queue changes.
+// An entry that a form is still sending is left out; one found here was left by an app that was
+// closed, so look again until its time is over.
 export function useQueue() {
-  return (
-    useQuery({
-      queryKey: ["queue"],
-      networkMode: "always",
+  const { data } = useQuery({
+    queryKey: ["queue"],
+    networkMode: "always",
+    queryFn: async () => {
       // No IndexedDB: nothing can be queued.
-      queryFn: () => listQueue().catch(() => []),
-    }).data ?? []
-  );
+      const all = await listQueue().catch(() => []);
+      const entries = all.filter((e) => !isHeld(e));
+      return { entries, held: all.length > entries.length };
+    },
+    refetchInterval: (q) => (q.state.data?.held ? 1000 : false),
+  });
+  return data?.entries ?? [];
 }

@@ -8,10 +8,14 @@ import type {
 import {
   ApiError,
   createApiClient,
-  enqueue,
+  discardQueued,
+  editQueued,
   findQueued,
+  isNewer,
   isUnreachable,
+  keepQueued,
   sendOrQueue,
+  waitForServer,
 } from "@lifeboard/api-client";
 import {
   type QueryClient,
@@ -25,6 +29,7 @@ import {
   checkOwnedOffline,
   fromBody,
   type ItemFilters,
+  isAhead,
   type LocalItem,
   listOffline,
   matches,
@@ -69,7 +74,7 @@ async function orOffline<T>(
   offline: () => Promise<T>,
 ): Promise<T> {
   try {
-    return await ask(AbortSignal.timeout(FALLBACK_MS));
+    return await ask(waitForServer(FALLBACK_MS));
   } catch (error) {
     if (!isUnreachable(error)) throw error;
     return offline().catch((e) => {
@@ -77,6 +82,14 @@ async function orOffline<T>(
     });
   }
 }
+
+// An offline answer is replaced when the connection is back, or when the server answers again.
+const ASK_AGAIN_MS = 20_000;
+const askAgain = {
+  refetchOnReconnect: true, // not the default with networkMode "always"
+  refetchInterval: (query: { state: { data?: FromCopy } }) =>
+    query.state.data?.offline ? ASK_AGAIN_MS : (false as const),
+};
 
 export function useItems(filters: ItemFilters) {
   const query = {
@@ -88,6 +101,7 @@ export function useItems(filters: ItemFilters) {
   return useQuery({
     queryKey: ["library", "items", query],
     networkMode: "always", // offline: answer from the copy
+    ...askAgain,
     queryFn: (): Promise<{ items: LocalItem[] } & FromCopy> =>
       orOffline(
         async (signal) => {
@@ -105,21 +119,40 @@ export function useItems(filters: ItemFilters) {
   });
 }
 
-// The current row of an item, starting from `known` (a row of a list).
+const getItem = async (id: string, signal?: AbortSignal) =>
+  unwrap(
+    await api().GET("/api/library/items/{item_id}", {
+      params: { path: { item_id: id } },
+      signal,
+    }),
+  );
+
+// The server's row, or undefined when it has none or can't be asked.
+const getItemIfAny = (id: string) =>
+  getItem(id, waitForServer(FALLBACK_MS)).catch((error) => {
+    if (isUnreachable(error) || (error as ApiError).status === 404)
+      return undefined;
+    throw error;
+  });
+
+const findWaiting = (id: string) =>
+  findQueued(queueKey(id)).catch(() => undefined);
+
+// The current version of an item, starting from `known` (a row of a list).
 export function useItem(known: LibraryItemOut): LibraryItemOut {
+  const { id } = known;
   const { data } = useQuery({
-    queryKey: ["library", "item", known.id],
-    queryFn: async (): Promise<LibraryItemOut> =>
-      unwrap(
-        await api().GET("/api/library/items/{item_id}", {
-          params: { path: { item_id: known.id } },
-        }),
-      ),
+    queryKey: ["library", "item", id],
+    queryFn: async (): Promise<LibraryItemOut> => {
+      const entry = await findWaiting(id);
+      if (!entry) return getItem(id);
+      const row = await getItemIfAny(id);
+      if (isAhead(entry, row)) return fromBody(id, bodyOf(entry), row);
+      return row ?? getItem(id);
+    },
   });
   // A row cached from an earlier visit may be older than the list's.
-  return data && Date.parse(data.updated_at) >= Date.parse(known.updated_at)
-    ? data
-    : known;
+  return data && !isNewer(known.updated_at, data.updated_at) ? data : known;
 }
 
 export function useCollections() {
@@ -156,7 +189,7 @@ export function useSaveItem() {
     networkMode: "always", // offline: queue now, don't wait for a connection
     mutationFn: (save: { id: string; body: LibraryItemIn; label: string }) =>
       sendOrQueue({ ...queueKey(save.id), ...save }, () =>
-        putItem(save.id, save.body, AbortSignal.timeout(FALLBACK_MS)),
+        putItem(save.id, save.body, waitForServer(FALLBACK_MS)),
       ),
     onSuccess: () => refetchItems(qc),
   });
@@ -169,26 +202,33 @@ export interface EditResult {
   outcome: "saved" | "kept" | "deleted" | "queued";
 }
 
-// An item still in the queue is edited there, from the version that waits.
-async function editQueued(
+// Edits the version that waits in the queue, if it still does.
+async function editWaiting(
   id: string,
   changes: (fresh: LibraryItemOut) => Partial<LibraryItemIn>,
+  row?: LibraryItemOut,
 ): Promise<EditResult | undefined> {
-  const entry = await findQueued(queueKey(id)).catch(() => undefined);
-  if (!entry) return undefined;
-  const waiting = fromBody(id, bodyOf(entry));
-  if (waiting.deleted_at) return { item: waiting, outcome: "deleted" };
-  const body = toInput(waiting, changes(waiting));
-  const item = fromBody(id, body);
-  const label = item.title ? itemTitle(item) : entry.label;
-  await enqueue({ ...queueKey(id), body, label });
-  return { item, outcome: "queued" };
+  let edited: EditResult | undefined;
+  await editQueued(queueKey(id), (entry, updated_at) => {
+    const waiting = fromBody(id, bodyOf(entry), row);
+    if (waiting.deleted_at) {
+      edited = { item: waiting, outcome: "deleted" };
+      return undefined;
+    }
+    const body = { ...toInput(waiting, changes(waiting)), updated_at };
+    const item = fromBody(id, body, row);
+    edited = { item, outcome: "queued" };
+    const label = item.title ? itemTitle(item) : entry.label;
+    return { ...queueKey(id), body, label };
+  });
+  return edited;
 }
 
 // Edits an existing item: re-reads it and applies only `changes`, so another
 // device's edits survive and a deleted item stays deleted. That read is why an
 // item the server has cannot be edited offline: a full PUT from an old copy
-// would undo what other devices changed since.
+// would undo what other devices changed since. An item that waits here in a
+// version the server does not have is edited in the queue instead.
 export function useEditItem(id: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -196,20 +236,29 @@ export function useEditItem(id: string) {
     mutationFn: async (
       changes: (fresh: LibraryItemOut) => Partial<LibraryItemIn>,
     ): Promise<EditResult> => {
-      const queued = await editQueued(id, changes);
-      if (queued) return queued;
+      const entry = await findWaiting(id);
+      // One that lost to a newer row is no base for an edit.
+      if (entry && !entry.kept) {
+        const row = await getItemIfAny(id);
+        const edited =
+          isAhead(entry, row) && (await editWaiting(id, changes, row));
+        if (edited) return edited;
+      }
       const signal = AbortSignal.timeout(SAVE_TIMEOUT_MS);
-      const fresh = unwrap(
-        await api().GET("/api/library/items/{item_id}", {
-          params: { path: { item_id: id } },
-          signal,
-        }),
-      );
+      const fresh = await getItem(id, signal);
       if (fresh.deleted_at) return { item: fresh, outcome: "deleted" };
       const body = toInput(fresh, changes(fresh));
       const item = await putItem(id, body, signal);
       // The server keeps its row when ours is not newer.
       const won = sameInstant(item.updated_at, body.updated_at);
+      // What waited is now older than the server's row. It may go unseen only if the server has
+      // had it: as the first version, which is where its row comes from, or as the row re-read
+      // above. Otherwise it has lost, and the Sync screen says so.
+      if (won && entry) {
+        const { seq, edited, body: waited } = entry;
+        const had = !edited || !isNewer(fresh.updated_at, waited.updated_at);
+        await (had ? discardQueued(seq) : keepQueued(seq)).catch(() => {});
+      }
       return { item, outcome: won ? "saved" : "kept" };
     },
     onSuccess: ({ item }) => {
@@ -243,6 +292,7 @@ export function useCheckOwned(params: CheckOwnedParams | null) {
     queryKey: ["library", "check-owned", params],
     enabled: params !== null,
     networkMode: "always", // offline: answer now, from the copy
+    ...askAgain,
     retry: false,
     queryFn: (): Promise<CheckOwnedResponse & FromCopy> =>
       orOffline(
