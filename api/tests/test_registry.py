@@ -311,5 +311,7 @@ class _Node(BaseModel):
     children: list["_Node"] = []
 
 
-def test_tool_with_a_recursive_model_accepted() -> None:
-    validate_plugins([_tool_plugin(replace(TOOL, input_model=_Node, output_model=_Node))])
+def test_tool_whose_schema_root_is_a_reference_is_rejected() -> None:
+    # Pydantic puts a recursive model's root behind a $ref; MCP wants "type": "object" there.
+    with pytest.raises(PluginRegistryError, match="type 'object' at its root"):
+        validate_plugins([_tool_plugin(replace(TOOL, input_model=_Node))])

@@ -104,8 +104,6 @@ def _check_schema(tool: str, field: str, model: type[BaseModel], mode: JsonSchem
         raise PluginRegistryError(
             f"tool {tool!r} {field} has no JSON schema ({type(exc).__name__}: {exc})"
         ) from exc
-    if "$ref" in schema:  # a self-referencing model keeps its root in $defs
-        schema = schema.get("$defs", {}).get(schema["$ref"].rpartition("/")[2], {})
     if schema.get("type") != "object":
         raise PluginRegistryError(
             f"tool {tool!r} {field} schema must have type 'object' at its root"

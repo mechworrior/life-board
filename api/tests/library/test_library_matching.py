@@ -566,30 +566,34 @@ def test_another_edition_of_a_book_without_a_volume(library_session, held, recor
 @pytest.mark.parametrize(
     ("args", "message"),
     [
-        ({}, "give an isbn, title or creator"),
-        ({"isbn": " ", "title": "", "creator": None}, "give an isbn, title or creator"),
-        ({"title": "・"}, "give an isbn, title or creator"),
-        ({"creator": " ・ "}, "give an isbn, title or creator"),
-        ({"series": "シャングリラ・フロンティア", "volume": 1}, "give an isbn, title or creator"),
+        ({}, "give an isbn, title, creator or series"),
+        ({"isbn": " ", "title": "", "creator": None}, "give an isbn, title, creator or series"),
+        ({"title": "・"}, "give an isbn, title, creator or series"),
+        ({"creator": " ・ "}, "give an isbn, title, creator or series"),
+        ({"series": "・", "volume": 1}, "give an isbn, title, creator or series"),
         ({"isbn": "123", "title": "x"}, "invalid ISBN"),
     ],
 )
-def test_check_owned_tool_refuses_what_the_route_refuses(library_session, args, message) -> None:
+def test_check_owned_tool_refuses_an_empty_question(library_session, args, message) -> None:
     with pytest.raises(ToolInputError, match=message):
         asyncio.run(check_owned_tool(_ctx(library_session), CheckOwnedArgs(**args)))
 
 
-@pytest.mark.parametrize("series", ["", "x"])
-def test_series_status_tool_refuses_an_empty_series_only(library_session, series) -> None:
-    ctx = _ctx(library_session)
-    if series:
-        assert asyncio.run(series_status_tool(ctx, SeriesStatusArgs(series=series))).gaps == []
-    else:
-        with pytest.raises(ToolInputError, match="at least 1 character"):
-            asyncio.run(series_status_tool(ctx, SeriesStatusArgs(series=series)))
+@pytest.mark.parametrize("series", ["", " ", "・"])
+def test_series_status_tool_refuses_a_blank_series(library_session, series) -> None:
+    with pytest.raises(ToolInputError, match="give a series"):
+        asyncio.run(series_status_tool(_ctx(library_session), SeriesStatusArgs(series=series)))
 
 
 @pytest.mark.parametrize("model", [CheckOwnedArgs, SeriesStatusArgs])
 def test_tool_args_refuse_unknown_fields(model) -> None:
     with pytest.raises(ValidationError):
         model(series="x", isbnn="9784065390917")
+
+
+@pytest.mark.parametrize(("volume", "verdict"), [(24, "owned"), (25, "not_found"), (None, "owned")])
+def test_check_owned_tool_answers_for_a_series(library_session, volume, verdict) -> None:
+    library_session.add(_sf("v24", "24"))
+    library_session.commit()
+    args = CheckOwnedArgs(series="シャングリラフロンティア", volume=volume)
+    assert asyncio.run(check_owned_tool(_ctx(library_session), args)).verdict == verdict
