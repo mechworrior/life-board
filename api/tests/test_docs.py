@@ -58,6 +58,7 @@ DOCS = [
     "docs/OPERATIONS.md",
     "docs/WORKFLOW.md",
     "docs/plugins/authoring.md",
+    "docs/plugins/food-and-fitness.md",
     "api/lifeboard/plugins/README.md",
     "web/plugins/README.md",
     ".github/pull_request_template.md",
