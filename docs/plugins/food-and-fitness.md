@@ -64,7 +64,7 @@ Both plugins use, on the server (`api/lifeboard/core/`): `put_row` (the last-wri
 While a save runs, its button is `aria-disabled` and does nothing. A `disabled` one would lose the keyboard focus.
 
 ### A page that stays open
-- At 04:00 (Fitness: Monday 04:00) the query for "now" becomes another one. Keep the page and its forms mounted over that change: show the previous answer until the new one is there (`keepPreviousData`), but only for the days it covers.
+- At 04:00 (Fitness: Monday 04:00) the query for "now" becomes another one. Keep the page and its forms mounted over that change: show the previous answer until the new one is there (Food: `keepPreviousData`; Fitness's `useLog` also keeps it when the new one fails), but only for the days it covers.
 - While a row is being edited the page stays on the day or week that was open, so that the row and its form are not taken away (`useHeldDay` and `OpenForms` in `row-form.tsx`). It moves on when the form closes.
 - A day the user chose stays; one that was not chosen follows the clock.
 - `GoalForm` forgets a typed value once it is saved and the page has the saved one. Otherwise the old value would go out again later, over another device's change. So the mutation puts the saved goal and settings into the query data in `onSuccess`. What was typed while the save ran stays, and becomes a goal of its own.

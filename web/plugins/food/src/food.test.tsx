@@ -18,7 +18,11 @@ import {
   type Summary,
   sendQueue,
 } from "@lifeboard/api-client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -845,6 +849,20 @@ it("a correction, a new goal and settings saved online are in the copy", async (
   );
 });
 
+it("a page opened offline asks the server again once there is a connection", async () => {
+  server.settings = settings();
+  await pullLog();
+  server.online = false;
+  onlineManager.setOnline(false);
+  await showPage();
+  expect(await screen.findByText(/copy on this device/)).toBeVisible();
+  onServer(meal({ name: "From the desktop" }));
+  server.online = true;
+  act(() => onlineManager.setOnline(true));
+  expect(await within(day()).findByText("From the desktop")).toBeVisible();
+  expect(screen.queryByText(/copy on this device/)).toBeNull();
+});
+
 // ---- 04:00 with the page open ----
 
 const NIGHT = new Date(2026, 11, 21, 3, 59);
@@ -899,6 +917,8 @@ it.each([1, 9])(
   async (later) => {
     at(NIGHT);
     server.settings = settings();
+    const next = goal(MONDAY, 1700);
+    server.goals.set(next.id, next);
     const curry = meal();
     onServer(curry);
     await showPage();
@@ -918,6 +938,7 @@ it.each([1, 9])(
       screen.getByRole("button", { name: "Sun 20 Dec800 kcal" }),
     ).toBeVisible();
     expect(field("kcal")).toHaveValue("900");
+    expect(field(GOAL)).toHaveValue("1700"); // the new day's
     globalThis.fetch = real;
     saveRow();
     await waitFor(() => expect(heading).toHaveTextContent(/^Today, /));
@@ -1038,6 +1059,12 @@ it("a waiting meal counts and says so; a refused one is listed but not counted",
   expect(within(day()).getByText("800 kcal", { selector: "p" })).toBeVisible();
   expect(screen.queryByText(/still to be sent/)).toBeNull();
   expect(screen.getByRole("button", { name: "Today800 kcal" })).toBeVisible();
+  cleanup();
+  await waitingMeal({ kcal: 300 });
+  show(<Tile summary={summary(SUNDAY, 800)} />);
+  expect(
+    await screen.findByText("+300 kcal waiting on this phone"),
+  ).toBeVisible();
 });
 
 it("asks before deleting, and then puts the focus on the heading above", async () => {

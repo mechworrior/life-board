@@ -24,7 +24,6 @@ import {
   withUnsent,
 } from "@lifeboard/api-client";
 import {
-  keepPreviousData,
   type QueryClient,
   useMutation,
   useQuery,
@@ -142,7 +141,6 @@ export function useLog(monday: Day, weeksBack = WEEKS_BACK) {
     queryKey: ["fitness", "log", start, end],
     networkMode: "always", // offline: answer from the copy
     ...askAgain,
-    placeholderData: keepPreviousData,
     queryFn: () => readLog(start, end),
   });
   // The last answer stays when other weeks are asked for, also if that fails: an open form must

@@ -15,7 +15,11 @@ import {
   type Summary,
   sendQueue,
 } from "@lifeboard/api-client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -150,6 +154,7 @@ function show(ui: ReactElement) {
   // What the shell does when the queue changes.
   const refetch = () => void client.invalidateQueries();
   window.addEventListener("lifeboard:queue", refetch);
+  return client;
 }
 
 const workout = (over: Partial<FitnessWorkoutOut> = {}): FitnessWorkoutOut => ({
@@ -198,8 +203,9 @@ const row = (name: string | RegExp) =>
   within(thisWeek()).findByRole("button", { name });
 
 async function showPage() {
-  show(<Page />);
+  const client = show(<Page />);
   await screen.findByRole("region", { name: "This week" });
+  return client;
 }
 
 /** How many PUTs have gone out, answered or not. */
@@ -774,6 +780,54 @@ it("when next week's only workout is deleted the focus goes to this week", async
   expect(screen.getByRole("heading", { name: "This week" })).toHaveFocus();
 });
 
+it("next week's only workout, gone on another device, does not take the focus from a form", async () => {
+  at(2026, 11, 20, 12, 0);
+  setUp();
+  const run = workout({ day: "2026-12-21" });
+  onServer(run);
+  const client = await showPage();
+  await screen.findByRole("region", { name: "Next week" });
+  click("Log workout");
+  screen.getByLabelText(/Kind/).focus();
+  server.workouts.delete(run.id);
+  await act(() => client.invalidateQueries());
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Next week" })).toBeNull(),
+  );
+  expect(screen.getByLabelText(/Kind/)).toHaveFocus();
+});
+
+it("on Monday at 04:00 the page does not jump to its heading when next week becomes this week", async () => {
+  at(2026, 11, 21, 3, 59);
+  setUp();
+  onServer(workout({ day: "2026-12-21", kind: "Early" }));
+  await showPage();
+  await within(
+    await screen.findByRole("region", { name: "Next week" }),
+  ).findByText("Early");
+  at(2026, 11, 21, 4, 0);
+  look();
+  expect(await within(thisWeek()).findByText("Early")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Next week" })).toBeNull();
+  await pause();
+  expect(document.body).toHaveFocus();
+});
+
+it("while an edit holds the page on last week, the settings show this week's goal", async () => {
+  at(2026, 11, 21, 3, 59);
+  setUp(goal("2026-12-01", 3), goal("2026-12-21", 5));
+  onServer(workout());
+  await showPage();
+  fireEvent.click(await row(/Run/));
+  expect(screen.getByLabelText("Workouts per week")).toHaveValue("3");
+  at(2026, 11, 21, 4, 0);
+  look();
+  expect(
+    within(region("An earlier week")).getByText("1 of 3 workouts"),
+  ).toBeVisible();
+  expect(screen.getByLabelText("Workouts per week")).toHaveValue("5");
+});
+
 it("logs a workout for last week from the page, with that week open", async () => {
   setUp(goal("2026-12-01", 3));
   await showPage();
@@ -849,27 +903,60 @@ it("what was saved, changed or set online is there when opened offline", async (
   setUp(goal("2026-12-01", 3));
   await pullLog();
   await showPage();
+  // After each step: the next one refreshes the copy too, and would hide a step that does not.
+  const copied = async () =>
+    (await readCopy<FitnessLog>("fitness/log")).rows[0];
   click("Log workout");
   type(/Kind/, "Swim");
   saveRow();
   await screen.findByText(/^Saved: Swim/);
+  await waitFor(async () =>
+    expect((await copied()).workouts).toMatchObject([{ minutes: null }]),
+  );
   click("Close");
   fireEvent.click(await row(/Swim/));
   type(/Minutes/, "45");
   saveRow();
   await row(/Swim45 min/);
+  await waitFor(async () =>
+    expect((await copied()).workouts).toMatchObject([{ minutes: 45 }]),
+  );
   type("Workouts per week", "2");
   click("Save");
   await within(thisWeek()).findByText("1 of 2 workouts");
-  await waitFor(async () => {
-    const copy = await readCopy<FitnessLog>("fitness/log");
-    expect(copy.rows[0].goals).toHaveLength(2);
-  });
+  await waitFor(async () => expect((await copied()).goals).toHaveLength(2));
   cleanup();
   server.online = false;
   await showPage();
   expect(await within(thisWeek()).findByText("1 of 2 workouts")).toBeVisible();
   expect(await row(/Swim45 min/)).toBeVisible();
+});
+
+it("a page opened offline asks the server again once there is a connection", async () => {
+  setUp(goal("2026-12-01", 3));
+  await pullLog();
+  server.online = false;
+  onlineManager.setOnline(false);
+  await showPage();
+  expect(await screen.findByText(/copy on this device/)).toBeVisible();
+  onServer(workout({ kind: "From the desktop" }));
+  server.online = true;
+  act(() => onlineManager.setOnline(true));
+  expect(await row(/From the desktop/)).toBeVisible();
+  expect(screen.queryByText(/copy on this device/)).toBeNull();
+});
+
+it("a workout that is being sent is not called unsent", async () => {
+  setUp(goal("2026-12-01", 3));
+  await showPage();
+  await within(thisWeek()).findByText("0 of 3 workouts");
+  click("Log workout");
+  const release = hold("PUT");
+  saveRow();
+  expect(await within(thisWeek()).findByText("1 of 3 workouts")).toBeVisible();
+  expect(screen.queryByText(/to be sent/)).toBeNull();
+  await release();
+  await screen.findByText(/^Saved: /);
 });
 
 it("a workout the server refused is shown but does not count", async () => {
@@ -886,8 +973,11 @@ it("a workout the server refused is shown but does not count", async () => {
   expect(await row(/RunNot saved/)).toBeVisible();
   expect(within(thisWeek()).getByText("0 of 3 workouts")).toBeVisible();
   cleanup();
+  await waiting();
   show(<Tile summary={summary(MONDAY, 0)} />);
-  expect(screen.queryByText(/waiting on this phone/)).toBeNull();
+  expect(
+    await screen.findByText("+1 workout waiting on this phone"),
+  ).toBeVisible();
 });
 
 async function logOffline(kind: string) {

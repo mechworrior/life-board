@@ -159,13 +159,18 @@ function Content({
   const title = titleOf(monday);
 
   const hasNext = workoutsIn(after).length > 0;
-  const hadNext = useRef(hasNext);
+  const hadNext = useRef<Day>(undefined); // the week on top while there was a next one
   useEffect(() => {
-    // The last workout of next week is gone, its heading too, and the focus with them.
-    if (hadNext.current && !hasNext && document.activeElement === document.body)
+    // The last workout of next week was deleted: its heading is gone too, and the focus with
+    // them. On Monday at 04:00 next week only becomes this week.
+    if (
+      hadNext.current === monday &&
+      !hasNext &&
+      document.activeElement === document.body
+    )
       heading.current?.focus();
-    hadNext.current = hasNext;
-  }, [hasNext, heading]);
+    hadNext.current = hasNext ? monday : undefined;
+  }, [hasNext, monday, heading]);
 
   return (
     <>
