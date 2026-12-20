@@ -1,11 +1,11 @@
 # 0014. MCP tool contract: typed, namespaced, read-only
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-20
 - Enforced by: `validate_plugins` (`api/lifeboard/core/registry.py`), tested in `api/tests/test_registry.py`. The read-only session and the error reporting are not enforced yet: the MCP server does that in M5.
 - Source: Phase 5 of the [agent-first plan](../research/agent-first/plan.md) ("Document the `McpTool` handler signature"); `docs/ROADMAP.md` (Agent invariants: tools are read-only until write tools are approved).
 
-Needs Tony's decision: this changes the plugin contract (`api/lifeboard/core/plugin.py`).
+This changes the plugin contract (`api/lifeboard/core/plugin.py`). Tony's handoff of 2026-12-20 allows contract changes a milestone needs, with an ADR; he can still reverse it on return.
 
 ## Context
 - `McpTool` was a placeholder with `handler: Callable[..., Awaitable[Any]]`. Nothing said what a handler gets, what it returns or which errors the agent may see.
