@@ -514,7 +514,7 @@ export interface components {
              * Verdict
              * @enum {string}
              */
-            verdict: "owned" | "different_edition" | "lent" | "wishlist" | "not_found";
+            verdict: "owned" | "different_edition" | "lent" | "wishlist" | "maybe" | "not_found";
         };
         /** Creator */
         Creator: {

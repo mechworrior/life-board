@@ -97,7 +97,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **In:**
   - Tables, including the FTS5 trigram search table.
   - NDL Search ISBN lookup and the daily retry for books still missing details.
-  - Text normalization; `check_owned` and `series_status`.
+  - Text normalization; `check_owned` and `series_status`. A title without a volume is owned only when it is the exact title; similar titles, and a series of which some volumes are owned, are "maybe" (Tony, 21 Dec 2026).
   - Upsert `PUT`.
   - The desktop page (search, filters, table or cover grid) and the `MobilePage`.
   - Quick actions `add-item` and `check-owned`.

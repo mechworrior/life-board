@@ -26,7 +26,7 @@ from lifeboard.plugins.library.normalize import (
     parse_volume,
 )
 
-Verdict = Literal["owned", "different_edition", "lent", "wishlist", "not_found"]
+Verdict = Literal["owned", "different_edition", "lent", "wishlist", "maybe", "not_found"]
 
 _AFTER_VOLUME = r"(?=$|[ (\[「『【]|:(?!\d))"
 # A number in a title is a volume only when marked (第3巻, 3巻, (3), vol.3, #3), after a space,
@@ -85,7 +85,9 @@ class CheckOwnedArgs(BaseModel):
         None, description="ISBN-10 or ISBN-13. The surest way to name one edition."
     )
     title: str | None = Field(
-        None, description="The title, or part of it. It may end in the volume: 'ONE PIECE 3'."
+        None,
+        description="The full title. It may end in the volume: 'ONE PIECE 3'. Part of a title, or "
+        "the name of a series without a volume, gives 'maybe' at best.",
     )
     creator: str | None = Field(
         None,
@@ -197,6 +199,26 @@ class _Names:
         if yomi:
             self._names.add(_yomi_key(yomi))
         self._names.discard("")
+        self._titles = self._own_titles(
+            titles, {_key(s) for s in (self.series, meta.get("series")) if s}
+        )
+        if yomi and self.volume is None and not self._read:
+            self._titles.add(_yomi_key(yomi))
+        self._titles.discard("")
+
+    def _own_titles(self, titles: list[str], series: set[str]) -> set[str]:
+        """The titles that name this book alone. Of a volume, one that is the name of its series
+        does not: it is what all volumes are called."""
+        own: set[str] = set()
+        for title in titles:
+            forms = {_key(t) for t in (title, *_without_edition_notes(title))}
+            if self.volume is None or (series and not forms & series):
+                own |= forms
+        return own
+
+    def is_titled(self, title: str) -> bool:
+        """Whether title is the exact title of this book, and not only of its series."""
+        return _key(title) in self._titles or _yomi_key(title) in self._titles
 
     def is_named(self, name: str) -> bool:
         return _key(name) in self._names or _yomi_key(name) in self._names
@@ -257,10 +279,14 @@ def _matches_creator(item: LibraryItem, creator: str) -> bool:
     return False
 
 
-def _find(
-    named: list[_Names], title: str | None, series: str | None, vol: Volume | None
-) -> tuple[list[LibraryItem], bool]:
-    """Items that are the title, series and volume asked for; and whether a volume was given."""
+class _Found(NamedTuple):
+    items: list[LibraryItem]
+    by_volume: bool  # a volume was given
+    exact: bool = True  # False: the title is only like theirs, or the name of their series
+
+
+def _find(named: list[_Names], title: str | None, series: str | None, vol: Volume | None) -> _Found:
+    """Items that are the title, series and volume asked for, else those that may be."""
     in_title = []
     for read in _title_volumes(title or "", at_end=True):
         if not _key(read.name):  # title "第3巻": the series says of what
@@ -270,22 +296,25 @@ def _find(
         elif not read.glued or any(n.is_named(read.name) for n in named):
             in_title.append(read)
 
+    pool = [n for n in named if not series or n.in_series(series)]
+    by_volume = vol is not None or bool(in_title)
     if vol is not None:
         names = [n for n in (series, title) if n]
         names += [r.name for r in in_title if r.volume == vol]
-        found = [n.item for n in named if any(n.is_volume(name, vol) for name in names)]
-    elif title and in_title:
-        found = [n.item for n in named if any(n.is_volume(r.name, r.volume) for r in in_title)]
-        # The whole title may itself be a name that ends in a number (エリア 88).
-        found = found or [n.item for n in named if n.is_named(title)]
-    elif title:
-        found = [n.item for n in named if _matches_title(n.item, title)]
-    else:
-        found = [n.item for n in named if not series or n.is_named(series)]
-    if series:
-        in_series = {n.item.id for n in named if n.in_series(series)}
-        found = [i for i in found if i.id in in_series]
-    return found, vol is not None or bool(in_title)
+        found = [n.item for n in pool if any(n.is_volume(name, vol) for name in names)]
+        return _Found(found, by_volume)
+    if not title:
+        return _Found([n.item for n in pool if not series or n.is_named(series)], by_volume)
+    found = [n.item for n in pool if any(n.is_volume(r.name, r.volume) for r in in_title)]
+    # The whole title may itself be a name that ends in a number (エリア 88).
+    if found := found or [n.item for n in pool if n.is_titled(title)]:
+        return _Found(found, by_volume)
+    similar = [
+        n.item
+        for n in pool
+        if n.is_named(title) or (not in_title and _matches_title(n.item, title))
+    ]
+    return _Found(similar, by_volume, exact=False)
 
 
 def _edition_verdict(found: list[LibraryItem]) -> CheckOwnedResult:
@@ -293,6 +322,10 @@ def _edition_verdict(found: list[LibraryItem]) -> CheckOwnedResult:
     if any(i.status != "wishlist" for i in found):
         return CheckOwnedResult(verdict="different_edition", matches=[i.id for i in found])
     return _status_verdict(found)
+
+
+def _maybe(found: list[LibraryItem]) -> CheckOwnedResult:
+    return _status_verdict(found).model_copy(update={"verdict": "maybe"})
 
 
 _NOT_FOUND = CheckOwnedResult(verdict="not_found", matches=[])
@@ -311,7 +344,11 @@ def check_owned(
     series: str | None = None,
     volume: int | str | None = None,
 ) -> CheckOwnedResult:
-    """Decide whether a book is already owned, lent, wanted or unknown."""
+    """Decide whether a book is already owned, lent, wanted or unknown.
+
+    A title without a volume has to be the exact title of a book. One that is only similar, or
+    that is the name of a series of which some volumes are here, is a "maybe".
+    """
     live = _live(items)
     title = title if title and normalize_text(title) else None
     creator = creator if creator and normalize_name(creator) else None
@@ -331,11 +368,14 @@ def check_owned(
         return _NOT_FOUND
 
     named = [_Names(i) for i in live if not creator or _matches_creator(i, creator)]
+    similar: list[LibraryItem] = []
     for asked in [title, *_without_edition_notes(title or "")]:
-        found, by_volume = _find(named, asked, series, vol)
-        if found:
-            return _edition_verdict(found) if isbn13 and by_volume else _status_verdict(found)
-    return _NOT_FOUND
+        found = _find(named, asked, series, vol)
+        if found.items and found.exact:
+            as_edition = isbn13 and found.by_volume
+            return (_edition_verdict if as_edition else _status_verdict)(found.items)
+        similar = similar or found.items
+    return _maybe(similar) if similar else _NOT_FOUND
 
 
 def _same_book(item: LibraryItem, fields: BookFields) -> bool:
@@ -442,6 +482,7 @@ def check_owned_for_session(
             # My copy may carry the caller's name for the series instead of the record's.
             asked = [(book.series or book.title, volume), (series, volume)]
     items = _live_items(session)
+    unsure = _NOT_FOUND  # or the first "maybe": a surer answer may still follow
     for asked_series, asked_volume in asked:
         result = check_owned(
             items,
@@ -451,15 +492,17 @@ def check_owned_for_session(
             series=asked_series,
             volume=asked_volume,
         )
-        if result.verdict != "not_found":
-            break
-    if result.verdict == "not_found" and record and not record.fields.series_index:
+        if result.verdict not in ("maybe", "not_found"):
+            return result
+        if unsure.verdict == "not_found":
+            unsure = result
+    if record and not record.fields.series_index:
         found = [i for i in _live(items) if _same_book(i, record.fields)]
         if creator and normalize_name(creator):
             found = [i for i in found if _matches_creator(i, creator)]
         if found:
             return _edition_verdict(found)
-    return result
+    return unsure
 
 
 class CheckOwnedResponse(BaseModel):

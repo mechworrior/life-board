@@ -50,6 +50,9 @@ class LibraryPlugin:
             "owned; lent (his, but someone has it); "
             "different_edition (he has the same book under another ISBN); "
             "wishlist (wanted, not owned); "
+            "maybe (not a yes: no book has exactly this title, but items are similar ones, or "
+            "volumes of a series of that name; compare them, or ask again with the full title or "
+            "the volume); "
             "not_found (none of these; also a book he no longer has). "
             "items are the books that matched: check they are the one asked about. "
             "If lookup_unavailable is true, a not_found is not certain: ask again with the title.",

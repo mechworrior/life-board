@@ -123,6 +123,7 @@ class Names {
   private readonly names: Set<string>;
   private readonly read: [name: string, volume: Volume][];
   private readonly volume: Volume | null;
+  private readonly titles: Set<string>; // those that name this book alone
 
   constructor(readonly item: LibraryItemOut) {
     this.volume = toVolume(display(item, "series_index").value);
@@ -147,6 +148,25 @@ class Names {
       yomiKey(yomi),
     ]);
     this.names.delete("");
+    // Of a volume, a title that is the name of its series is what all volumes are called.
+    const series = [display(item, "series").value, metaText(item, "series")]
+      .filter(Boolean)
+      .map(key);
+    const own = titles
+      .map((title) => [title, ...withoutEditionNotes(title)].map(key))
+      .filter(
+        (forms) =>
+          this.volume === null ||
+          (series.length > 0 && !forms.some((f) => series.includes(f))),
+      );
+    this.titles = new Set(own.flat());
+    if (this.volume === null && this.read.length === 0)
+      this.titles.add(yomiKey(yomi));
+    this.titles.delete("");
+  }
+
+  isTitled(title: string) {
+    return this.titles.has(key(title)) || this.titles.has(yomiKey(title));
   }
 
   isNamed(name: string) {
@@ -187,7 +207,12 @@ function matchesTitle(item: LibraryItemOut, title: string): boolean {
   );
 }
 
-function find(named: Names[], title: string): LibraryItemOut[] {
+interface Found {
+  items: LibraryItemOut[];
+  exact: boolean; // false: the title is only like theirs, or the name of their series
+}
+
+function find(named: Names[], title: string): Found {
   const inTitle = titleVolumes(title, true).filter(
     (read) =>
       key(read.name) &&
@@ -196,17 +221,25 @@ function find(named: Names[], title: string): LibraryItemOut[] {
   );
   const pick = (test: (n: Names) => boolean) =>
     named.filter(test).map((n) => n.item);
-  if (inTitle.length === 0) return pick((n) => matchesTitle(n.item, title));
-  const found = pick((n) => inTitle.some((r) => n.isVolume(r.name, r.volume)));
+  const volumes = pick((n) =>
+    inTitle.some((r) => n.isVolume(r.name, r.volume)),
+  );
+  if (volumes.length > 0) return { items: volumes, exact: true };
   // The whole title may itself be a name that ends in a number (エリア 88).
-  return found.length > 0 ? found : pick((n) => n.isNamed(title));
+  const titled = pick((n) => n.isTitled(title));
+  if (titled.length > 0) return { items: titled, exact: true };
+  const similar = pick(
+    (n) =>
+      n.isNamed(title) || (inTitle.length === 0 && matchesTitle(n.item, title)),
+  );
+  return { items: similar, exact: false };
 }
 
 type Held = "owned" | "lent" | "wishlist";
 const HELD: string[] = ["owned", "lent", "wishlist"] satisfies Held[];
 
 export interface OfflineMatch {
-  verdict: Held | "not_found";
+  verdict: Held | "maybe" | "not_found";
   items: LibraryItemOut[];
 }
 
@@ -217,17 +250,26 @@ export function checkOwned(
   const rank = (i: LibraryItemOut) => HELD.indexOf(i.status);
   const live = items.filter((i) => !i.deleted_at && rank(i) >= 0);
   let found: LibraryItemOut[] = [];
+  let similar: LibraryItemOut[] = [];
   const isbn13 = isbn ? normalizeIsbn(isbn) : null;
   if (isbn13)
     found = live.filter((i) => i.isbn13 && normalizeIsbn(i.isbn13) === isbn13);
   if (found.length === 0 && title && normalizeText(title)) {
     const named = live.map((i) => new Names(i));
     for (const asked of [title, ...withoutEditionNotes(title)]) {
-      found = find(named, asked);
-      if (found.length > 0) break;
+      const { items, exact } = find(named, asked);
+      if (exact) {
+        found = items;
+        break;
+      }
+      if (similar.length === 0) similar = items;
     }
   }
-  if (found.length === 0) return { verdict: "not_found", items: [] };
-  const ordered = [...found].sort((a, b) => rank(a) - rank(b));
-  return { verdict: ordered[0].status as Held, items: ordered };
+  const byRank = (a: LibraryItemOut, b: LibraryItemOut) => rank(a) - rank(b);
+  if (found.length > 0) {
+    const ordered = [...found].sort(byRank);
+    return { verdict: ordered[0].status as Held, items: ordered };
+  }
+  if (similar.length === 0) return { verdict: "not_found", items: [] };
+  return { verdict: "maybe", items: [...similar].sort(byRank) };
 }

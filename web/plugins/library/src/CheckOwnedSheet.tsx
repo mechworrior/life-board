@@ -115,6 +115,12 @@ export default function CheckOwnedSheet() {
               : (VERDICT_LABEL[result.data.verdict] ?? result.data.verdict)}
           </p>
           <CopyNote offline={result.data.offline} />
+          {result.data.verdict === "maybe" && (
+            <p className="text-sm">
+              Check whether yours is among these. For a series, add the volume
+              to the title.
+            </p>
+          )}
           {result.data.lookup_unavailable &&
             result.data.verdict === "not_found" && (
               <p className="text-sm">

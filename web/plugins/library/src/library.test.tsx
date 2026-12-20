@@ -389,6 +389,18 @@ it("CheckOwnedSheet sends title otherwise", async () => {
   );
 });
 
+it("CheckOwnedSheet says maybe for a similar title and lists the books", async () => {
+  await check("Bers", "maybe");
+  expect(screen.getByRole("status")).toHaveTextContent("Maybe: no exact match");
+  expect(screen.getByText(/Check whether yours is among these/)).toBeVisible();
+  expect(screen.getByText("Berserk #1")).toBeVisible();
+});
+
+it("CheckOwnedSheet explains only a maybe", async () => {
+  await check("Berserk", "owned");
+  expect(screen.queryByText(/Check whether/)).toBeNull();
+});
+
 it("CheckOwnedSheet rejects a bad check digit without calling the API", () => {
   const calls = mockApi(() => ({}));
   renderWithQuery(<CheckOwnedSheet />);
