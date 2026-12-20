@@ -519,6 +519,17 @@
     ]
   },
   {
+    "name": "a book without a volume beside volumes of the same name",
+    "items": [
+      {"id": "box", "title": "進撃の巨人"},
+      {"id": "v1", "title": "進撃の巨人", "series": "進撃の巨人", "series_index": "1"},
+      {"id": "v2", "title": "進撃の巨人 2"}
+    ],
+    "asks": [
+      {"title": "進撃の巨人", "verdict": "owned", "matches": ["box"]}
+    ]
+  },
+  {
     "name": "a first book beside another one of a series named like it",
     "items": [
       {"id": "d1", "title": "Dune", "series": "Dune Chronicles", "series_index": "1"},
