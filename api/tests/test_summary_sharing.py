@@ -415,9 +415,8 @@ def test_range_over_the_cap_is_busy_at_its_deadline(
         gate.wait()
         return Summary(metrics={})
 
-    # Busy comes at the deadline, not before it. Not waiting on past it is shown by the answer
-    # coming at all: the two calls it waits for stay hung until the gate opens.
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.5)
+    # Busy comes at the deadline, while the two calls it waits for stay hung.
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 2.0)
     app = create_app([FakePlugin("aa", handler=hang)])
     _two_hung_ranges(app, gate)
     third = {"start": "2026-03-01T00:00:00Z", "end": "2026-04-01T00:00:00Z"}
@@ -432,7 +431,7 @@ def test_range_over_the_cap_is_busy_at_its_deadline(
     request.start()
     request.join(60)
     assert [kind for kind, _ in out] == ["busy"]
-    assert out[0][1] > 0.45
+    assert 1.9 < out[0][1] < 5  # 3 s to spare for a slow machine
 
 
 def test_cancelled_waiter_does_not_cancel_the_shared_call(gate: threading.Event) -> None:
