@@ -63,6 +63,13 @@ export default function CheckOwnedSheet() {
           <p role="status" className="text-lg font-semibold">
             {VERDICT_LABEL[result.data.verdict] ?? result.data.verdict}
           </p>
+          {result.data.lookup_unavailable &&
+            result.data.verdict === "not_found" && (
+              <p className="text-sm">
+                This ISBN couldn't be looked up just now, so another edition you
+                own may have been missed. Check again later, or try the title.
+              </p>
+            )}
           <ul className="divide-y text-sm">
             {result.data.items.map((item) => (
               <li

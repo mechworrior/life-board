@@ -318,7 +318,10 @@ def test_check_owned_survives_a_failed_lookup(client_with, make_ndl_client, hand
     with client_with(make_ndl_client(handler)) as client:
         _add(client, **OWNED_24, isbn13=OTHER)
         r = _check(client, isbn=SHANGRILA)
-        assert (r.status_code, r.json()) == (200, {"verdict": "not_found", "items": []})
+        assert (r.status_code, r.json()) == (
+            200,
+            {"verdict": "not_found", "items": [], "lookup_unavailable": True},
+        )
         assert _check(client, isbn=SHANGRILA, title="mine").json()["verdict"] == "owned"
 
 
@@ -333,6 +336,7 @@ def test_check_owned_does_not_wait_for_a_slow_lookup(client_with, monkeypatch) -
     with client_with(Hanging(httpx.AsyncClient())) as client:
         r = _check(client, isbn=SHANGRILA)
     assert (r.status_code, r.json()["verdict"]) == (200, "not_found")
+    assert r.json()["lookup_unavailable"] is True
     assert time.monotonic() - started < 10
 
 

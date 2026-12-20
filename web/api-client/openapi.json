@@ -408,6 +408,11 @@
             "title": "Items",
             "type": "array"
           },
+          "lookup_unavailable": {
+            "default": false,
+            "title": "Lookup Unavailable",
+            "type": "boolean"
+          },
           "verdict": {
             "enum": [
               "owned",

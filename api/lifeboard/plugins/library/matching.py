@@ -399,6 +399,8 @@ def check_owned_for_session(
 class CheckOwnedResponse(BaseModel):
     verdict: Verdict
     items: list[LibraryItemOut]
+    # The ISBN could not be looked up just now, so another edition may have been missed.
+    lookup_unavailable: bool = False
 
 
 def check_owned_response(session: Session, **kwargs) -> CheckOwnedResponse:
