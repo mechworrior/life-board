@@ -41,7 +41,8 @@ export function WorkoutFields({
           onChange={(e) => onChange({ kind: e.target.value })}
         />
       </label>
-      <div className="grid grid-cols-2 gap-3">
+      {/* One column where a date would be cut off: the form in a past week on a small phone. */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-3">
         <label className="block min-w-0 space-y-1 text-sm">
           <span>Minutes (optional)</span>
           <input
