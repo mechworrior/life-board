@@ -207,7 +207,7 @@ def _sync_count(ctx: Ctx, args: _Args) -> _Answer:
 
 
 TOOL = McpTool(
-    name="fake.count_things",
+    name="fake_count_things",
     description="Count things.",
     input_model=_Args,
     output_model=_Answer,
@@ -221,7 +221,9 @@ def _tool_plugin(*tools: McpTool) -> FakePlugin:
     return plugin
 
 
-@pytest.mark.parametrize("name", ["fake.count", "fake.count_things", "fake.top_10", "fake.x2"])
+@pytest.mark.parametrize(
+    "name", ["fake_count", "fake_count_things", "fake_top_10", "fake_x2", "fake_" + "a" * 59]
+)
 def test_tool_with_a_good_name_accepted(name: str) -> None:
     validate_plugins([_tool_plugin(replace(TOOL, name=name))])
 
@@ -232,19 +234,20 @@ def test_tool_with_a_good_name_accepted(name: str) -> None:
         "",
         "count",
         "fake",
-        "fake.",
-        "other.count",
+        "fake_",
+        "other_count",
         "fakecount",
-        "fake_count",
-        "fake.Count",
-        "fake.count-things",
-        "fake.count.things",
-        "fake.count__things",
-        "fake._count",
-        "fake.count_",
-        "fake.1count",
-        "fake.count\n",
-        " fake.count",
+        "fake.count",
+        "fake_Count",
+        "fake_count-things",
+        "fake_count.things",
+        "fake_count__things",
+        "fake__count",
+        "fake_count_",
+        "fake_1count",
+        "fake_count\n",
+        " fake_count",
+        "fake_" + "a" * 60,
     ],
 )
 def test_tool_with_a_bad_name_rejected(name: str) -> None:
@@ -253,7 +256,7 @@ def test_tool_with_a_bad_name_rejected(name: str) -> None:
 
 
 def test_duplicate_tool_rejected() -> None:
-    with pytest.raises(PluginRegistryError, match="duplicate tool 'fake.count_things'"):
+    with pytest.raises(PluginRegistryError, match="duplicate tool 'fake_count_things'"):
         validate_plugins([_tool_plugin(TOOL, replace(TOOL, description="Again."))])
 
 
@@ -270,7 +273,7 @@ def test_duplicate_tool_rejected() -> None:
     ],
 )
 def test_bad_tool_rejected_at_startup(change: dict[str, Any], match: str) -> None:
-    with pytest.raises(PluginRegistryError, match=f"fake.count_things.*{match}"):
+    with pytest.raises(PluginRegistryError, match=f"fake_count_things.*{match}"):
         create_app([_tool_plugin(replace(TOOL, **change))])
 
 

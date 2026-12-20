@@ -110,7 +110,7 @@ def test_plugin_attributes() -> None:
     assert plugin.name == "Library"
     assert plugin.description == "Books I own, lend and want, with NDL lookups."
     assert isinstance(plugin.router, APIRouter)
-    assert {t.name for t in plugin.tools} == {"library.check_owned", "library.series_status"}
+    assert {t.name for t in plugin.tools} == {"library_check_owned", "library_series_status"}
     assert all(isinstance(t, McpTool) for t in plugin.tools)
     for tool in plugin.tools:  # the declared models are the ones the handler is written for
         hints = get_type_hints(tool.handler)

@@ -43,7 +43,7 @@ class McpTool[In: BaseModel, Out: BaseModel]:
     checks every field at startup.
     """
 
-    name: str  # <plugin id>.<snake_case>
+    name: str  # <plugin id>_<snake_case>, at most 64 characters
     description: str  # what the agent reads to decide when to call it
     input_model: type[In]
     output_model: type[Out]

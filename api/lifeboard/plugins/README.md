@@ -69,7 +69,7 @@ Datetimes go out in UTC; naive ones are taken to be UTC already.
 
 - The handler is `async def handler(ctx: Ctx, args: <input_model>) -> <output_model>`; both models are
   pydantic models.
-- The name is `<id>.<snake_case>`, for example `library.check_owned`. The description tells the agent
+- The name is `<id>_<snake_case>`, for example `library_check_owned`. The description tells the agent
   when to call it.
 - Tools are read-only: `ctx.session` is the same kind of write-refusing session `summary()` gets.
 - Raise `ToolInputError("...")` when the caller can fix the call; that message is shown. Any other

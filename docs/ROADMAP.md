@@ -118,7 +118,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Goal:** Claude can answer from Life-Board data.
 - **In:**
   - MCP server at `/mcp` with token auth and call logging.
-  - Tools: `list_plugins`, `get_summary`, `get_entries`, and the plugin tools `library.check_owned` and `library.series_status`.
+  - Tools: `list_plugins`, `get_summary`, `get_entries`, and the plugin tools `library_check_owned` and `library_series_status`.
 - **Needs:** M1 (registry) and M3 (library summary and tools).
 - **Parallel:** can overlap with M4.
 - **Done when:** an MCP client asks "do I already own X?" and gets the right answer.

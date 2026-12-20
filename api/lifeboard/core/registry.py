@@ -15,7 +15,8 @@ PLUGINS: list[ServerPlugin] = [
 ]
 
 SLUG = re.compile(r"[a-z][a-z0-9]*")
-_TOOL = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")  # the part after "<plugin id>."
+_TOOL = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")  # the part after "<plugin id>_"
+MAX_TOOL_NAME = 64  # Claude's tool-name limit; its pattern is ^[a-zA-Z0-9_-]{1,64}$
 
 
 # Ids the core owns under /api (auth, core, mcp included), plus names of internal tables
@@ -73,10 +74,11 @@ def _validate_tools(plugin: ServerPlugin) -> None:
     """MCP tools follow the McpTool contract (ADR 0014)."""
     seen: set[str] = set()
     for tool in plugin.tools:
-        prefix, _, rest = tool.name.partition(".")
-        if prefix != plugin.id or not _TOOL.fullmatch(rest):
+        prefix, _, rest = tool.name.partition("_")
+        if prefix != plugin.id or not _TOOL.fullmatch(rest) or len(tool.name) > MAX_TOOL_NAME:
             raise PluginRegistryError(
-                f"plugin {plugin.id!r} tool name {tool.name!r} must be '{plugin.id}.<snake_case>'"
+                f"plugin {plugin.id!r} tool name {tool.name!r} must be '{plugin.id}_<snake_case>',"
+                f" at most {MAX_TOOL_NAME} characters"
             )
         if tool.name in seen:
             raise PluginRegistryError(f"duplicate tool {tool.name!r}")
