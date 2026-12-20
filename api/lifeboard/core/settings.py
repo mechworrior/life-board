@@ -173,10 +173,6 @@ class Settings:
     github_token: str = field(
         default_factory=lambda: os.environ.get("GITHUB_TOKEN", ""), repr=False
     )
-    backup_s3_endpoint: str = field(
-        default_factory=lambda: os.environ.get("BACKUP_S3_ENDPOINT", "")
-    )
-    backup_s3_bucket: str = field(default_factory=lambda: os.environ.get("BACKUP_S3_BUCKET", ""))
     log_level: str = field(
         default_factory=lambda: os.environ.get("LOG_LEVEL", "").strip() or "INFO"
     )
