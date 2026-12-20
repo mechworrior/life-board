@@ -43,7 +43,9 @@ class LibraryPlugin:
         ),
         McpTool(
             name="library_series_status",
-            description="List owned volumes of a series and the gaps below the highest.",
+            description="Which numbered volumes of a series Tony has, and the gaps below the "
+            "highest. A lent volume counts as owned; one only on the wishlist is a gap. "
+            "Later volumes may exist: it knows only his shelves.",
             input_model=SeriesStatusArgs,
             output_model=SeriesStatus,
             handler=series_status_tool,

@@ -344,24 +344,21 @@ def _same_book(item: LibraryItem, fields: BookFields) -> bool:
 
 
 def series_status(items: list[LibraryItem], series: str) -> SeriesStatus:
-    """Which volumes of a series are held, which are missing below the highest."""
-    ns = normalize_text(series)
+    """Which volumes of a series are held, which are missing below the highest. The volumes
+    are those check_owned finds, so a gap is never one it would call owned or lent."""
     volumes: set[int] = set()
     other: set[str] = set()
     for item in items:
-        s = _series(item)
         if item.deleted_at is not None or item.status not in ("owned", "lent"):
             continue
-        if not s or normalize_text(s) != ns:
+        names = _Names(item)
+        if not names.in_series(series):
             continue
-        idx = _series_index(item)
-        if not idx:
-            continue
-        vol = parse_volume(idx)
-        if vol is None:
-            other.add(idx)
-        else:
-            volumes.add(vol)
+        for volume in names.volumes(series):
+            if isinstance(volume, int):
+                volumes.add(volume)
+            else:  # the index as I wrote it, if that is where it comes from
+                other.add((_series_index(item) or volume) if volume == names.volume else volume)
     owned = sorted(volumes)
     highest = owned[-1] if owned else None
     gaps = [n for n in range(1, (highest or 0) + 1) if n not in volumes]
@@ -513,4 +510,11 @@ async def series_status_tool(ctx: Ctx, args: SeriesStatusArgs) -> SeriesStatus:
     """MCP tool: which volumes of a series are owned and which are missing?"""
     if not normalize_text(args.series):
         raise ToolInputError("give a series")
-    return series_status_for_session(ctx.session, args.series)
+    items = _live_items(ctx.session)
+    # "No gaps" would be a wrong answer about a series I don't know by that name.
+    if not any(_Names(i).is_named(args.series) for i in _live(items)):
+        raise ToolInputError(
+            "series: no owned, lent or wanted book is in a series of that name; "
+            "give its full name, which get_entries can find from a part of it"
+        )
+    return series_status(items, args.series)

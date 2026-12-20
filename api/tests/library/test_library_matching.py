@@ -585,6 +585,45 @@ def test_check_owned_tool_refuses_an_empty_question(library_session, args, messa
         asyncio.run(check_owned_tool(_ctx(library_session), CheckOwnedArgs(**args)))
 
 
+def test_series_status_counts_volumes_known_only_by_title() -> None:
+    items = [
+        _item("y1", title="よつばと! 1"),
+        _item("y2", "lent", title="よつばと! (2)"),
+        _item("y3", title="よつばと!", series="よつばと!", series_index="3"),
+        _item("y5", title="5巻", series="よつばと!", series_index="vol.5"),
+        _item("w4", "wishlist", title="よつばと! 4"),
+        _item("other", title="別の本 4", series="別の本", series_index="4"),
+    ]
+    status = series_status(items, "よつばと!")
+    assert (status.owned_volumes, status.gaps, status.highest) == ([1, 2, 3, 5], [4], 5)
+    assert status.other_volumes == []
+    for volume in range(1, 7):
+        held = check_owned(items, series="よつばと!", volume=volume).verdict in ("owned", "lent")
+        assert held == (volume in (1, 2, 3, 5))
+
+
+def test_series_status_tells_an_unknown_series_from_one_without_gaps(library_session) -> None:
+    for item in (
+        _titan(1),
+        _item("g", "gone", title="売った本 1", series="売った本", series_index="1"),
+        _item("w", "wishlist", title="欲しい本 2", series="欲しい本", series_index="2"),
+    ):
+        library_session.add(item)
+    library_session.commit()
+
+    def ask(series: str) -> tuple:
+        args = SeriesStatusArgs(series=series)
+        status = asyncio.run(series_status_tool(_ctx(library_session), args))
+        return status.owned_volumes, status.gaps
+
+    assert ask("進撃の巨人") == ([1], [])
+    assert ask("しんげきのきょじん") == ([1], [])
+    assert ask("欲しい本") == ([], [])  # wanted, none held
+    for unknown in ("巨人", "売った本", "なし"):
+        with pytest.raises(ToolInputError, match="full name"):
+            ask(unknown)
+
+
 @pytest.mark.parametrize("series", ["", " ", "・"])
 def test_series_status_tool_refuses_a_blank_series(library_session, series) -> None:
     with pytest.raises(ToolInputError, match="give a series"):

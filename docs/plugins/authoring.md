@@ -72,7 +72,7 @@ Ask Tony before adding a dependency or a service that needs a key.
 
 - Share the logic with the HTTP route (`check_owned_for_session`), so a tool and its route use one matching. They can still differ: the route looks up an unknown ISBN at NDL and a read-only tool cannot, so a tool may answer `not_found` where the route finds the book.
 - Tools only read. Raise `ToolInputError` for a mistake the agent can fix, such as an invalid ISBN.
-- Refuse what the route refuses. A call with nothing to search for (`check_owned_tool`) or an empty `series` (`series_status_tool`) raises `ToolInputError` with the route's message. An empty answer would read as "you own nothing".
+- Refuse what the route refuses. A call with nothing to search for (`check_owned_tool`) or an empty `series` (`series_status_tool`) raises `ToolInputError` with the route's message. An empty answer would read as "you own nothing". For the same reason `series_status_tool` refuses a series no book is in, where the route answers with empty lists.
 - Set `model_config = ConfigDict(extra="forbid")` on the args model, so a misspelled field fails instead of being dropped and the call running without it.
 - Write the description for the agent: what it answers, not how.
 
