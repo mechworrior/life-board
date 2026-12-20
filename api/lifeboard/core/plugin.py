@@ -94,7 +94,7 @@ class Job:
 
     name: str  # snake_case, unique in the plugin; for the log
     run: Callable[[], Awaitable[None]]
-    interval: float  # seconds from the end of one run to the start of the next
+    interval: float  # seconds from the end of one run to the start of the next, at most 30 days
     first_delay: float  # seconds from the app's start to the first run
 
 
