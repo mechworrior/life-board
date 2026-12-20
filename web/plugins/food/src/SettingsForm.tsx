@@ -48,7 +48,10 @@ export function SettingsForm({ log, today }: { log: LocalLog; today: Day }) {
 
   return (
     <form className="space-y-3" onSubmit={submit} noValidate>
-      <fieldset disabled={offline} className="grid gap-3 sm:grid-cols-2">
+      <fieldset
+        disabled={offline}
+        className="grid min-w-0 gap-3 sm:grid-cols-2"
+      >
         <div className="space-y-1">
           <label className="block space-y-1 text-sm">
             <span>Daily goal in kcal</span>

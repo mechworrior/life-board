@@ -277,8 +277,12 @@ it.each([true, false])(
     server.online = online;
     show(<LogMealSheet />);
     type("kcal", "500");
-    click("Save");
-    click("Save");
+    const save = screen.getByRole("button", { name: "Save" });
+    act(() => {
+      // Both before React can disable the button.
+      fireEvent.click(save);
+      fireEvent.click(save);
+    });
     expect(await screen.findByRole("status")).toHaveTextContent(
       online ? /^Saved:/ : /^Saved on this device:/,
     );
@@ -290,14 +294,16 @@ it.each([true, false])(
 it("a retry after a failed save is the same meal; the next one is another", async () => {
   show(<LogMealSheet />);
   const real = globalThis.fetch;
-  globalThis.fetch = (async (input: Request) =>
-    input.method === "PUT"
-      ? Response.json({}, { status: 500 })
-      : real(input)) as typeof fetch;
+  // The server takes the meal, but the answer is an error.
+  globalThis.fetch = (async (input: Request) => {
+    const answer = await real(input);
+    return input.method === "PUT" ? Response.json({}, { status: 500 }) : answer;
+  }) as typeof fetch;
   type("kcal", "500");
   click("Save");
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
   expect(await listQueue()).toEqual([]);
+  expect(server.meals.size).toBe(1);
   server.loseAnswers = true;
   globalThis.fetch = real;
   click("Save");
@@ -307,6 +313,7 @@ it("a retry after a failed save is the same meal; the next one is another", asyn
   server.loseAnswers = false;
   await sendQueue();
   click("Log another");
+  expect(screen.getByRole("form", { name: "Log meal" })).toHaveFocus();
   type("kcal", "300");
   click("Save");
   await screen.findByText(/^Saved: Dinner, 300 kcal/);
@@ -456,6 +463,7 @@ it("corrects a saved meal and keeps what another device changed", async () => {
     name: "Green curry",
     updated_at: EVENING.toISOString(),
   });
+  expect(screen.getByRole("form", { name: "Change Curry" })).toHaveFocus();
   type("kcal", "900");
   saveRow();
   const row = await within(day()).findByRole("button", { name: /Green curry/ });

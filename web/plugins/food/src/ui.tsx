@@ -34,10 +34,18 @@ export function Problem({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** A message that takes the focus, because the form that had it is gone. */
+/** For an element (tabIndex -1) that replaces the one that had the focus. */
+export function useFocusOnMount<E extends HTMLElement>(wanted = true) {
+  const ref = useRef<E>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it appears
+  useEffect(() => {
+    if (wanted) ref.current?.focus();
+  }, []);
+  return ref;
+}
+
 export function Done({ children }: { children: React.ReactNode }) {
-  const ref = useRef<HTMLParagraphElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  const ref = useFocusOnMount<HTMLParagraphElement>();
   return (
     <p ref={ref} role="status" tabIndex={-1} className="text-base outline-none">
       {children}

@@ -20,6 +20,7 @@ import {
   primaryBtn,
   SlotAndDay,
   secondaryBtn,
+  useFocusOnMount,
   useNow,
 } from "./ui";
 
@@ -40,10 +41,31 @@ const newIds = () => ({
 
 /** Logs meals, one after the other. `on` is the day to offer instead of today. */
 export function LogMealForm({ on }: { on?: Day }) {
+  const [round, setRound] = useState(0);
+  return (
+    <OneMeal
+      key={round}
+      on={on}
+      again={round > 0}
+      next={() => setRound(round + 1)}
+    />
+  );
+}
+
+function OneMeal({
+  on,
+  again,
+  next,
+}: {
+  on?: Day;
+  again: boolean; // opened by "Log another", which had the focus
+  next: () => void;
+}) {
+  const form = useFocusOnMount<HTMLFormElement>(again);
   const now = useNow();
   const today = dayAt(now);
   const favourites = useWeek(today).data?.favourites ?? [];
-  const [ids, setIds] = useState(newIds);
+  const [ids] = useState(newIds);
   const [typed, setTyped] = useState(EMPTY);
   const [keep, setKeep] = useState(false);
   const [error, setError] = useState("");
@@ -98,13 +120,6 @@ export function LogMealForm({ on }: { on?: Day }) {
     send({ slot, name: name || null, kcal: amount }, keep && !picked);
   }
 
-  function again() {
-    setIds(newIds());
-    setTyped(EMPTY);
-    setKeep(false);
-    setSaved(undefined);
-  }
-
   if (saved)
     return (
       <div className="space-y-3">
@@ -121,16 +136,23 @@ export function LogMealForm({ on }: { on?: Day }) {
         {saved.favouriteFailed && (
           <Problem>The favourite could not be saved.</Problem>
         )}
-        <button type="button" className={primaryBtn} onClick={again}>
+        <button type="button" className={primaryBtn} onClick={next}>
           Log another
         </button>
       </div>
     );
 
   return (
-    <form className="space-y-4" onSubmit={submit} noValidate>
+    <form
+      ref={form}
+      tabIndex={-1}
+      aria-label="Log meal"
+      className="space-y-4 outline-none"
+      onSubmit={submit}
+      noValidate
+    >
       {favourites.length > 0 && (
-        <fieldset>
+        <fieldset className="min-w-0">
           <legend className="pb-1 text-sm">Favourites</legend>
           <div className="flex max-h-36 flex-wrap gap-2 overflow-y-auto">
             {favourites.map((f) => (

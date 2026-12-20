@@ -27,6 +27,7 @@ import {
   SlotAndDay,
   secondaryBtn,
   UnsentChip,
+  useFocusOnMount,
 } from "./ui";
 
 const NEEDS_CONNECTION =
@@ -57,6 +58,7 @@ function EditForm<Fields extends { deleted_at: string | null }>({
   children: ReactNode;
 }) {
   const [error, setError] = useState("");
+  const ref = useFocusOnMount<HTMLFormElement>();
 
   function change(changes: Partial<Fields>) {
     setError("");
@@ -91,12 +93,14 @@ function EditForm<Fields extends { deleted_at: string | null }>({
 
   return (
     <form
+      ref={ref}
+      tabIndex={-1}
       aria-label={`Change ${title}`}
-      className="space-y-3 p-3"
+      className="space-y-3 p-3 outline-none"
       onSubmit={submit}
       noValidate
     >
-      <fieldset disabled={locked} className="space-y-3">
+      <fieldset disabled={locked} className="min-w-0 space-y-3">
         {children}
       </fieldset>
       {locked && <p className="text-sm">{NEEDS_CONNECTION}</p>}
