@@ -117,7 +117,7 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
     } finally {
       starting.current = false;
     }
-    if (gone.current) {
+    if (gone.current || document.hidden) {
       s.getTracks().forEach((t) => {
         t.stop();
       });
@@ -138,6 +138,10 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
     Promise.resolve(el.play?.()).catch(() => {});
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    const onVisibility = () => {
+      if (document.hidden) stopLive();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     async function tick() {
       try {
         const detect = await detector();
@@ -163,6 +167,7 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
     tick();
     return () => {
       stopped = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(timer);
     };
   }, [live]);

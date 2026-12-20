@@ -57,6 +57,7 @@ afterEach(() => {
   cleanup();
   vi.resetAllMocks();
   Reflect.deleteProperty(HTMLMediaElement.prototype, "readyState");
+  Reflect.deleteProperty(document, "hidden");
 });
 
 const videoHasFrames = () =>
@@ -310,6 +311,41 @@ it("a photo result arriving after Cancel is dropped", async () => {
   expect(onDetected).not.toHaveBeenCalled();
 });
 
+it("stops the camera when the page is hidden, and can start it again", async () => {
+  const { stop, stream } = fakeStream();
+  setCamera(true, async () => stream);
+  decodes();
+  renderWithQuery(<Closable onDetected={vi.fn()} />);
+  fireEvent.click(liveButton());
+  await screen.findByLabelText("Camera preview");
+  fireEvent(document, new Event("visibilitychange")); // still visible
+  expect(stop).not.toHaveBeenCalled();
+  const hidden = vi.fn(() => true);
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    get: hidden,
+  });
+  fireEvent(document, new Event("visibilitychange"));
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(screen.queryByLabelText("Camera preview")).not.toBeInTheDocument();
+  hidden.mockReturnValue(false);
+  fireEvent.click(liveButton());
+  await screen.findByLabelText("Camera preview");
+});
+
+it("a camera granted while the page is hidden is stopped", async () => {
+  const { stop, stream } = fakeStream();
+  setCamera(true, async () => stream);
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    value: true,
+  });
+  renderWithQuery(<Closable onDetected={vi.fn()} />);
+  fireEvent.click(liveButton());
+  await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
+  expect(liveButton()).toBeInTheDocument();
+});
+
 it("live: a scanner that fails to load says so, stops, and loads again", async () => {
   const { stop, stream } = fakeStream();
   setCamera(true, async () => stream);
@@ -340,6 +376,33 @@ it("live: a fallback decoder that fails to load is dropped too", async () => {
   renderWithQuery(<Closable onDetected={onDetected} />);
   fireEvent.click(liveButton());
   await screen.findByText(/scanner failed to load/i);
+  fireEvent.click(liveButton());
+  await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN));
+});
+
+it("a load that fails after the page was hidden is not kept", async () => {
+  setCamera(true, async () => fakeStream().stream);
+  videoHasFrames();
+  decodes(ISBN);
+  const gate = deferred();
+  vi.mocked(loadDecoder).mockImplementationOnce(async () => {
+    await gate.promise;
+    throw new DecoderLoadError();
+  });
+  const onDetected = vi.fn();
+  renderWithQuery(<Closable onDetected={onDetected} />);
+  fireEvent.click(liveButton());
+  await screen.findByLabelText("Camera preview");
+  const hidden = vi.fn(() => true);
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    get: hidden,
+  });
+  fireEvent(document, new Event("visibilitychange"));
+  hidden.mockReturnValue(false);
+  gate.resolve();
+  await settle();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   fireEvent.click(liveButton());
   await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN));
 });
