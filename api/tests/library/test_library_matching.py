@@ -109,9 +109,9 @@ def test_full_text_title_and_creator() -> None:
         ),
         _item("b", "wishlist", title="別の本", creators=[{"name": "山田太郎"}]),
     ]
-    assert check_owned(items, title="手帳の秘密").matches == ["a"]
-    assert check_owned(items, title="14万人").matches == ["a"]
-    assert check_owned(items, title="ほぼにち てちょう").verdict == "owned"
+    for part in ("手帳の秘密", "14万人", "ほぼにち てちょう"):
+        result = check_owned(items, title=part)
+        assert (result.verdict, result.matches) == ("maybe", ["a"])
     assert check_owned(items, creator="山田, 浩子").matches == ["a"]
     assert check_owned(items, creator="やまだ ひろこ").matches == ["a"]
     assert check_owned(items, title="手帳", creator="山田太郎").verdict == "not_found"
@@ -312,14 +312,26 @@ def test_volume_given_apart_from_the_title(asked) -> None:
     [
         {"series": "進撃の巨人"},
         {"series": "しんげきのきょじん"},
-        {"title": "進撃の巨人"},
-        {"title": "進撃の巨人", "volume": " "},
-        {"title": "進撃の巨人", "series": "進撃の巨人"},
     ],
 )
 def test_series_only_answers_for_the_series(asked) -> None:
     result = check_owned(TITANS, **asked)
     assert (result.verdict, result.matches) == ("owned", ["t1", "t3"])
+    assert check_owned([_item("x", title="別の本")], **asked).verdict == "not_found"
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"title": "進撃の巨人"},
+        {"title": "しんげきのきょじん"},
+        {"title": "進撃の巨人", "volume": " "},
+        {"title": "進撃の巨人", "series": "進撃の巨人"},
+    ],
+)
+def test_a_title_that_names_a_series_is_a_maybe(asked) -> None:
+    result = check_owned(TITANS, **asked)
+    assert (result.verdict, result.matches) == ("maybe", ["t1", "t3"])
     assert check_owned([_item("x", title="別の本")], **asked).verdict == "not_found"
 
 
@@ -363,11 +375,11 @@ def test_volume_held_only_in_the_item_title(asked, verdict) -> None:
         ("X23", "X2 3", "not_found"),
         ("C# 3", "C# 3", "owned"),
         ("1984", "1984", "owned"),
-        ("2001年宇宙の旅", "2001", "owned"),
+        ("2001年宇宙の旅", "2001", "maybe"),
         ("2001年宇宙の旅", "200", "not_found"),
         ("14万人の本", "4万人", "not_found"),
         ("ゴルゴ13", "ゴルゴ13", "owned"),
-        ("1Q84 BOOK1", "1Q84", "owned"),
+        ("1Q84 BOOK1", "1Q84", "maybe"),
         ("1Q84 BOOK 1", "1Q84 BOOK 2", "not_found"),
         ("謎解き1Q84", "1Q84", "not_found"),
         ("Revol 3", "Revol 3", "owned"),
@@ -380,7 +392,7 @@ def test_digit_runs_match_whole(held, asked, verdict) -> None:
 
 def test_series_name_ending_in_a_number_is_not_a_volume() -> None:
     items = [_item("g5", title="俺の列伝", series="ゴルゴ13", series_index="5")]
-    assert check_owned(items, title="ゴルゴ13").verdict == "owned"
+    assert check_owned(items, title="ゴルゴ13").verdict == "maybe"
     assert check_owned(items, title="ゴルゴ13 5").verdict == "owned"
     assert check_owned(items, title="ゴルゴ13 6").verdict == "not_found"
     assert check_owned(items, title="ゴルゴ13", volume=6).verdict == "not_found"
@@ -505,12 +517,23 @@ def test_only_known_labels_are_dropped_from_a_title(items, title, verdict) -> No
 
 
 def test_number_glued_to_an_unknown_name_is_part_of_the_title() -> None:
-    assert check_owned(_held("ゴルゴ13外伝"), title="ゴルゴ13").verdict == "owned"
+    assert check_owned(_held("ゴルゴ13外伝"), title="ゴルゴ13").verdict == "maybe"
 
 
 def test_whole_title_can_be_a_series_name_that_ends_in_a_number() -> None:
     items = [_item("a", title="撃墜", series="エリア88", series_index="5")]
-    assert check_owned(items, title="エリア 88").verdict == "owned"
+    assert check_owned(items, title="エリア 88").verdict == "maybe"
+
+
+def test_the_exact_title_is_looked_for_in_the_series_and_by_the_creator_asked_for() -> None:
+    items = [
+        _item("a", title="短編集", series="春", creators=[{"name": "山田"}]),
+        _item("b", title="短編集 補遺", series="夏", creators=[{"name": "佐藤"}]),
+    ]
+    assert check_owned(items, title="短編集").matches == ["a"]
+    for more in ({"series": "夏"}, {"creator": "佐藤"}):
+        result = check_owned(items, title="短編集", **more)
+        assert (result.verdict, result.matches) == ("maybe", ["b"])
 
 
 def _record_xml(title: str, creator: str | None = None) -> str:
@@ -567,6 +590,28 @@ def test_another_edition_of_a_book_without_a_volume(library_session, held, recor
     library_session.commit()
     result = check_owned_for_session(library_session, isbn=EXPANSION)
     assert (result.verdict, result.matches) == (verdict, [] if verdict == "not_found" else ["h"])
+
+
+def test_a_maybe_by_title_gives_way_to_what_the_isbn_says(library_session, ndl_xml) -> None:
+    def ask(isbn: str, title: str) -> tuple:
+        result = check_owned_for_session(library_session, isbn=isbn, title=title)
+        return result.verdict, result.matches
+
+    library_session.add(_item("book", title="容疑者Xの献身", isbn13=REGULAR))
+    library_session.add(_item("guide", title="容疑者Xの献身 解説"))
+    library_session.add(
+        LibraryLookupCache(
+            isbn13=EXPANSION,
+            source="ndl",
+            status="found",
+            raw=_record_xml("容疑者Xの献身"),
+            fetched_at=NOW,
+        )
+    )
+    library_session.commit()
+    assert ask(EXPANSION, "容疑者X") == ("different_edition", ["book"])
+    assert ask(REGULAR, "容疑者X") == ("owned", ["book"])
+    assert ask("9784101010014", "容疑者X") == ("maybe", ["book", "guide"])
 
 
 @pytest.mark.parametrize(

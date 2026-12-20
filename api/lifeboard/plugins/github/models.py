@@ -11,6 +11,8 @@ Kind = Literal["pr", "review", "issue"]
 # unknown: the token may not read it, or there were too many PRs to ask for each.
 Ci = Literal["passing", "failing", "pending", "none", "unknown"]
 ErrorKind = Literal["token_rejected", "forbidden", "rate_limited", "unreachable", "unexpected"]
+# GitHub's verdict on the token. It holds until a refresh works, whatever else fails meanwhile.
+TOKEN_ERRORS: tuple[ErrorKind, ...] = ("token_rejected", "forbidden")
 Status = Literal["not_configured", "waiting", "ok", "error"]
 
 
@@ -52,7 +54,9 @@ class GithubState(SQLModel, table=True):
     unreadable_owners: list[str] = Field(
         default_factory=list, sa_column=Column(JSON, nullable=False)
     )
-    error: ErrorKind | None = Field(default=None, sa_type=String)  # why the last one failed
+    error: ErrorKind | None = Field(
+        default=None, sa_type=String
+    )  # why the last one failed (TOKEN_ERRORS)
     retry_at: datetime | None = None  # ask nothing before this (rate limit)
     limited: int = 0  # rate limits in a row
 

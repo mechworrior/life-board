@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -37,6 +37,7 @@ from lifeboard.plugins.library.models import (
     LookupResult,
     Status,
     effective,
+    lookup_missed,
     to_out,
 )
 from lifeboard.plugins.library.ndl import NdlClient, get_ndl_client, lookup, parse_opensearch
@@ -53,6 +54,8 @@ logger = logging.getLogger(__name__)
 
 # How long check-owned (asked in a bookshop) waits for NDL before answering without it.
 CHECK_OWNED_LOOKUP_S = 4.0
+# How long a "not found" counts for a book saved later. NDL gets new books all the time.
+NOT_FOUND_FRESH = timedelta(days=1)
 
 
 def _no_nul(value: str) -> str:
@@ -91,8 +94,24 @@ def _fill_lookup(session: Session, row: LibraryItem) -> None:
         row.lookup_metadata = record.metadata
         row.metadata_source = "ndl"
         row.metadata_fetched_at = cached.fetched_at
+    elif (
+        cached is not None
+        and cached.status == "not_found"
+        and datetime.now(UTC) - cached.fetched_at < NOT_FOUND_FRESH
+    ):
+        row.metadata_source = "ndl"  # without metadata: see lookup_missed()
+        row.metadata_fetched_at = cached.fetched_at
     else:
         row.metadata_pending = True
+
+
+def _missed_long_ago(row: LibraryItem) -> bool:
+    """NDL adds new books late, so saving a book that it did not have asks again after a day."""
+    return (
+        lookup_missed(row)
+        and row.metadata_fetched_at is not None
+        and datetime.now(UTC) - row.metadata_fetched_at >= NOT_FOUND_FRESH
+    )
 
 
 @router.put("/items/{item_id}", response_model=LibraryItemOut)
@@ -149,7 +168,7 @@ def _upsert_item(
         row.lent_at = None
     elif not was_lent or row.lent_at is None:
         row.lent_at = body.updated_at
-    if isbn_changed:
+    if isbn_changed or _missed_long_ago(row):
         _fill_lookup(session, row)
 
     session.add(row)

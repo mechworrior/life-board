@@ -194,6 +194,9 @@ database, and pages read only that. What the page can say:
   updated, or GitHub gave a state that says nothing (such as "stale").
 - **GitHub asked us to wait**: a rate limit. The server waits as long as GitHub says.
 
+The first two are also an attention item, which the desktop home lists. They stay until a refresh works, also when
+GitHub cannot be reached in the meantime; the log names every failure.
+
 After any failure the last good data stays, with its age. CI state covers GitHub Actions and commit statuses. Checks
 from other GitHub Apps are missing, because fine-grained tokens cannot read them.
 

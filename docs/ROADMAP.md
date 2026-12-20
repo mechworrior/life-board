@@ -96,8 +96,8 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Goal:** the first real daily-use app.
 - **In:**
   - Tables, including the FTS5 trigram search table.
-  - NDL Search ISBN lookup and the daily retry for books still missing details.
-  - Text normalization; `check_owned` and `series_status`.
+  - NDL Search ISBN lookup and the daily retry for books still missing details. When NDL clearly does not have the book, the retries stop and the app says "Not found, fill in by hand" (Tony, 21 Dec 2026).
+  - Text normalization; `check_owned` and `series_status`. A title without a volume is owned only when it is the exact title; similar titles, and a series of which some volumes are owned, are "maybe" (Tony, 21 Dec 2026).
   - Upsert `PUT`.
   - The desktop page (search, filters, table or cover grid) and the `MobilePage`.
   - Quick actions `add-item` and `check-owned`.
@@ -133,7 +133,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Done when:** the backup and restore round-trip passes in CI.
 
 ### M7 — GitHub plugin ✅ (done 20 Dec 2026, PR #13)
-- **Delivered:** Tony's open PRs with their CI state, review requests and assigned issues, refreshed every 10 minutes into the plugin's own tables. Review requests and failing CI on his own PRs are attention items. The agent reads the same through `get_summary` and `get_entries`. Background jobs joined the plugin contract (ADR 0019), and Library's daily retry uses them too.
+- **Delivered:** Tony's open PRs with their CI state, review requests and assigned issues, refreshed every 10 minutes into the plugin's own tables. Review requests, failing CI on his own PRs and a token that GitHub refuses are attention items. The agent reads the same through `get_summary` and `get_entries`. Background jobs joined the plugin contract (ADR 0019), and Library's daily retry uses them too.
 - **Scope (Tony's decision):** personal repos only, those of `mechworrior` and of the account the token belongs to. Read-only. Work repos never appear.
 - **In:** open issues and PRs assigned to Tony, cached for the home screens. Review requests become attention items. Desktop-focused page.
 - **Needs:** M1.

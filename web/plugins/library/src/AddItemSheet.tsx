@@ -258,7 +258,7 @@ export default function AddItemSheet() {
       )}
       {isbn && lookupStatus === "not_found" && (
         <p className="text-sm">
-          NDL has no record of this ISBN. Enter the details manually.
+          Not found, fill in by hand. NDL has no record of this ISBN.
         </p>
       )}
       {isbn && lookupStatus === "unavailable" && !rejected && (
