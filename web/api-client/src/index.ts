@@ -34,3 +34,10 @@ export type RegistrationCredential =
   components["schemas"]["RegistrationResponseJSON"];
 export type AuthenticationCredential =
   components["schemas"]["AuthenticationResponseJSON"];
+export type FoodFavouriteIn = components["schemas"]["FoodFavouriteIn"];
+export type FoodFavouriteOut = components["schemas"]["FoodFavouriteOut"];
+export type FoodGoalOut = components["schemas"]["FoodGoalOut"];
+export type FoodLog = components["schemas"]["FoodLog"];
+export type FoodMealIn = components["schemas"]["FoodMealIn"];
+export type FoodMealOut = components["schemas"]["FoodMealOut"];
+export type FoodSettingsOut = components["schemas"]["FoodSettingsOut"];
