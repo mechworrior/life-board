@@ -1,72 +1,84 @@
+import asyncio
 import logging
-import time
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
 
+from lifeboard.core import jobs
 from lifeboard.main import create_app
-from lifeboard.plugins.library import retry_job
+from lifeboard.plugins.library import plugin, retry_job
+
+DAY = 24 * 60 * 60.0
 
 
-def _wait_for(predicate, timeout: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.01)
-    return False
+class FakeClock:
+    """The delays the job asked for; after `turns` of them it waits until the app stops."""
+
+    def __init__(self, turns: int) -> None:
+        self.turns = turns
+        self.slept: list[float] = []
+        self.idle = threading.Event()
+
+    async def sleep(self, delay: float) -> None:
+        self.slept.append(delay)
+        if len(self.slept) > self.turns:
+            self.idle.set()
+            await asyncio.Event().wait()
 
 
-@pytest.fixture
-def fast_delays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(retry_job, "RETRY_FIRST_DELAY", 0.01)
-    monkeypatch.setattr(retry_job, "RETRY_INTERVAL", 0.01)
+def _run_app(monkeypatch: pytest.MonkeyPatch, turns: int) -> FakeClock:
+    clock = FakeClock(turns)
+    monkeypatch.setattr(jobs, "SLEEP", clock.sleep)
+    with TestClient(create_app([plugin])):
+        assert clock.idle.wait(5)
+    return clock
 
 
-def test_router_lifespan_runs_retry_and_cancels_on_exit(
-    library_session, fast_delays, monkeypatch: pytest.MonkeyPatch
+def test_runs_five_minutes_after_the_start_and_then_daily(
+    library_session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[object] = []
+    runs: list[int] = []
 
     async def fake(session, client) -> int:
-        calls.append(client)
+        runs.append(1)
         return 0
 
     monkeypatch.setattr(retry_job, "retry_pending", fake)
-    with TestClient(create_app()):
-        assert _wait_for(lambda: len(calls) >= 2)
-    stopped = len(calls)
-    time.sleep(0.1)
-    assert len(calls) == stopped
+    clock = _run_app(monkeypatch, turns=2)
+    assert clock.slept == [5 * 60.0, DAY, DAY]
+    assert len(runs) == 2
 
 
 def test_failing_run_is_logged_and_next_run_happens(
-    library_session, fast_delays, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    library_session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    calls: list[int] = []
+    runs: list[int] = []
 
     async def flaky(session, client) -> int:
-        calls.append(1)
-        if len(calls) == 1:
+        runs.append(1)
+        if len(runs) == 1:
             raise RuntimeError("boom")
         return 3
 
     monkeypatch.setattr(retry_job, "retry_pending", flaky)
-    with caplog.at_level(logging.INFO, logger=retry_job.logger.name), TestClient(create_app()):
-        assert _wait_for(lambda: len(calls) >= 2)
+    with caplog.at_level(logging.INFO, logger="lifeboard"):
+        _run_app(monkeypatch, turns=2)
     failures = [r for r in caplog.records if r.getMessage() == "library retry failed"]
-    assert failures and failures[0].exc_info is not None
-    assert any("resolved 3" in r.getMessage() for r in caplog.records)
+    assert len(failures) == 1 and failures[0].exc_info is not None
+    assert "library retry resolved 3 pending lookups" in [r.getMessage() for r in caplog.records]
 
 
-def test_nothing_runs_with_default_delay(library_session, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[int] = []
+def test_nothing_runs_before_the_first_delay(
+    library_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[int] = []
 
     async def fake(session, client) -> int:
-        calls.append(1)
+        runs.append(1)
         return 0
 
     monkeypatch.setattr(retry_job, "retry_pending", fake)
-    with TestClient(create_app()):
-        time.sleep(0.1)
-    assert calls == []
+    clock = _run_app(monkeypatch, turns=0)
+    assert clock.slept == [5 * 60.0]
+    assert runs == []
