@@ -242,6 +242,8 @@ def test_joiner_of_a_hung_call_times_out_at_its_deadline(
             first_started = time.monotonic()
             first = asyncio.create_task(get())
             await asyncio.sleep(0.3)
+            [call] = plugin_routes._inflight["aa"].values()
+            assert call.deadline() == call.started + 1.0  # SUMMARY_TIMEOUT_S, exactly
             second_started = time.monotonic()
             second = await get()
             first_kind, first_done = await first
