@@ -59,7 +59,7 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4). M4 offline queue + sync done (PR #12). M5 agent access done (PR #11).
+Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4). M4 offline queue + sync done (PR #12). M5 agent access done (PR #11). M7 GitHub plugin done (PR #13).
 
 The PR that completes a milestone updates its status line here.
 
@@ -131,11 +131,12 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Parallel:** with anything. Good filler work.
 - **Done when:** the backup and restore round-trip passes in CI.
 
-### M7 — GitHub plugin
+### M7 — GitHub plugin ✅ (done 20 Dec 2026, PR #13)
+- **Delivered:** Tony's open PRs with their CI state, review requests and assigned issues, refreshed every 10 minutes into the plugin's own tables. Review requests and failing CI on his own PRs are attention items. The agent reads the same through `get_summary` and `get_entries`. Background jobs joined the plugin contract (ADR 0019), and Library's daily retry uses them too.
+- **Scope (Tony's decision):** personal repos only, those of `mechworrior` and of the account the token belongs to. Read-only. Work repos never appear.
 - **In:** open issues and PRs assigned to Tony, cached for the home screens. Review requests become attention items. Desktop-focused page.
 - **Needs:** M1.
 - **Parallel:** with M3 to M6.
-- **Open question:** personal repos only, or work org repos too?
 
 ### M8 — Launch on AWS
 - **In:**
@@ -217,6 +218,5 @@ The coordinating agent turns that report into plan updates for Tony to approve.
 - Is there an existing AWS account? Having one rules out the new-customer credits.
 - A custom domain now, or the EC2 public address until launch?
 - Should the agent get write tools after M5, and with what confirmation step?
-- GitHub scope: personal repos only, work org repos too, or both?
 - Backups: plain nightly snapshots, or Litestream?
 - Email: which personal accounts and providers? Read-only, or archive and send too?

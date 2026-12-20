@@ -7,6 +7,7 @@ from lifeboard.core.plugin import (
     DateRange,
     EntriesPage,
     EntriesQuery,
+    Job,
     McpTool,
     Summary,
     SyncHandler,
@@ -26,6 +27,7 @@ from lifeboard.plugins.library.models import (
     LibraryItemCollection,
     LibraryLookupCache,
 )
+from lifeboard.plugins.library.retry_job import JOBS
 from lifeboard.plugins.library.routes import SYNC, router
 from lifeboard.plugins.library.summary import summary as build_summary
 
@@ -67,6 +69,7 @@ class LibraryPlugin:
     ]
 
     sync: list[SyncHandler] = SYNC
+    jobs: list[Job] = JOBS
 
     async def summary(self, ctx: Ctx, range: DateRange) -> Summary:
         return await build_summary(ctx, range)

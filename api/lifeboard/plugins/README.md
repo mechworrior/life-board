@@ -111,6 +111,22 @@ Optional (ADR 0017): `sync = [SyncHandler(kind="items", input_model=..., apply=.
 
 Startup refuses a bad or repeated `kind`, a model that is not a pydantic model, or an `async def` handler.
 
+## Background jobs
+
+Optional (ADR 0019): `jobs = [Job(name="refresh", run=..., interval=600, first_delay=5)]` on the plugin class.
+
+- `run` is an `async def` without arguments. It opens its own session with `get_engine()`.
+- It runs on a thread of its own, never in a request. Runs of one job never overlap: `interval` counts in
+  seconds from the end of a run.
+- A run that raises is logged, and the next one still happens. Tasks a run leaves behind are cancelled when it
+  ends. A run that hangs is not stopped, so put a
+  timeout on every wait.
+- When the app stops, the run is cancelled and gets 5 seconds to clean up. The app may also restart at any time,
+  so a run must be safe to repeat.
+
+Startup refuses a bad or repeated `name`, a `run` that is not `async def`, or an `interval` or
+`first_delay` that is not from 0 to 30 days (`interval` above 0).
+
 Design note: `/api/summaries` gathers every plugin into one response, so one slow plugin
 delays every tile by up to the deadline (5s). If that hurts, the options are a summary
 endpoint per plugin, or streaming each result as it arrives.

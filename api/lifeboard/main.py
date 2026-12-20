@@ -16,6 +16,7 @@ from lifeboard.core.api_http import ApiHttpMiddleware
 from lifeboard.core.auth import AuthMiddleware
 from lifeboard.core.db import require_migrated
 from lifeboard.core.framing import FramingMiddleware
+from lifeboard.core.jobs import run_jobs
 from lifeboard.core.json_body import JsonBodyMiddleware
 from lifeboard.core.log import configure_logging
 from lifeboard.core.mcp_server import McpMiddleware, McpServer
@@ -81,7 +82,7 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
         require_secrets(get_settings())
         require_config(get_settings())
         require_migrated(get_settings())
-        async with mcp.run():
+        async with mcp.run(), run_jobs(plugins):
             yield
 
     app = FastAPI(title="Life-Board", version="0.1.0", lifespan=lifespan)

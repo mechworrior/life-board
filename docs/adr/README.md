@@ -37,3 +37,4 @@ One page each: what was decided, why, what it was weighed against, and where it 
 | [0016](0016-entries-contract.md) | entries(): an optional way to read a plugin's records | accepted |
 | [0017](0017-offline-queue-and-sync-contract.md) | Offline queue, POST /api/sync and the plugin sync contract | accepted |
 | [0018](0018-hand-written-service-worker.md) | A small hand-written service worker | accepted |
+| [0019](0019-background-jobs.md) | Background jobs: an optional list on the plugin, one thread per job | accepted |
