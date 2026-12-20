@@ -1,5 +1,9 @@
 import asyncio
+import threading
 import time
+from collections.abc import Awaitable
+from contextvars import ContextVar
+from typing import Any
 
 import pytest
 from sqlalchemy import Column, Integer, text
@@ -44,18 +48,40 @@ def test_plugins_get_separate_sessions() -> None:
 
 
 def test_blocking_plugin_times_out_on_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Checks the wait each call is given, not how long this machine takes over it."""
+    timeout_s = 30.0
+    release = threading.Event()
+    joining: ContextVar[str | None] = ContextVar("joining", default=None)
+    waits: dict[str, float | None] = {}
+    real_join, real_wait_for = plugin_routes._join, asyncio.wait_for
+
     async def blocker(_: DateRange) -> Summary:
-        time.sleep(2)
+        assert release.wait(60)
         return Summary(metrics={})
 
-    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", 0.3)
+    async def join(plugin_id: str, *args: Any) -> dict[str, Any]:
+        joining.set(plugin_id)
+        return await real_join(plugin_id, *args)
+
+    async def wait_for(future: Awaitable[Any], timeout: float | None) -> Any:
+        if (plugin_id := joining.get()) is None:
+            return await real_wait_for(future, timeout)
+        waits[plugin_id] = timeout
+        # The stuck call's time is up at once; the good one may take as long as it needs.
+        return await real_wait_for(future, 0 if plugin_id == "slow" else None)
+
+    monkeypatch.setattr(plugin_routes, "SUMMARY_TIMEOUT_S", timeout_s)
+    monkeypatch.setattr(plugin_routes, "_join", join)
+    monkeypatch.setattr(asyncio, "wait_for", wait_for)
     app = create_app([FakePlugin("good"), FakePlugin("slow", handler=blocker)])
-    started = time.monotonic()
-    response = auth_client(app).get("/api/summaries")
-    assert time.monotonic() - started < 1.5
-    results = response.json()["results"]
+    try:
+        results = auth_client(app).get("/api/summaries").json()["results"]
+    finally:
+        release.set()
     assert results["good"]["status"] == "ok"
     assert results["slow"]["kind"] == "timeout"
+    assert waits["slow"] is not None
+    assert waits["slow"] <= timeout_s
 
 
 @pytest.mark.parametrize(

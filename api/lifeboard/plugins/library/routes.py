@@ -46,9 +46,8 @@ from lifeboard.plugins.library.normalize import (
     normalize_text,
     parse_volume,
 )
-from lifeboard.plugins.library.retry_job import lifespan
 
-router = APIRouter(lifespan=lifespan)
+router = APIRouter()
 
 logger = logging.getLogger(__name__)
 

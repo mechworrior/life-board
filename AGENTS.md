@@ -48,9 +48,9 @@ web/shell/                 Vite + React app, plugin.ts contract, registry.ts
 web/plugins/<id>/          one folder per plugin
 web/api-client/            generated, never hand-edited
 web/e2e/                   Playwright
-deploy/docker/             Dockerfile, compose.yml, Caddyfile
+deploy/docker/             Dockerfile, compose.yml, Caddyfile, backup.Dockerfile (opt-in `backup` service, ADR 0020)
 docs/                      ROADMAP, OPERATIONS, WORKFLOW, plugins/, adr/
-scripts/                   new_plugin.py (scaffold), live_guard.py (live-stack guard)
+scripts/                   new_plugin.py (scaffold), live_guard.py (live-stack guard), backup.py (snapshots, restore)
 .claude/                   settings.json (deny rules, hooks), agents/, skills/
 ```
 
@@ -66,6 +66,7 @@ Area rules: `api/AGENTS.md` and `web/AGENTS.md`. Claude Code loads them through 
 - MCP tools (`McpTool`) are read-only, typed and named `<id>_<snake_case>`; only a `ToolInputError` message reaches the caller (ADR 0014).
 - Optional `entries()` gives the agent the plugin's own records, newest first, through `get_entries` (ADR 0016).
 - Optional `sync` handlers apply queued writes sent to `POST /api/sync`, through the same function as the `PUT` route (ADR 0017).
+- Optional `jobs` run in the background on a timer, each on its own thread, never in a request (ADR 0019).
 - Contract files `api/lifeboard/core/plugin.py` and `web/shell/src/plugin.ts` change only with Tony's approval.
 <!-- source: Tony's standing rule (docs/ROADMAP.md escalation) -->
 

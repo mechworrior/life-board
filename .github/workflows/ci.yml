@@ -93,3 +93,223 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # M6: backup and restore with the compose file, image and commands an operator uses, against a
+  # MinIO server. Throwaway credentials; nothing here needs a repository secret.
+  backup:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # MinIO no longer publishes images; this is the maintained fork of its server (ADR 0020).
+      MINIO_IMAGE: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    steps:
+      - uses: actions/checkout@v7
+      - name: Without any setting, only app and caddy exist
+        run: |
+          services="$(docker compose -p lbci -f deploy/docker/compose.yml config --services 2>compose.err | sort | xargs)"
+          cat compose.err
+          test "$services" = "app caddy"
+          test ! -s compose.err
+      - name: Settings and helpers
+        run: |
+          key_id="ci$(openssl rand -hex 8)"; secret="$(openssl rand -hex 20)"; wrong="$(openssl rand -hex 20)"
+          echo "::add-mask::$secret"; echo "::add-mask::$wrong"
+          {
+            echo "SESSION_SECRET=$(openssl rand -hex 32)"
+            echo "MCP_TOKEN=$(openssl rand -hex 32)"
+            echo "COMPOSE_PROFILES=backup"
+            echo "BACKUP_S3_ENDPOINT=http://minio:9000"
+            echo "BACKUP_S3_BUCKET=ci-backups"
+            echo "BACKUP_S3_ACCESS_KEY_ID=$key_id"
+            echo "BACKUP_S3_SECRET_ACCESS_KEY=$secret"
+          } > .env
+          {
+            echo "MINIO_ROOT_USER=$key_id"
+            echo "MINIO_ROOT_PASSWORD=$secret"
+          } > minio.env
+          {
+            echo "RCLONE_CONFIG_CI_TYPE=s3"
+            echo "RCLONE_CONFIG_CI_PROVIDER=Other"
+            echo "RCLONE_CONFIG_CI_ENDPOINT=http://minio:9000"
+            echo "RCLONE_CONFIG_CI_ACCESS_KEY_ID=$key_id"
+            echo "RCLONE_CONFIG_CI_SECRET_ACCESS_KEY=$secret"
+          } > rclone.env
+          {
+            echo "SECRET=$secret"
+            echo "WRONG=$wrong"
+            cat <<'HELPERS'
+          set -euo pipefail
+          STORE=ci:ci-backups/lifeboard
+          # As `make up` calls it, with a project of its own.
+          dc() { docker compose -p lbci --env-file .env -f deploy/docker/compose.yml "$@"; }
+          # One command of the backup service; its output is also kept for the leak check.
+          backup() { dc run --rm -T "$@" 2>&1 | tee last.log | tee -a all.log; }
+          # The command must fail, and say why.
+          refused() {
+            local why="$1"; shift
+            if backup "$@"; then echo "::error::expected a failure: $why"; return 1; fi
+            grep -qF "$why" last.log || { echo "::error::no '$why' in the output"; return 1; }
+          }
+          # Not `! grep`, which `set -e` ignores.
+          absent() { if grep -F "$@"; then echo "::error::that should not be there"; return 1; fi; }
+          # rclone by itself, to look into the bucket from outside the tool.
+          s3() { docker run --rm -i --network lbci_default --env-file rclone.env --entrypoint rclone lbci-backup --config /dev/null "$@"; }
+          app_python() { dc exec -T app python -c "$@"; }
+          # A command in the data volume, whether or not the app runs.
+          in_data() { docker run --rm -v lbci_app_data:/data -w /data --entrypoint "$1" lbci-backup "${@:2}"; }
+          HELPERS
+          } > ci-helpers.sh
+          grep -x "backup" <(docker compose -p lbci --env-file .env -f deploy/docker/compose.yml config --services)
+      - name: Build and start the app and the storage
+        run: |
+          . ./ci-helpers.sh
+          dc build app backup
+          dc up -d --wait app
+          docker run -d --name minio --network lbci_default --env-file minio.env "$MINIO_IMAGE" server /data
+          for _ in $(seq 30); do s3 mkdir ci:ci-backups && break; sleep 1; done
+          s3 lsd ci: | grep -w ci-backups
+      - name: The bucket keys stay out of the app
+        run: |
+          . ./ci-helpers.sh
+          test -z "$(dc exec -T app printenv BACKUP_S3_SECRET_ACCESS_KEY)"
+          test -z "$(dc run --rm -T --entrypoint printenv backup SESSION_SECRET MCP_TOKEN || true)"
+      - name: Write rows while the app has the database open
+        run: |
+          . ./ci-helpers.sh
+          cat > writer.py <<'PY'
+          import sqlite3, sys, time
+          db = sqlite3.connect("/data/lifeboard.db", timeout=30)
+          assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+          def pair(name):  # one transaction over two tables: a snapshot must never hold half of it
+              at = "2026-01-01 00:00:00"
+              db.execute("INSERT INTO library_collections (id, name, sort_order, created_at, updated_at, received_at)"
+                         " VALUES (?, ?, 0, ?, ?, ?)", (name, name, at, at, at))
+              db.execute("INSERT INTO library_item_collections VALUES (?, ?)", (name, name))
+              db.commit()
+          pair(sys.argv[1])
+          n = 0
+          while len(sys.argv) > 2:
+              pair(f"row-{n}"); n += 1; time.sleep(0.01)
+          PY
+          dc exec -T app python -c "$(cat writer.py)" before-backup
+          dc exec -d app python -c "$(cat writer.py)" writer-started forever
+          sleep 2
+          in_data sh -c 'test -s lifeboard.db-wal'
+      - name: Wrong credentials and a missing bucket fail, and store nothing
+        run: |
+          . ./ci-helpers.sh
+          refused "backup failed" -e BACKUP_S3_SECRET_ACCESS_KEY="$WRONG" backup backup
+          refused "backup failed" -e BACKUP_S3_BUCKET=no-such-bucket backup backup
+          s3 lsd ci: | absent no-such-bucket
+          test -z "$(s3 lsf "$STORE")"
+      - name: Back up during the writes
+        run: |
+          . ./ci-helpers.sh
+          backup backup backup
+          NAME="$(dc run --rm -T backup list)"
+          test "$(wc -l <<<"$NAME")" = 1
+          test "$(s3 lsf "$STORE")" = "$NAME"
+          echo "NAME=$NAME" >> ci-helpers.sh
+          s3 cat "$STORE/$NAME" > good.db
+          [[ "$NAME" == *"-$(sha256sum good.db | cut -d' ' -f1).db" ]]
+          test "$(sqlite3 good.db 'PRAGMA journal_mode; PRAGMA integrity_check')" = $'delete\nok'
+          pairs="$(sqlite3 good.db 'SELECT (SELECT count(*) FROM library_collections), (SELECT count(*) FROM library_item_collections)')"
+          echo "pairs in the snapshot: $pairs"
+          test "${pairs%|*}" = "${pairs#*|}"
+          test "${pairs%|*}" -gt 2
+      - name: Restore refuses while the app runs
+        run: |
+          . ./ci-helpers.sh
+          dc exec -T app python -c "$(cat writer.py)" after-backup
+          refused "the app is running" backup restore latest --replace
+          # The second check, SQLite's own lock, when the first one is switched off.
+          refused "the database is open" -e BACKUP_APP_ADDR= backup restore latest --replace
+      - name: With the app stopped, restore still refuses anything unsafe
+        run: |
+          . ./ci-helpers.sh
+          dc stop app
+          in_data sh -c 'cat lifeboard.db*' | sha256sum > before.sha
+          refused "pass --replace" backup restore latest
+          refused "restore failed" -e BACKUP_S3_SECRET_ACCESS_KEY="$WRONG" backup restore latest --replace
+          refused "restore failed" -e BACKUP_S3_BUCKET=no-such-bucket backup restore latest --replace
+          # One changed byte, same size, same name.
+          python3 -c "d = bytearray(open('good.db', 'rb').read()); d[5000] ^= 1; open('bad.db', 'wb').write(d)"
+          s3 rcat "$STORE/$NAME" < bad.db
+          refused "does not match" backup restore latest --replace
+          s3 rcat "$STORE/$NAME" < good.db
+          in_data sh -c 'cat lifeboard.db*' | sha256sum | diff before.sha -
+          test -z "$(in_data sh -c 'ls -A | grep restore || true')"
+      - name: Restore, start the app and compare
+        run: |
+          . ./ci-helpers.sh
+          backup backup restore latest --replace
+          in_data sh -c 'cat lifeboard.db' | cmp - good.db
+          kept="$(in_data sh -c 'ls lifeboard.db.before-restore-*')"
+          dc up -d --wait app
+          cat >> ci-helpers.sh <<'HELPERS'
+          # How many rows with this id the database file holds.
+          has() { app_python "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT count(*) FROM library_collections WHERE id = ?', (sys.argv[2],)).fetchone()[0])" "$1" "$2"; }
+          HELPERS
+          . ./ci-helpers.sh
+          test "$(has /data/lifeboard.db before-backup)" = 1
+          test "$(has /data/lifeboard.db after-backup)" = 0
+          test "$(has "/data/$kept" after-backup)" = 1
+      - name: A new machine, with an empty volume
+        run: |
+          . ./ci-helpers.sh
+          dc rm -sf app
+          docker volume rm lbci_app_data
+          # No --replace: there is nothing to replace.
+          backup backup restore latest
+          test "$(in_data ls -A)" = lifeboard.db
+          dc up -d --wait app
+          test "$(has /data/lifeboard.db before-backup)" = 1
+      - name: A failed night shows as unhealthy until a good one
+        run: |
+          . ./ci-helpers.sh
+          s3 delete "$STORE"
+          docker stop minio
+          grep '^BACKUP_S3_' .env > nightly.env
+          # The image's own loop and health check, only with shorter waits.
+          docker run -d --name nightly --network lbci_default -v lbci_app_data:/data --env-file nightly.env \
+            --health-interval 2s -w /app --entrypoint python lbci-backup \
+            -c "import sys, backup; backup.POLL_S = 1; backup.RETRY_S = 5; sys.exit(backup.main(['run']))"
+          health() { docker inspect -f '{{.State.Health.Status}}' nightly; }
+          becomes() { for _ in $(seq 120); do test "$(health)" != "$1" || return 0; sleep 1; done; docker logs nightly; return 1; }
+          becomes unhealthy
+          docker logs nightly 2>&1 | grep "backup failed"
+          docker start minio
+          becomes healthy
+          docker logs nightly 2>&1 | tee -a all.log | grep "backup stored"
+          docker rm -f nightly
+          test "$(s3 lsf "$STORE" | wc -l)" = 1
+          s3 delete "$STORE"
+      - name: The service backs up by itself
+        run: |
+          . ./ci-helpers.sh
+          dc up -d backup
+          for _ in $(seq 24); do sleep 5; test -z "$(s3 lsf "$STORE")" || break; done
+          dc logs backup | tee -a all.log
+          test "$(s3 lsf "$STORE" | wc -l)" = 1
+          grep "backup stored" <(dc logs backup)
+      - name: No secret in any output, and down removes the service
+        run: |
+          . ./ci-helpers.sh
+          test -s all.log
+          absent -c -e "$SECRET" -e "$WRONG" all.log
+          docker rm -f minio
+          dc down
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=lbci)"
+      - if: failure()
+        run: docker compose -p lbci --env-file .env -f deploy/docker/compose.yml logs; docker logs minio
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: The backup image builds for amd64 and arm64
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/backup.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false

@@ -20,6 +20,8 @@ export type LibraryCollectionOut =
 export type LibraryItemList = components["schemas"]["LibraryItemList"];
 export type LibraryItemIn = components["schemas"]["LibraryItemIn"];
 export type LibraryItemOut = components["schemas"]["LibraryItemOut"];
+export type GithubItemOut = components["schemas"]["GithubItemOut"];
+export type GithubOverview = components["schemas"]["GithubOverview"];
 export type Me = components["schemas"]["Me"];
 export type CreationOptions =
   components["schemas"]["PublicKeyCredentialCreationOptionsJSON"];

@@ -501,6 +501,172 @@
         "title": "DummyHello",
         "type": "object"
       },
+      "GithubItemOut": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "ci": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passing",
+                  "failing",
+                  "pending",
+                  "none",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "draft": {
+            "title": "Draft",
+            "type": "boolean"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "number",
+          "title",
+          "url",
+          "author",
+          "draft",
+          "ci",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "GithubItemOut",
+        "type": "object"
+      },
+      "GithubOverview": {
+        "properties": {
+          "assigned_issues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GithubItemOut"
+            },
+            "title": "Assigned Issues",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "token_rejected",
+                  "forbidden",
+                  "rate_limited",
+                  "unreachable",
+                  "unexpected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          },
+          "pull_requests": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GithubItemOut"
+            },
+            "title": "Pull Requests",
+            "type": "array"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "review_requests": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GithubItemOut"
+            },
+            "title": "Review Requests",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "not_configured",
+              "waiting",
+              "ok",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unreadable_owners": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Unreadable Owners",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "GithubOverview",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2077,6 +2243,28 @@
         "summary": "Hello",
         "tags": [
           "dummy"
+        ]
+      }
+    },
+    "/api/github/overview": {
+      "get": {
+        "description": "What the last refresh stored. Never asks GitHub.",
+        "operationId": "get_overview_api_github_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Overview",
+        "tags": [
+          "github"
         ]
       }
     },

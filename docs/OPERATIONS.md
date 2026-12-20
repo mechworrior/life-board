@@ -11,21 +11,102 @@ The app switches the file to WAL on every new connection if it is not already, s
 created by `make migrate` or restored from a backup in another journal mode is converted on
 first use.
 
-## Backups (M6)
+## Backups
 
-With WAL, a plain `cp lifeboard.db` can miss committed data, which may still be only in
-`-wal`, and can copy a file that is mid-write. Back up with SQLite itself, which takes a
-consistent snapshot while the app keeps running:
+Optional. The `backup` container copies the database to an S3-compatible bucket every night at 18:00 UTC
+(03:00 in Japan). Without the settings below it does not exist, and `make up` works as before. It is part of
+the Docker stack only; `make dev` has no backups. Why it works this way: [ADR 0020](adr/0020-nightly-snapshots-with-rclone.md).
 
-    sqlite3 /data/lifeboard.db ".backup /backups/lifeboard-$(date +%F).db"
+The commands here act on the live stack. They are Tony's, run from the live checkout; agents never run them
+(`AGENTS.md`, Safety).
 
-or, from SQL:
+### Turning it on
 
-    VACUUM INTO '/backups/lifeboard-2026-01-01.db';
+1. Make a private bucket, and keys that can list, read, write and delete in that bucket only.
+   On Amazon S3 that is `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on its objects.
+2. Fill in the `BACKUP_*` lines in `.env` and add `COMPOSE_PROFILES=backup`. `.env.example` explains each. If your `.env`
+   is older than these settings, copy the whole backup block from there.
+3. Run `make up`. The first backup starts a minute later if there is none since the last 18:00 UTC.
 
-To restore, stop the app, replace `lifeboard.db`, delete any old `-wal`/`-shm` next to it,
-and start the app again. Then sign out and in again on every phone and browser that has the app:
-their offline copies may hold rows the restored database does not.
+To back up at once, or to see what is stored:
+
+```sh
+docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml run --rm backup backup
+docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml run --rm backup list
+```
+
+To turn it off, run `make down`, remove `COMPOSE_PROFILES=backup` and run `make up`. In the other order the old
+container keeps running.
+
+### What a backup is
+
+One plain SQLite file, `lifeboard/lifeboard-<UTC time>-<sha256>.db`. It is taken while the app runs, checked, uploaded,
+downloaded again and compared. Only then the log says `backup stored`.
+
+- **In it:** everything in the database, including passkeys (public keys) and sessions.
+- **Not in it:** `.env`. Keep a copy of that file somewhere safe. A new `SESSION_SECRET` only signs you out.
+- **Encryption:** the way to the bucket is encrypted when the endpoint is `https://`. The file itself is not encrypted
+  by Life-Board, so the provider, and anyone with the bucket's keys, can read all of it. Amazon S3 encrypts its disks;
+  for another provider, check. Never make the bucket public.
+
+After each good backup, old ones are deleted: those that are older than 30 days while at least 30 newer ones exist
+(`BACKUP_KEEP`). Other files in the bucket are never touched. A lifecycle rule in the bucket also works, with
+`BACKUP_KEEP=0`; but it goes by age alone, so if backups stop it ends up deleting the last good one.
+
+### When it fails
+
+Read the log with:
+
+```sh
+docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml logs backup
+```
+
+`docker ps` shows the container as `unhealthy`, and the log has a line with `backup failed:` and the reason. It tries
+again every 10 minutes. A container that keeps restarting has a wrong or missing setting; the log names it. The dashboard does
+not show a failed backup yet, so look now and then.
+
+- `the backup is stored, but deleting old ones failed`: tonight's backup is fine. The keys may lack the delete permission.
+- `Forbidden`, `SignatureDoesNotMatch`, `InvalidAccessKeyId` or `AccessDenied`: wrong keys, or keys without a permission from step 1.
+- `NoSuchBucket` or `directory not found`: there is no such bucket. It is never created for you.
+- `the database stayed locked`: another program had it open for writing. It is tried again.
+- `the database is damaged`: nothing was uploaded. The older backups are still there.
+
+### Restoring
+
+```sh
+docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml stop app
+docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml run --rm --build backup restore latest --replace
+make up
+```
+
+Instead of `latest`, give a name from `list`. `latest` leaves out backups dated in the future, made while a clock was
+wrong; the log names them. Nothing changes unless the download is complete, healthy and not from a
+newer version of Life-Board. An older one is fine: the app upgrades it when it starts. Without `--replace` it refuses to
+touch an existing database.
+
+The app must be stopped. Restore refuses if it finds the app running or the database open, but it cannot see an app
+that starts in the middle.
+
+The old database stays in the same volume as `lifeboard.db.before-restore-<time>`. Delete it once you are happy.
+
+Afterwards:
+
+- Sign out and in again on every phone and browser that has the app: their offline copies may hold rows the restored
+  database does not.
+- Passkeys and sessions are those of the backup. If you removed a stolen passkey since then, it works again: issue a
+  setup token with `--reset-passkeys` at once (command at the end of "Local development on Windows").
+
+On a new machine: put `.env` back first, then run the restore command without `--replace`. Then run
+`make pin-live CONFIRM_LIVE=1` once (`make up` refuses without it), and `make up`.
+
+### By hand
+
+With WAL, a plain `cp lifeboard.db` can miss committed data, which may still be only in `-wal`, and can copy a file that
+is mid-write. SQLite itself takes a consistent copy while the app runs:
+
+    sqlite3 lifeboard.db ".backup copy.db"
+
+To put a copy back by hand, stop the app, move `lifeboard.db` and the files `-wal`, `-shm` and `-journal` next to it away together, and put the copy in place.
 
 ## The app on phones
 
@@ -80,6 +161,44 @@ Every call writes one line to the app log. It has the names of the arguments, ne
 
 Outcomes: `ok`, `input_error` (the agent's mistake, and it was told), `unknown_tool`, `busy`,
 `timeout`, `cancelled`, and `failed` or `invalid` (a bug in the plugin; the lines above say where).
+
+## GitHub token
+
+The GitHub plugin needs `GITHUB_TOKEN`. Without it the plugin says that it is not set up, and everything else works.
+
+Make a fine-grained personal access token on GitHub (Settings, Developer settings, Personal access tokens):
+
+- Resource owner: your personal account. Never a work organisation.
+- Repository access: "All repositories", or the ones you want to see.
+- Repository permissions, all "Read-only": **Pull requests**, **Issues**, **Actions** and **Commit statuses**.
+  GitHub adds **Metadata** (read-only) by itself. No account permissions.
+- Give it an expiry date.
+
+A fine-grained token reaches the private repos of one owner only. The plugin looks at the repos of `mechworrior`
+and of the account the token belongs to. If those are two accounts, make the token in `mechworrior`: the private
+repos of the other one are then missing. A classic token would see both, but its `repo` scope can also write, so
+do not use one.
+
+Put the token in `.env` as `GITHUB_TOKEN=...` and restart the app. Compose hands every line of `.env` to the app,
+so `compose.yml` needs no change. With `make dev`, set it in the shell instead.
+
+The server asks GitHub a few seconds after it starts and then every 10 minutes. It keeps the answer in its own
+database, and pages read only that. What the page can say:
+
+- **GitHub refused the token**: it is wrong, expired or revoked. Set a new one and restart the app.
+- **The token lacks a permission**: compare it with the list above.
+- **The token cannot read the repos of ...**: GitHub refused a search there. Items found earlier stay, and may be
+  out of date. When no owner can be read, the tile shows no counts.
+- **GitHub did not send everything**: an item found earlier stays until a later, complete answer leaves it out.
+- **CI unknown**: the token may not read Actions or Commit statuses, the PR is not among the 30 most recently
+  updated, or GitHub gave a state that says nothing (such as "stale").
+- **GitHub asked us to wait**: a rate limit. The server waits as long as GitHub says.
+
+After any failure the last good data stays, with its age. CI state covers GitHub Actions and commit statuses. Checks
+from other GitHub Apps are missing, because fine-grained tokens cannot read them.
+
+The log has one line per refresh (`github refresh stored 12 items` or `github refresh failed: token_rejected`),
+never the token.
 
 ## Local development on Windows
 

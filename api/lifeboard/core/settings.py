@@ -169,11 +169,10 @@ class Settings:
     )
     session_secret: str = field(default_factory=lambda: os.environ.get("SESSION_SECRET", ""))
     mcp_token: str = field(default_factory=lambda: os.environ.get("MCP_TOKEN", ""))
-    github_token: str = field(default_factory=lambda: os.environ.get("GITHUB_TOKEN", ""))
-    backup_s3_endpoint: str = field(
-        default_factory=lambda: os.environ.get("BACKUP_S3_ENDPOINT", "")
+    # Optional: without it the GitHub plugin says it is not set up. Kept out of repr().
+    github_token: str = field(
+        default_factory=lambda: os.environ.get("GITHUB_TOKEN", ""), repr=False
     )
-    backup_s3_bucket: str = field(default_factory=lambda: os.environ.get("BACKUP_S3_BUCKET", ""))
     log_level: str = field(
         default_factory=lambda: os.environ.get("LOG_LEVEL", "").strip() or "INFO"
     )
@@ -190,6 +189,7 @@ class Settings:
         # Stray whitespace from .env files must not count toward, or differ between, secrets.
         object.__setattr__(self, "session_secret", self.session_secret.strip())
         object.__setattr__(self, "mcp_token", self.mcp_token.strip())
+        object.__setattr__(self, "github_token", self.github_token.strip())
 
     @property
     def static_dir(self) -> Path:
