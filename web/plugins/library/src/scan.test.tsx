@@ -1,12 +1,29 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AddItemSheet from "./AddItemSheet";
 import BarcodeScanner from "./BarcodeScanner";
 import CheckOwnedSheet from "./CheckOwnedSheet";
-import { loadDecoder } from "./decoder";
-import { type Call, makeItem, mockApi, renderWithQuery } from "./test-utils";
+import { type Detect, loadDecoder } from "./decoder";
+import {
+  type Call,
+  deferred,
+  makeItem,
+  mockApi,
+  renderWithQuery,
+} from "./test-utils";
 
-vi.mock("./decoder", () => ({ loadDecoder: vi.fn() }));
+vi.mock("./decoder", async (original) => ({
+  ...(await original<typeof import("./decoder")>()),
+  loadDecoder: vi.fn(),
+}));
 
 const ISBN = "9784088820002";
 const PRICE = "1920123456784";
@@ -39,7 +56,30 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  Reflect.deleteProperty(HTMLMediaElement.prototype, "readyState");
 });
+
+const videoHasFrames = () =>
+  Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
+    configurable: true,
+    get: () => 4,
+  });
+
+const liveButton = () => screen.getByRole("button", { name: "Live camera" });
+const cancel = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+// Long enough for a pending promise to land, or a wrongly kept loop to tick.
+const settle = (ms = 50) => act(() => new Promise((r) => setTimeout(r, ms)));
+
+// Closes like the real sheets do: the scanner unmounts.
+function Closable({ onDetected }: { onDetected: (isbn: string) => void }) {
+  const [open, setOpen] = useState(true);
+  return open ? (
+    <BarcodeScanner onDetected={onDetected} onClose={() => setOpen(false)} />
+  ) : (
+    <p>closed</p>
+  );
+}
 
 const photo = (label: "Take photo" | "From library") =>
   fireEvent.change(screen.getByLabelText(label), {
@@ -145,16 +185,12 @@ it("a live frame with an ISBN is reported and stops the tracks", async () => {
   const { stop, stream } = fakeStream();
   setCamera(true, async () => stream);
   decodes(PRICE, ISBN);
-  Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
-    configurable: true,
-    get: () => 4,
-  });
+  videoHasFrames();
   const onDetected = vi.fn();
   renderWithQuery(<BarcodeScanner onDetected={onDetected} onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Live camera" }));
   await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN));
   expect(stop).toHaveBeenCalledTimes(2);
-  Reflect.deleteProperty(HTMLMediaElement.prototype, "readyState");
 });
 
 it("explains a denied camera permission", async () => {
@@ -173,4 +209,143 @@ it("explains a missing camera", async () => {
   renderWithQuery(<BarcodeScanner onDetected={vi.fn()} onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Live camera" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/No camera/);
+});
+
+it("the camera can be started again after a refusal", async () => {
+  const getUserMedia = vi.fn(async () => fakeStream().stream);
+  getUserMedia.mockRejectedValueOnce(
+    Object.assign(new Error("no"), { name: "NotAllowedError" }),
+  );
+  setCamera(true, getUserMedia);
+  decodes();
+  renderWithQuery(<Closable onDetected={vi.fn()} />);
+  fireEvent.click(liveButton());
+  await screen.findByRole("alert");
+  fireEvent.click(liveButton());
+  await screen.findByLabelText("Camera preview");
+});
+
+it("a camera granted after Cancel is stopped", async () => {
+  const { stop, stream } = fakeStream();
+  const grant = deferred<unknown>();
+  setCamera(true, () => grant.promise);
+  renderWithQuery(<Closable onDetected={vi.fn()} />);
+  fireEvent.click(liveButton());
+  cancel();
+  grant.resolve(stream);
+  await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
+});
+
+it("the preview shows the camera", async () => {
+  const { stream } = fakeStream();
+  setCamera(true, async () => stream);
+  decodes();
+  renderWithQuery(<Closable onDetected={vi.fn()} />);
+  fireEvent.click(liveButton());
+  const video = await screen.findByLabelText("Camera preview");
+  expect((video as HTMLVideoElement).srcObject).toBe(stream);
+});
+
+it("keeps reading frames past an empty one and a bad one", async () => {
+  setCamera(true, async () => fakeStream().stream);
+  videoHasFrames();
+  const detect = vi
+    .fn<Detect>()
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error("bad frame"))
+    .mockResolvedValue([ISBN]);
+  vi.mocked(loadDecoder).mockResolvedValue(detect);
+  const onDetected = vi.fn();
+  renderWithQuery(<Closable onDetected={onDetected} />);
+  fireEvent.click(liveButton());
+  await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN), {
+    timeout: 3000,
+  });
+  expect(detect).toHaveBeenCalledTimes(3);
+});
+
+it("a live result arriving after Cancel is dropped", async () => {
+  setCamera(true, async () => fakeStream().stream);
+  videoHasFrames();
+  const result = deferred<string[]>();
+  const detect = vi.fn<Detect>(() => result.promise);
+  vi.mocked(loadDecoder).mockResolvedValue(detect);
+  const onDetected = vi.fn();
+  renderWithQuery(<Closable onDetected={onDetected} />);
+  fireEvent.click(liveButton());
+  await waitFor(() => expect(detect).toHaveBeenCalled());
+  cancel();
+  result.resolve([ISBN]);
+  await settle();
+  expect(onDetected).not.toHaveBeenCalled();
+});
+
+it("a photo result arriving after Cancel is dropped", async () => {
+  const result = deferred<string[]>();
+  const detect = vi.fn<Detect>(() => result.promise);
+  vi.mocked(loadDecoder).mockResolvedValue(detect);
+  const onDetected = vi.fn();
+  renderWithQuery(<Closable onDetected={onDetected} />);
+  photo("From library");
+  await waitFor(() => expect(detect).toHaveBeenCalled());
+  cancel();
+  result.resolve([ISBN]);
+  await settle();
+  expect(onDetected).not.toHaveBeenCalled();
+});
+
+it("an unreadable photo says so, and another one can be chosen", async () => {
+  decodes(ISBN);
+  vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error("not an image"));
+  const onDetected = vi.fn();
+  renderWithQuery(<Closable onDetected={onDetected} />);
+  photo("From library");
+  expect(screen.getByText("Reading...")).toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not read that image.",
+  );
+  expect(screen.queryByText("Reading...")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("From library")).toBeEnabled();
+  photo("From library");
+  await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN));
+});
+
+it("clears the photo input, so the same photo can be chosen again", () => {
+  decodes();
+  renderWithQuery(<Closable onDetected={vi.fn()} />);
+  // jsdom can't fill a file input, so watch for the reset
+  const set = vi.fn();
+  Object.defineProperty(screen.getByLabelText("From library"), "value", {
+    configurable: true,
+    get: () => "C:\\fakepath\\b.jpg",
+    set,
+  });
+  photo("From library");
+  expect(set).toHaveBeenCalledWith("");
+});
+
+it("still reports under StrictMode, which mounts twice", async () => {
+  decodes(ISBN);
+  const onDetected = vi.fn();
+  // outermost: React only mounts twice when the root's first child is strict
+  render(
+    <StrictMode>
+      <Closable onDetected={onDetected} />
+    </StrictMode>,
+  );
+  photo("From library");
+  await waitFor(() => expect(onDetected).toHaveBeenCalledWith(ISBN));
+});
+
+it.each([
+  ["AddItemSheet", AddItemSheet, "ISBN"],
+  ["CheckOwnedSheet", CheckOwnedSheet, "ISBN or title"],
+])("Cancel in %s goes back to the form", async (_name, Sheet, label) => {
+  mockApi(addHandler);
+  renderWithQuery(<Sheet />);
+  fireEvent.click(screen.getByRole("button", { name: "Scan" }));
+  await screen.findByText("Take photo");
+  cancel();
+  expect(screen.getByLabelText(label)).toBeInTheDocument();
+  expect(screen.queryByText("Take photo")).not.toBeInTheDocument();
 });

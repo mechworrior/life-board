@@ -2,11 +2,19 @@ import { afterEach, expect, it, vi } from "vitest";
 import { loadDecoder } from "./decoder";
 
 const prepare = vi.fn();
-const ponyDetect = vi.fn(async () => [{ rawValue: "from-wasm" }]);
+const purge = vi.fn();
+const ponyOptions = vi.fn();
+const ponyDetect = vi.fn(async (_image: unknown) => [
+  { rawValue: "from-wasm" },
+]);
 
 vi.mock("barcode-detector/ponyfill", () => ({
   prepareZXingModule: (o: unknown) => prepare(o),
+  purgeZXingModule: () => purge(),
   BarcodeDetector: class {
+    constructor(options: unknown) {
+      ponyOptions(options);
+    }
     detect = ponyDetect;
   },
 }));
@@ -14,15 +22,22 @@ vi.mock("barcode-detector/ponyfill", () => ({
 const image = {} as ImageBitmap;
 
 function stubNative(formats: string[]) {
-  const detect = vi.fn(async () => [{ rawValue: "from-native" }]);
+  const detect = vi.fn(async (_image: unknown) => [
+    { rawValue: "from-native" },
+  ]);
+  const options = vi.fn();
+  const getSupportedFormats = vi.fn(async () => formats);
   vi.stubGlobal(
     "BarcodeDetector",
     class {
-      static getSupportedFormats = async () => formats;
+      static getSupportedFormats = getSupportedFormats;
+      constructor(o: unknown) {
+        options(o);
+      }
       detect = detect;
     },
   );
-  return detect;
+  return { detect, options, getSupportedFormats };
 }
 
 afterEach(() => {
@@ -34,7 +49,8 @@ it("uses the native detector when it supports ean_13", async () => {
   const native = stubNative(["qr_code", "ean_13"]);
   const detect = await loadDecoder();
   expect(await detect(image)).toEqual(["from-native"]);
-  expect(native).toHaveBeenCalledWith(image);
+  expect(native.detect).toHaveBeenCalledWith(image);
+  expect(native.options).toHaveBeenCalledWith({ formats: ["ean_13"] });
   expect(prepare).not.toHaveBeenCalled();
 });
 
@@ -43,13 +59,21 @@ it("uses the wasm ponyfill when there is no native detector", async () => {
   const detect = await loadDecoder();
   expect(await detect(image)).toEqual(["from-wasm"]);
   expect(prepare).toHaveBeenCalledTimes(1);
+  expect(ponyOptions).toHaveBeenCalledWith({ formats: ["ean_13"] });
 });
 
 it("uses the wasm ponyfill when native lacks ean_13", async () => {
   const native = stubNative(["qr_code"]);
   const detect = await loadDecoder();
   expect(await detect(image)).toEqual(["from-wasm"]);
-  expect(native).not.toHaveBeenCalled();
+  expect(native.detect).not.toHaveBeenCalled();
+});
+
+it("uses the wasm ponyfill when native cannot list its formats", async () => {
+  const native = stubNative(["ean_13"]);
+  native.getSupportedFormats.mockRejectedValue(new Error("no service"));
+  const detect = await loadDecoder();
+  expect(await detect(image)).toEqual(["from-wasm"]);
 });
 
 it("serves the wasm from our own build, not the CDN", async () => {
