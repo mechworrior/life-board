@@ -943,7 +943,7 @@ def test_make_check_runs_every_gate(tmp_path: Path) -> None:
     steps = [
         ln
         for ln in out.splitlines()
-        if re.match(r"(\S*/)?make (lint|test|api-client-check|build|e2e)$", ln)
+        if re.match(r"(\S*/)?make(?:\.exe)? (lint|test|api-client-check|build|e2e)$", ln)
     ]
     gates = ["lint", "test", "api-client-check", "build", "e2e"]
     assert [ln.rsplit(" ", 1)[1] for ln in steps] == gates

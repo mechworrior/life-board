@@ -56,14 +56,17 @@ jobs:
           git fetch origin main
           git merge --no-edit origin/main || { echo "::error::merging origin/main conflicts; rebase this branch"; exit 1; }
       - run: make install-api
-      # A push to main would compare main with itself, so check against the pushed range's base.
+      # Only rows on main are immutable. A push to main would compare main with itself, so there
+      # check against the pushed range's base.
       - name: released.txt only gains lines
         env:
           BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
           base=origin/main
           # A new branch has an all-zero before; a force-push may leave it unreachable.
-          if [ "${{ github.event_name }}" = push ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+          if [ "$EVENT $REF" = "push refs/heads/main" ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             base="$BEFORE"
           fi
           cd api && uv run python migrations/release.py check "$base"
@@ -72,7 +75,7 @@ jobs:
           heads="$(cd api && uv run alembic heads)"
           echo "$heads"
           if [ "$(echo "$heads" | grep -c .)" -gt 1 ]; then
-            echo "::error::more than one Alembic head after merging origin/main; re-point your migration onto the other head"
+            echo "::error::more than one Alembic head after merging origin/main; see Migrations in AGENTS.md"
             exit 1
           fi
 

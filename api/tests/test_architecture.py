@@ -5,9 +5,11 @@ import asyncio
 import hashlib
 import importlib.util
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import textwrap
 import traceback
 from collections.abc import Mapping
 from pathlib import Path
@@ -213,7 +215,10 @@ def test_released_migrations_are_unchanged() -> None:
         assert path.exists(), f"released migration {name} is missing"
         assert revision in revisions, f"{revision} is not an alembic revision"
         actual = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-        assert actual == digest, f"released {name} changed: add a new revision instead"
+        assert actual == digest, (
+            f"{name} differs from its released.txt line. If the line is on main, restore the file "
+            "and add a new revision; if not, delete the line and run `make release-migrations`"
+        )
 
 
 def test_every_migration_file_is_listed_in_released_txt() -> None:
@@ -506,7 +511,7 @@ def test_release_line_skips_listed_files_and_hashes_crlf_like_lf(
     (versions / "20260102_bbb222_b.py").write_bytes(b'revision = "bbb222"\r\nx = 1\r\n')
     (versions / "20260103_ccc333_c.py").write_bytes(b'revision = "ccc333"\nx = 1\n')
     released = tmp_path / "released.txt"
-    released.write_text("ccc333 " + "0" * 64 + "  20260103_ccc333_c.py\n", "utf-8")
+    released.write_text(release.line_for(versions / "20260103_ccc333_c.py") + "\n", "utf-8")
     monkeypatch.setattr(release, "RELEASED", released)
     monkeypatch.setattr(release, "VERSIONS", versions)
     assert release.cmd_line([]) == 0
@@ -515,3 +520,57 @@ def test_release_line_skips_listed_files_and_hashes_crlf_like_lf(
     lf = tmp_path / "lf.py"
     lf.write_bytes(b'revision = "bbb222"\nx = 1\n')
     assert printed[1].split()[1] == release.line_for(lf).split()[1]
+
+
+def test_release_line_reports_a_listed_migration_that_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Skipping it silently would leave a stale hash that only fails later, in the gate."""
+    release = _release()
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    (versions / "20260101_abc123_x.py").write_bytes(b'revision = "abc123"\n')
+    released = tmp_path / "released.txt"
+    released.write_bytes(b"# header\n")
+    monkeypatch.setattr(release, "RELEASED", released)
+    monkeypatch.setattr(release, "VERSIONS", versions)
+    assert release.cmd_line(["--write"]) == 0
+    assert release.cmd_line(["--write"]) == 0
+    before = released.read_bytes()
+    (versions / "20260101_abc123_x.py").write_bytes(b'revision = "abc123"\n# edited\n')
+    capsys.readouterr()
+    assert release.cmd_line(["--write"]) == 1
+    assert "20260101_abc123_x.py" in capsys.readouterr().err
+    assert released.read_bytes() == before
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize(
+    ("event", "ref", "before_is_head", "uses_before"),
+    [
+        ("push", "refs/heads/main", True, True),
+        ("push", "refs/heads/main", False, False),
+        # A branch may still correct its own migration: only rows on main are immutable.
+        ("push", "refs/heads/m9-x", True, False),
+        ("pull_request", "refs/pull/1/merge", True, False),
+    ],
+)
+def test_ci_compares_released_txt_with_the_right_base(
+    event: str, ref: str, before_is_head: bool, uses_before: bool
+) -> None:
+    ci = (API_DIR.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    step = ci.split("- name: released.txt only gains lines\n", 1)[1].split("      - name:", 1)[0]
+    script = textwrap.dedent(step.split("run: |\n", 1)[1])
+    assert "${{" not in script, "pass GitHub values through env so this test sees them"
+    git = ["git", "rev-parse", "HEAD"]
+    head = subprocess.run(git, cwd=API_DIR, capture_output=True, text=True, check=True)
+    before = head.stdout.strip() if before_is_head else "0" * 40
+    result = subprocess.run(
+        [shutil.which("bash") or "bash", "-ec", 'uv() { echo "$@"; }\n' + script],
+        cwd=API_DIR.parent,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "EVENT": event, "REF": ref, "BEFORE": before},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[-1] == (before if uses_before else "origin/main")

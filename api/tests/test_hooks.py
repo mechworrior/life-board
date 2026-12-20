@@ -80,7 +80,8 @@ def test_configured_hook_command_runs_and_decides(
     ]
     payload = {"tool_name": tool, "tool_input": {"file_path": path}, "cwd": str(ROOT)}
     result = subprocess.run(
-        ["bash", "-c", command],
+        # which(), not a bare "bash": Windows starts System32's WSL bash before looking at PATH.
+        [shutil.which("bash") or "bash", "-c", command],
         input=json.dumps(payload),
         capture_output=True,
         text=True,

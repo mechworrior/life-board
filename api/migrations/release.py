@@ -35,7 +35,7 @@ def line_for(path: Path) -> str:
 def cmd_line(args: list[str]) -> int:
     write = "--write" in args
     wanted = [a for a in args if a != "--write"]
-    listed = {r.split()[2] for r in rows(RELEASED.read_text("utf-8"))}
+    listed = {r.split()[2]: r for r in rows(RELEASED.read_text("utf-8"))}
     files = sorted(VERSIONS.glob("*.py"))
     if wanted:
         files = [
@@ -51,7 +51,14 @@ def cmd_line(args: list[str]) -> int:
         body = text + ("" if text.endswith("\n") else "\n") + "\n".join(lines) + "\n"
         with RELEASED.open("w", encoding="utf-8", newline="\n") as f:  # LF on Windows too
             f.write(body)
-    return 0
+    stale = [f.name for f in files if f.name in listed and listed[f.name] != rows(line_for(f))[0]]
+    for name in stale:
+        print(
+            f"{name} differs from its released.txt line. If the line is on main, restore the file "
+            "and add a new revision; if not, delete the line and run this again",
+            file=sys.stderr,
+        )
+    return 1 if stale else 0
 
 
 def cmd_check(ref: str) -> int:
