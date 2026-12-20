@@ -1,6 +1,6 @@
 # Food and Fitness: design notes
 
-Design, not built yet. Follow [the authoring guide](authoring.md); this page says what is special about these two. Facts about the code were checked on 20 Dec 2026.
+Food is built (`api/lifeboard/plugins/food/`, `web/plugins/food/`); Fitness is still a design. Follow [the authoring guide](authoring.md); this page says what is special about these two. Facts about the code were checked on 20 Dec 2026.
 
 **In short:** every entry stores its own calendar day, set on the device. A new goal never changes the past. Settings live in each plugin's own tables. No contract change, ADR, background job or MCP tool is needed.
 
@@ -9,6 +9,7 @@ Design, not built yet. Follow [the authoring guide](authoring.md); this page say
 ### Which day an entry belongs to
 - Each row has a `day` (a date, no time). The form fills it in from the device's clock, shows it, and lets the user change it. The server never works it out again, so an entry sent two days late keeps its day.
 - A day runs from 04:00 to 04:00: at 00:30 the form offers yesterday's date. "Today" follows the same rule everywhere: the date of (local time minus 4 hours).
+- The shared code for this: `api/lifeboard/core/days.py` on the server, `web/api-client/src/days.ts` on the device. Days before 2000 and after 2099 are refused.
 - Travelling: the device's clock decides, and old entries never move. A flight can make one day longer or shorter. We accept that.
 
 ### "Today" on the server
@@ -33,7 +34,7 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 | Entry | Offline |
 |---|---|
 | New | Queued with `sendOrQueue`. The form says "Saved on this device". |
-| Still waiting | Can be corrected or deleted with `editQueued`. A delete is sent too, with `deleted_at`: the server may already have the first version. |
+| Still waiting | Can be corrected or deleted with `editRow`. A delete is sent too, with `deleted_at`: the server may already have the first version. |
 | Already on the server | Read only; the form says a change needs a connection. A full copy from an old screen could undo a change from another device. |
 | Goals and settings | Need a connection. |
 
@@ -47,36 +48,36 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 - Nothing is pushed. Home reloads summaries when it opens, when the app becomes visible again and after a save, not on a timer. A reminder can appear late.
 - An entry logged offline clears the desktop's item only after the phone has sent it.
 
-### First step, one small PR
-Food is the second plugin with such writes. First move `write_transaction`, `UtcDatetime` and `SqliteInt` from Library to `api/lifeboard/core/`, as the authoring guide asks, and the general part of `useEditItem`, `isAhead` and `withUnsent` to `web/api-client/src/`. Without this, neither plugin fits in an evening.
+### Shared code
+Done before and with Food: `put_row` (the last-write-wins upsert) and `write_transaction` in `api/lifeboard/core/writes.py`; in `web/api-client/src/`, `rows.ts` (edits, waiting rows), `answers.ts` (the server's answer, or else the offline copy) and `days.ts`.
 
 ## 2. Food
 
-**Use.** Phone home, "Log meal". Tap a favourite, or type the kcal; the name is optional. Meal type and day are already chosen. Save. The sheet also has "Save as favourite" and "No dinner today".
+**Use.** Phone home, "Log meal". Tap a favourite, or type the kcal; the name is optional. Meal type and day are already chosen. Save. The sheet also has "Save as favourite", a checkbox that saves the favourite along with the meal, and "No dinner today", shown while the chosen day is today.
 
 - **Meal type** by the device's clock: breakfast from 04:00, lunch from 11:00, dinner from 16:00. Snack is chosen by hand.
-- **Tile:** "1,450 of 2,000 kcal", the reminder, and "+650 kcal waiting on this phone" on its own line. Added to the total, a meal could count twice when only the server's answer was lost.
-- **Page** (one layout for phone and desktop): one day with total, goal and meals; arrows to other days; the last 7 days; favourites; settings. The first visit asks for the goal and the reminder time.
+- **Tile:** "1,450 of 2,000 kcal", the reminder, and "+650 kcal waiting on this phone" on its own line. Added to the total, a meal could count twice when only the server's answer was lost. The reminder is hidden while a dinner waits on this phone.
+- **Page** (one layout for phone and desktop): one day with total, goal and meals; arrows to other days; the last 7 days; favourites; settings. It has its own "Log meal" form, because the desktop has no quick actions row. The first visit asks for the goal and the reminder time.
 
-**Tables.** All but settings also have `id` (UUID), `created_at`, `updated_at` and `received_at`; meals and favourites also `deleted_at`.
+**Tables.** All but settings also have `id` (UUID), `created_at`, `updated_at` and `received_at`; meals and favourites also `deleted_at`. An edit never moves `created_at`.
 
 | Table | Fields |
 |---|---|
 | `food_meals` | `day`, `slot` (breakfast, lunch, dinner, snack), `name` (optional), `kcal` (0 to 20,000) |
 | `food_favourites` | `name`, `kcal` |
-| `food_goals` | `from_day`, `kcal` (or empty) |
+| `food_goals` | `from_day`, `kcal` (1 to 20,000, or empty) |
 | `food_settings` (one row) | `dinner_from` (16:00 to 23:59, empty: no reminder), `utc_offset_minutes`, `updated_at` |
 
 A meal copies a favourite's name and kcal, so changing the favourite never changes old meals.
 
 **Routes** under `/api/food`; every write is last write wins on `updated_at`:
-- `GET /log?start=<day>&end=<day>`: those days' meals, all favourites and goals, the settings. The offline copy holds 14 days.
+- `GET /log?start=<day>&end=<day>`: those days' meals, all favourites and goals, the settings. The offline copy holds the last 14 days and tomorrow.
 - `GET` and `PUT` for `/meals/{id}` and `/favourites/{id}`. An edit reads the row first; deleted rows are returned too.
 - `PUT /goals/{id}` and `PUT /settings`.
 
 **Sync handlers:** `meals` and `favourites`, each calling its `PUT` route's function.
 
-**Summary.** "Today" comes from `range.end` and the offset. Metrics: `today`, and `days` from 6 days ago to tomorrow, each with `day`, `kcal`, `goal_kcal` and `meals` (a count).
+**Summary.** "Today" comes from `range.end` and the offset (UTC until there are settings). Metrics: `today`, and `days` from 6 days ago to tomorrow, each with `day`, `kcal`, `goal_kcal` and `meals` (a count).
 
 **Attention, "Log dinner":**
 - Shown from `dinner_from` (default 20:00) until 04:00, if settings exist and today has no dinner.
