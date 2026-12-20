@@ -132,7 +132,11 @@ def test_no_reminder_without_settings_or_a_goal(fitness, ask) -> None:
 
 def test_no_reminder_before_there_are_settings(fitness, ask) -> None:
     fitness.set_goal("2026-12-01", 3)
-    assert reminders(ask(SATURDAY)) == []
+    # Without settings the server goes by UTC, where this Saturday starts at 13:00 in Japan.
+    assert ask(SATURDAY).metrics["today"] == "2026-12-18"
+    saturday_everywhere = ask(jst("12-19 13:00"))
+    assert saturday_everywhere.metrics["today"] == "2026-12-19"
+    assert reminders(saturday_everywhere) == []
 
 
 # ---- the weeks ----
