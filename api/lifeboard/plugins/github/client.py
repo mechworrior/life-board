@@ -4,12 +4,12 @@ import asyncio
 import json
 import re
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from pydantic import AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, ValidationError
 
 from lifeboard.plugins.github.models import Ci, ErrorKind, GithubItem, Kind
 
@@ -77,6 +77,16 @@ def new_http_client(
     )
 
 
+def _utc(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("outside the calendar in UTC") from None
+
+
+_Time = Annotated[AwareDatetime, AfterValidator(_utc)]
+
+
 class _User(BaseModel):
     login: str
 
@@ -88,8 +98,8 @@ class _Result(BaseModel):
     title: str
     repository_url: str
     user: _User | None  # null when the account is gone
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
+    created_at: _Time
+    updated_at: _Time
     draft: bool = False
     pull_request: dict[str, Any] | None = None
 
@@ -215,19 +225,22 @@ class GithubClient:
             if exc.kind != "unexpected":
                 raise
             return "unknown"
-        states = [_run_state(run.conclusion) for run in _latest(runs.workflow_runs)]
+        # A run has no conclusion while it is going.
+        states = [_run_state(run.conclusion or "pending") for run in _latest(runs.workflow_runs)]
         if status.total_count > 0:  # without any, GitHub says "pending"
             states.append(_run_state(status.state))
-        for state in ("failing", "pending", "passing"):
+        for state in ("failing", "pending", "unknown", "passing"):
             if state in states:
                 return state
         return "none"
 
 
-def _run_state(conclusion: str | None) -> Ci:
+def _run_state(conclusion: str) -> Ci:
     if conclusion in _FAILING:
         return "failing"
-    return "passing" if conclusion in _PASSING else "pending"
+    if conclusion in _PASSING:
+        return "passing"
+    return "pending" if conclusion == "pending" else "unknown"  # "stale", or one new to us
 
 
 def _latest(runs: Iterable[_Run]) -> Iterable[_Run]:

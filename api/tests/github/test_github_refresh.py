@@ -128,6 +128,10 @@ def test_reads_every_page_and_stops_at_a_limit(
         ([run("timed_out")], None, "failing"),
         ([run("startup_failure")], None, "failing"),
         ([run("cancelled")], None, "failing"),
+        ([run("stale")], None, "unknown"),
+        ([run("stale"), run("success", 2)], None, "unknown"),
+        ([run("stale"), run(None, 2)], None, "pending"),
+        ([run("stale"), run("failure", 2)], None, "failing"),
         ([run("success"), run(None, 2)], None, "pending"),
         ([run("failure"), run(None, 2)], None, "failing"),
         ([run("failure", number=1), run("success", number=2)], None, "passing"),
@@ -246,6 +250,17 @@ def test_an_owner_the_token_cannot_search_is_named_and_the_other_still_works(
     state = _state(github_session)
     assert (state.error, state.unreadable_owners) == (None, ["mechworrior"])
     assert _rows(github_session) == [("pr", MINE, 1)]
+
+
+@pytest.mark.parametrize("field", ["created_at", "updated_at"])
+@pytest.mark.parametrize("date", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"])
+def test_a_date_outside_the_calendar_in_utc_skips_the_item(
+    github, refresh, github_session, field, date
+) -> None:
+    github.issues = [item(MINE, 1, pr=False, **{field: date}), item(MINE, 2, pr=False)]
+    refresh()
+    assert _rows(github_session) == [("issue", MINE, 2)]
+    assert _state(github_session).incomplete is True
 
 
 @pytest.mark.parametrize(
