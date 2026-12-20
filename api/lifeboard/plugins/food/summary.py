@@ -1,11 +1,11 @@
 """What the stored meals say: summary() and entries()."""
 
 from datetime import datetime, time, timedelta
-from itertools import islice
 
-from sqlmodel import col, select, tuple_
+from sqlmodel import col, select
 
 from lifeboard.core.days import day_of, wall_clock
+from lifeboard.core.entries import entries_page
 from lifeboard.core.plugin import (
     AttentionItem,
     Ctx,
@@ -67,23 +67,8 @@ async def summary(ctx: Ctx, range: DateRange) -> Summary:
 
 
 async def entries(ctx: Ctx, query: EntriesQuery) -> EntriesPage:
-    """Meals that are not deleted, newest first by when they were logged: an edit moves none."""
-    created_at, id = col(FoodMeal.created_at), col(FoodMeal.id)
-    stmt = select(FoodMeal).where(col(FoodMeal.deleted_at).is_(None))
-    if query.start is not None:
-        stmt = stmt.where(created_at >= query.start)
-    if query.end is not None:
-        stmt = stmt.where(created_at <= query.end)
-    if query.after is not None:
-        stmt = stmt.where(tuple_(created_at, id) < (query.after.timestamp, query.after.id))
-    stmt = stmt.order_by(created_at.desc(), id.desc())
-    q = (query.q or "").strip().casefold()
-    # Filtered here: SQLite's LIKE ignores case for ASCII only, and stops at a NUL.
-    found = (m for m in ctx.session.exec(stmt) if q in (m.name or "").casefold() or q in m.slot)
-    page = list(islice(found, query.limit + 1))
-    return EntriesPage(
-        entries=[_entry(m) for m in page[: query.limit]], more=len(page) > query.limit
-    )
+    """Meals, newest first by when they were logged."""
+    return entries_page(ctx.session, FoodMeal, query, lambda m: [m.name, m.slot], _entry)
 
 
 def _entry(meal: FoodMeal) -> Entry:

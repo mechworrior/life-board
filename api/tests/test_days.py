@@ -1,11 +1,12 @@
 """core/days.py. The device's half has the same cases in web/shell/src/offline/days.test.ts."""
 
 from datetime import UTC, date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from lifeboard.core.days import Day, day_of, wall_clock
+from lifeboard.core.days import Day, day_of, goal_for, wall_clock
 
 
 def test_a_day_runs_from_four_to_four() -> None:
@@ -34,3 +35,14 @@ def test_a_day_outside_this_century_is_refused() -> None:
     for bad in ("0206-12-20", "1999-12-31", "2100-01-01", "2026-02-30"):
         with pytest.raises(ValidationError):
             parse(bad)
+
+
+def test_a_day_has_the_latest_goal_that_had_started() -> None:
+    def goal(id: str, from_day: int, updated: int) -> SimpleNamespace:
+        at = datetime(2026, 12, updated, tzinfo=UTC)
+        return SimpleNamespace(id=id, from_day=date(2026, 12, from_day), updated_at=at)
+
+    goals = [goal("second try", 10, 12), goal("old", 1, 20), goal("first try", 10, 11)]
+    found = [goal_for(goals, date(2026, 12, day)) for day in (9, 10, 31)]
+    assert [g and g.id for g in found] == ["old", "second try", "second try"]
+    assert goal_for(goals, date(2026, 11, 30)) is None

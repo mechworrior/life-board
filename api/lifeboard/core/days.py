@@ -1,8 +1,9 @@
 """Which calendar day something belongs to, for plugins that log things by day
 (docs/plugins/food-and-fitness.md, section 1). web/api-client/src/days.ts does it on the device."""
 
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Protocol
 
 from pydantic import AfterValidator, Field
 
@@ -34,3 +35,18 @@ def wall_clock(at: datetime, offset_minutes: int) -> datetime:
 def day_of(clock: datetime) -> date:
     """The day that `clock`, a wall clock's time, belongs to."""
     return (clock - DAY_STARTS).date()
+
+
+class Goal(Protocol):
+    """A goal's row: it counts from a day on, until a later one starts."""
+
+    id: str
+    from_day: date
+    updated_at: datetime
+
+
+def goal_for[G: Goal](goals: Iterable[G], day: date) -> G | None:
+    """The goal for a day: the latest one that had started by then, and of two from the same day
+    the newer one. web/api-client/src/goals.ts does the same."""
+    started = (g for g in goals if g.from_day <= day)
+    return max(started, key=lambda g: (g.from_day, g.updated_at, g.id), default=None)
