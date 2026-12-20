@@ -4,8 +4,10 @@ import {
   dayAt,
   listCls,
   OffsetNotice,
+  OpenForms,
   primaryBtn,
   secondaryBtn,
+  useHeldDay,
   useNow,
 } from "@lifeboard/api-client";
 import { ChevronDown } from "lucide-react";
@@ -41,12 +43,7 @@ const workoutsIn = ({ log, monday }: Pick<Week, "log" | "monday">) =>
 const doneIn = (week: Pick<Week, "log" | "monday">) =>
   workoutsIn(week).filter((w) => w.unsent !== "refused");
 
-function Workouts({
-  onOpen,
-  ...week
-}: Week & {
-  onOpen: (change: 1 | -1) => void; // see WorkoutList
-}) {
+function Workouts(week: Week) {
   const workouts = workoutsIn(week);
   const known = covers(week.log, week.monday);
   return (
@@ -66,7 +63,6 @@ function Workouts({
           workouts={workouts}
           today={week.today}
           offline={!!week.log.offline}
-          onOpen={onOpen}
         />
       )}
     </div>
@@ -104,10 +100,7 @@ function WeekTotal({ log, monday }: Week) {
 }
 
 /** One line, which opens to show the week's workouts. */
-function PastWeek({
-  onOpen,
-  ...week
-}: Week & { onOpen: (change: 1 | -1) => void }) {
+function PastWeek(week: Week) {
   const { log, monday } = week;
   const [open, setOpen] = useState(false);
   return (
@@ -133,7 +126,7 @@ function PastWeek({
         </button>
         {open && (
           <div className="px-3 pb-3">
-            <Workouts {...week} onOpen={onOpen} />
+            <Workouts {...week} />
           </div>
         )}
       </section>
@@ -148,13 +141,11 @@ function Content({
   today,
   weeksBack,
   onEarlier,
-  onOpen,
   heading,
 }: Week & {
   heading: RefObject<HTMLHeadingElement | null>;
   weeksBack: number;
   onEarlier: () => void;
-  onOpen: (change: 1 | -1) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const shown = { log, monday, today };
@@ -190,7 +181,7 @@ function Content({
           <p className="text-sm text-foreground/60">{weekText(monday)}</p>
         </div>
         <WeekTotal {...shown} />
-        <Workouts {...shown} onOpen={onOpen} />
+        <Workouts {...shown} />
         {adding && (
           <div className="rounded-lg border p-4">
             <LogWorkoutForm />
@@ -212,7 +203,7 @@ function Content({
           <h3 tabIndex={-1} className="font-semibold outline-none">
             {titleOf(after.monday)}
           </h3>
-          <Workouts {...after} onOpen={onOpen} />
+          <Workouts {...after} />
         </section>
       )}
 
@@ -221,9 +212,7 @@ function Content({
         <ul className={listCls}>
           {Array.from({ length: weeksBack }, (_, n) => {
             const week = addWeeks(monday, -1 - n);
-            return (
-              <PastWeek key={week} {...{ log, monday: week, today, onOpen }} />
-            );
+            return <PastWeek key={week} {...{ log, monday: week, today }} />;
           })}
         </ul>
         <button type="button" className={secondaryBtn} onClick={onEarlier}>
@@ -243,12 +232,8 @@ function Content({
 
 export default function Page() {
   const today = dayAt(useNow());
-  const [openForms, setOpenForms] = useState(0);
-  // While a workout is being changed every list stays on its week, also when the next one starts:
-  // moving the workout to another list would close its form.
-  const held = useRef(today);
-  if (openForms === 0) held.current = today;
-  const monday = weekOf(held.current);
+  const [held, count] = useHeldDay(today);
+  const monday = weekOf(held);
   const [weeksBack, setWeeksBack] = useState(WEEKS_BACK);
   const { data: log, isError, refetch } = useLog(monday, weeksBack);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -290,17 +275,18 @@ export default function Page() {
           <SettingsForm log={log} monday={weekOf(today)} onSaved={toWeek} />
         </section>
       )}
-      {log && (
-        <Content
-          log={log}
-          monday={monday}
-          today={today}
-          weeksBack={weeksBack}
-          heading={heading}
-          onOpen={(change) => setOpenForms((n) => n + change)}
-          onEarlier={() => setWeeksBack(weeksBack + WEEKS_BACK)}
-        />
-      )}
+      <OpenForms value={count}>
+        {log && (
+          <Content
+            log={log}
+            monday={monday}
+            today={today}
+            weeksBack={weeksBack}
+            heading={heading}
+            onEarlier={() => setWeeksBack(weeksBack + WEEKS_BACK)}
+          />
+        )}
+      </OpenForms>
     </div>
   );
 }

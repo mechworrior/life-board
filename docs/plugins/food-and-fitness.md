@@ -65,6 +65,7 @@ While a save runs, its button is `aria-disabled` and does nothing. A `disabled` 
 
 ### A page that stays open
 - At 04:00 (Fitness: Monday 04:00) the query for "now" becomes another one. Keep the page and its forms mounted over that change: show the previous answer until the new one is there (`keepPreviousData`), but only for the days it covers.
+- While a row is being edited the page stays on the day or week that was open, so that the row and its form are not taken away (`useHeldDay` and `OpenForms` in `row-form.tsx`). It moves on when the form closes.
 - A day the user chose stays; one that was not chosen follows the clock.
 - `GoalForm` forgets a typed value once it is saved and the page has the saved one. Otherwise the old value would go out again later, over another device's change. So the mutation puts the saved goal and settings into the query data in `onSuccess`. What was typed while the save ran stays, and becomes a goal of its own.
 
@@ -116,7 +117,7 @@ A meal copies a favourite's name and kcal, so changing the favourite never chang
 **Use.** Phone home, "Log workout", Save. Kind (earlier ones are offered), minutes and note are optional. Each entry counts as one workout, also two on one day.
 
 - **Tile:** "2 of 3 workouts this week", the reminder, and a waiting line as in Food.
-- **Page** (one layout): this week against the goal, the last 4 weeks, settings. A past week opens to show its workouts; "Show earlier weeks" adds 4 more, so any workout can be corrected. While one is being changed the page stays on its week, also after Monday 04:00, under the title "An earlier week".
+- **Page** (one layout): this week against the goal, the last 4 weeks, settings. A past week opens to show its workouts; "Show earlier weeks" adds 4 more, so any workout can be corrected. A week kept past Monday 04:00 by an edit (section 1) gets the title "An earlier week".
 - The reminder is hidden on the phone when the workouts waiting there reach the goal.
 
 **Week.** Monday 04:00 to Monday 04:00, by the `day` of each workout. The first day is a constant, not a setting: changing it would regroup old weeks and could turn a met goal into a missed one.

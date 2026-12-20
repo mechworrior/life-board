@@ -11,7 +11,7 @@ import {
   shortDay,
   UnsentChip,
 } from "@lifeboard/api-client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useEditWorkout } from "./api";
 import { BAD_MINUTES, parseMinutes, titleOf } from "./lib";
 import { type Typed, typedOf, WorkoutFields } from "./ui";
@@ -21,19 +21,12 @@ function WorkoutForm({
   today,
   locked,
   close,
-  onOpen,
 }: {
   workout: FitnessWorkoutOut;
   today: string;
   locked: boolean;
   close: () => void;
-  onOpen: (change: 1 | -1) => void;
 }) {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: when it opens and closes
-  useEffect(() => {
-    onOpen(1);
-    return () => onOpen(-1);
-  }, []);
   const save = useEditWorkout(workout.id);
   const [typed, setTyped] = useState<Partial<Typed>>({});
   const values = { ...typedOf(workout), ...typed };
@@ -62,18 +55,15 @@ function WorkoutForm({
   );
 }
 
-/** `offline`: the rows are this device's copy, so only those still waiting can change. `onOpen`
- * counts the open forms. */
+/** `offline`: the rows are this device's copy, so only those still waiting can change. */
 export function WorkoutList({
   workouts,
   today,
   offline,
-  onOpen,
 }: {
   workouts: LocalRow<FitnessWorkoutOut>[];
   today: string;
   offline: boolean;
-  onOpen: (change: 1 | -1) => void;
 }) {
   return (
     <ul className={listCls}>
@@ -86,7 +76,6 @@ export function WorkoutList({
               today={today}
               locked={offline && !w.unsent}
               close={close}
-              onOpen={onOpen}
             />
           )}
         >

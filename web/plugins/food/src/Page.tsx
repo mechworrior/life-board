@@ -7,9 +7,11 @@ import {
   lastDay,
   listCls,
   OffsetNotice,
+  OpenForms,
   primaryBtn,
   secondaryBtn,
   shortDay,
+  useHeldDay,
   useNow,
 } from "@lifeboard/api-client";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -93,18 +95,20 @@ function DayTotal({ log, day }: { log: LocalLog; day: Day }) {
 function LastDays({
   log,
   chosen,
+  last,
   today,
   onChoose,
 }: {
   log: LocalLog;
   chosen: Day;
+  last: Day;
   today: Day;
   onChoose: (day: Day) => void;
 }) {
   return (
     <ul className={listCls}>
       {[0, 1, 2, 3, 4, 5, 6].map((n) => {
-        const day = addDays(today, -n);
+        const day = addDays(last, -n);
         return (
           <li key={day}>
             <button
@@ -113,7 +117,7 @@ function LastDays({
               className="flex w-full items-center justify-between gap-3 p-3 text-left text-sm hover:bg-accent aria-[current]:bg-accent"
               onClick={() => onChoose(day)}
             >
-              <span>{n === 0 ? "Today" : shortDay(day)}</span>
+              <span>{day === today ? "Today" : shortDay(day)}</span>
               <span className="font-medium">
                 {covers(log, day)
                   ? ofGoal(counted(mealsOn(log, day)), goalOn(log.goals, day))
@@ -204,18 +208,21 @@ function DayLog({
 
 export default function Page() {
   const today = dayAt(useNow());
-  const week = useWeek(today);
+  const [held, count] = useHeldDay(today);
+  const week = useWeek(held);
   const log = week.data;
   const [chosen, setChosen] = useState<Day>(); // unset: today, also after 04:00
   const [adding, setAdding] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   // For a save whose section then goes away, and the focus with it.
   const toDay = () => heading.current?.focus();
-  const day = chosen ?? today;
-  const recent = day >= firstOfWeek(today);
+  // Today was chosen, perhaps while the page was held on the day before: follow the clock again.
+  if (chosen === today && held === today) setChosen(undefined);
+  const day = chosen ?? held;
+  const recent = day >= firstOfWeek(held) && day <= addDays(held, 1);
   const older = useOlderDay(day, !recent);
   const choose = (to: Day) => {
-    setChosen(to === today ? undefined : to);
+    setChosen(to);
     setAdding(false);
   };
 
@@ -261,7 +268,9 @@ export default function Page() {
       <section aria-label="Day" className="space-y-4">
         <DayNav day={day} today={today} onChoose={choose} heading={heading} />
         {!(recent && week.isError && !log) && (
-          <DayLog query={recent ? week : older} day={day} today={today} />
+          <OpenForms value={count}>
+            <DayLog query={recent ? week : older} day={day} today={today} />
+          </OpenForms>
         )}
         {adding && (
           <div className="rounded-lg border p-4">
@@ -290,9 +299,15 @@ export default function Page() {
       </section>
 
       {log && (
-        <>
+        <OpenForms value={count}>
           <Section title="Last 7 days">
-            <LastDays log={log} chosen={day} today={today} onChoose={choose} />
+            <LastDays
+              log={log}
+              chosen={day}
+              last={held}
+              today={today}
+              onChoose={choose}
+            />
           </Section>
 
           <Section title="Favourites">
@@ -313,7 +328,7 @@ export default function Page() {
               <SettingsForm log={log} today={today} />
             </Section>
           )}
-        </>
+        </OpenForms>
       )}
     </div>
   );

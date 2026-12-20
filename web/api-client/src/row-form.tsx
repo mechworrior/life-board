@@ -1,11 +1,34 @@
 // A row in a list, which opens into a form to correct or delete it.
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { isUnreachable } from "./client";
+import type { Day } from "./days";
 import type { EditResult } from "./rows";
 import { Problem, primaryBtn, secondaryBtn, useFocusOnMount } from "./ui";
 
 const NEEDS_CONNECTION =
   "This is already on the server. Changing it needs a connection.";
+
+/** Around the lists of a page that uses useHeldDay. */
+export const OpenForms = createContext<(change: 1 | -1) => void>(() => {});
+
+/** The day a page stands on, and the value for OpenForms: today, but while a row is being edited
+ * the page stays where it was. Moving on at 04:00 would take the row and its form away. */
+export function useHeldDay(today: Day) {
+  const [open, setOpen] = useState(0);
+  const held = useRef(today);
+  if (open === 0) held.current = today;
+  const count = useCallback((change: 1 | -1) => setOpen((n) => n + change), []);
+  return [held.current, count] as const;
+}
 
 /** Corrects or deletes a row. `save` is a mutation around editRow. */
 export function EditForm<Fields extends { deleted_at: string | null }>({
@@ -36,6 +59,11 @@ export function EditForm<Fields extends { deleted_at: string | null }>({
 }) {
   const [error, setError] = useState("");
   const ref = useFocusOnMount<HTMLFormElement>();
+  const count = useContext(OpenForms);
+  useEffect(() => {
+    count(1);
+    return () => count(-1);
+  }, [count]);
 
   function change(changes: Partial<Fields>) {
     setError("");

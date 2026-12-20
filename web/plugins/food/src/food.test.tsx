@@ -894,6 +894,58 @@ it.each([
   },
 );
 
+it.each([1, 9])(
+  "at 04:00 a meal being corrected stays, with its day (%i days later)",
+  async (later) => {
+    at(NIGHT);
+    server.settings = settings();
+    const curry = meal();
+    onServer(curry);
+    await showPage();
+    fireEvent.click(within(day()).getByRole("button", { name: /Curry/ }));
+    type("kcal", "900");
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: Request) =>
+      input.url.includes("/log?")
+        ? Response.json({}, { status: 500 })
+        : real(input)) as typeof fetch;
+    at(new Date(2026, 11, 20 + later, 4, 0));
+    tick();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const heading = within(day()).getByRole("heading");
+    expect(heading).toHaveTextContent(/^Sunday 20 December$/);
+    expect(
+      screen.getByRole("button", { name: "Sun 20 Dec800 kcal" }),
+    ).toBeVisible();
+    expect(field("kcal")).toHaveValue("900");
+    globalThis.fetch = real;
+    saveRow();
+    await waitFor(() => expect(heading).toHaveTextContent(/^Today, /));
+    expect(await within(day()).findByText("No meals logged.")).toBeVisible();
+    expect(heading).toHaveFocus();
+    expect(server.meals.get(curry.id)).toMatchObject({
+      day: SUNDAY,
+      kcal: 900,
+    });
+  },
+);
+
+it("Today, chosen while an edit holds the page on the day before, follows the clock", async () => {
+  at(NIGHT);
+  server.settings = settings();
+  onServer(meal());
+  await showPage();
+  fireEvent.click(within(day()).getByRole("button", { name: /Curry/ }));
+  at(MORNING);
+  tick();
+  click("Today");
+  const heading = within(day()).getByRole("heading");
+  expect(heading).toHaveTextContent("Today, Monday 21 December");
+  at(new Date(2026, 11, 22, 4, 0));
+  tick();
+  expect(heading).toHaveTextContent("Today, Tuesday 22 December");
+});
+
 it("a save that runs at 04:00 is still confirmed, also when the new week fails", async () => {
   at(NIGHT);
   await showPage();
