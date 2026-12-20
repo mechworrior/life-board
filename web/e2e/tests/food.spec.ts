@@ -45,7 +45,7 @@ test("meals logged, corrected and deleted offline on the phone: the desktop gets
   await dayOf(desk).getByRole("button", { name: "Log meal" }).click();
   await desk.getByLabel("kcal", { exact: true }).fill("300");
   await desk.getByLabel("Name (optional)").fill("Toast");
-  await desk.getByLabel("Meal").selectOption("breakfast");
+  await desk.getByRole("combobox", { name: "Meal" }).selectOption("breakfast");
   await desk.getByLabel("Save as favourite").check();
   await dayOf(desk).getByRole("button", { name: "Save" }).click();
   await expect(desk.getByText(/^Saved: Breakfast: Toast/)).toBeVisible();
@@ -74,8 +74,10 @@ test("meals logged, corrected and deleted offline on the phone: the desktop gets
   const sheet = phone.getByRole("dialog");
   await phone.getByRole("button", { name: /Log meal/ }).tap();
   await sheet.getByRole("button", { name: /Toast/ }).tap();
-  await expect(sheet.getByLabel("Meal")).toHaveValue("dinner");
-  await expect(sheet.getByLabel("Day")).toHaveValue(isoDay(4));
+  await expect(sheet.getByRole("combobox", { name: "Meal" })).toHaveValue(
+    "dinner",
+  );
+  await expect(sheet.getByLabel("Day", { exact: true })).toHaveValue(isoDay(4));
   expect(isoDay(4)).not.toBe(isoDay(0)); // it is after midnight, before 04:00
   await sheet.getByRole("button", { name: "Save" }).tap();
   await expect(sheet.getByText(/^Saved on this device/)).toBeVisible();
