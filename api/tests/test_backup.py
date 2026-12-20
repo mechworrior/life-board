@@ -939,7 +939,11 @@ def test_a_failed_swap_puts_the_old_database_back(
 
 
 def test_a_kept_database_is_never_overwritten(
-    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Two restores in one second would give both replaced files the same name."""
     assert backup.main(["backup"]) == 0
@@ -949,6 +953,7 @@ def test_a_kept_database_is_never_overwritten(
     kept.write_bytes(b"from a moment ago")
     assert backup.main(["restore", "latest", "--replace"]) == 1
     assert kept.read_bytes() == b"from a moment ago"
+    assert "try again" in caplog.text  # our check: rename refuses by itself only on Windows
     assert _rows(db) == ["first"]
 
 
