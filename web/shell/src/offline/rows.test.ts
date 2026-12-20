@@ -170,8 +170,18 @@ it("a waiting version keeps what only the server knows about the row", async () 
   server.set("a", { ...meal("a"), received_at: T0 } as Meal);
   const { id, ...body } = meal("a", { kcal: 700, updated_at: T1 });
   await enqueue({ plugin: "food", kind: "meals", id, label: "Meal", body });
-  expect(await readRow(stamped, "a")).toMatchObject({
-    kcal: 700,
-    received_at: T0,
-  });
+  const shown = { kcal: 700, received_at: T0 };
+  expect(await readRow(stamped, "a")).toMatchObject(shown);
+  const [listed] = await withUnsent(stamped, [...server.values()]);
+  expect(listed).toMatchObject(shown);
+  const { row } = await editRow(stamped, "a", () => ({ kcal: 800 }));
+  expect(row).toMatchObject({ kcal: 800, received_at: T0 });
+});
+
+it("clearing the name keeps the entry's label", async () => {
+  online = false;
+  await log(meal("b", { updated_at: T1 }));
+  await editRow(MEALS, "b", () => ({ name: "Soup" }));
+  await editRow(MEALS, "b", () => ({ name: null }));
+  expect((await waiting())[0][1]).toBe("Soup");
 });
