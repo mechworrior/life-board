@@ -271,6 +271,11 @@ def test_title_with_a_volume_finds_that_volume(title) -> None:
         {"title": "巨人 3"},
         {"title": "巨人3"},
         {"creator": "諫山創", "volume": 9},
+        {"creator": "諫山創", "volume": 3},  # neither names a book
+        {"volume": 3},
+        {"isbn": EXPANSION, "volume": 3},
+        {"isbn": EXPANSION, "creator": "諫山創", "volume": 3},
+        {"isbn": EXPANSION, "series": "進撃の巨人"},  # which volume is not known
         {"title": "進撃の巨人 3", "creator": "別の人"},
     ],
 )
@@ -291,7 +296,6 @@ def test_a_given_volume_series_or_creator_is_never_ignored(asked) -> None:
         {"series": "進撃の巨人", "title": "進撃の巨人", "volume": 3},
         {"series": "進撃の巨人", "title": "進撃の巨人 3"},
         {"series": "進撃の巨人", "title": "第3巻"},
-        {"creator": "諫山創", "volume": 3},
         {"title": "進撃の巨人 3", "creator": "諫山創"},
     ],
 )
@@ -571,6 +575,8 @@ def test_another_edition_of_a_book_without_a_volume(library_session, held, recor
         ({"title": "・"}, "give an isbn, title, creator or series"),
         ({"creator": " ・ "}, "give an isbn, title, creator or series"),
         ({"series": "・", "volume": 1}, "give an isbn, title, creator or series"),
+        ({"volume": 1}, "give an isbn, title, creator or series"),
+        ({"creator": "諫山創", "volume": 1}, "a volume needs a title, series or isbn"),
         ({"isbn": "123", "title": "x"}, "invalid ISBN"),
     ],
 )

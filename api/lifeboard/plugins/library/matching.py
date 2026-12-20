@@ -187,12 +187,17 @@ class _Names:
     def is_named(self, name: str) -> bool:
         return _key(name) in self._names or _yomi_key(name) in self._names
 
-    def is_volume(self, name: str | None, volume: Volume) -> bool:
-        """Is this that volume of something called exactly name (or of anything, if None)?"""
-        if self.volume == volume and (name is None or self.is_named(name)):
-            return True
-        keys = None if name is None else (_key(name), _yomi_key(name))
-        return any(v == volume and (keys is None or n in keys) for n, v in self._read)
+    def volumes(self, name: str) -> set[Volume]:
+        """Which volumes this is of something called exactly name; more than one if its title
+        can be read in more than one way."""
+        keys = (_key(name), _yomi_key(name))
+        found = {v for n, v in self._read if n in keys}
+        if self.volume is not None and self.is_named(name):
+            found.add(self.volume)
+        return found
+
+    def is_volume(self, name: str, volume: Volume) -> bool:
+        return volume in self.volumes(name)
 
     def in_series(self, series: str) -> bool:
         """False only when the item is known to belong to another series."""
@@ -252,7 +257,7 @@ def _find(
             in_title.append(read)
 
     if vol is not None:
-        names = [n for n in (series, title) if n] or [None]
+        names = [n for n in (series, title) if n]
         names += [r.name for r in in_title if r.volume == vol]
         found = [n.item for n in named if any(n.is_volume(name, vol) for name in names)]
     elif title and in_title:
@@ -304,8 +309,11 @@ def check_owned(
         found = [i for i in live if i.isbn13 and normalize_isbn(i.isbn13) == isbn13]
         if found:
             return _status_verdict(found)
-    # An author never identifies an ISBN.
-    if not (title or series or vol is not None or (creator and not isbn13)):
+    if isbn13:  # one book: an author never identifies it, nor a series without the volume
+        named_enough = title or (series and vol is not None)
+    else:  # a volume alone, or with an author, names no book
+        named_enough = title or series or (creator and vol is None)
+    if not named_enough:
         return _NOT_FOUND
 
     named = [_Names(i) for i in live if not creator or _matches_creator(i, creator)]
@@ -380,6 +388,17 @@ def has_copy(session: Session, isbn13: str) -> bool:
     return session.exec(copy).first() is not None
 
 
+def _refuse_another_volume(volume: int | str | None, book: BookFields) -> None:
+    """ToolInputError when the volume given is not the one the ISBN is."""
+    given, known = _volume(volume), _volume(book.series_index)
+    # 1 and 上 may be the same volume.
+    if given is not None and type(given) is type(known) and given != known:
+        raise ToolInputError(
+            f"volume: this isbn is volume {book.series_index} of {book.series!r}; "
+            "leave out the isbn or the volume"
+        )
+
+
 def check_owned_for_session(
     session: Session,
     *,
@@ -389,25 +408,40 @@ def check_owned_for_session(
     series: str | None = None,
     volume: int | str | None = None,
 ) -> CheckOwnedResult:
-    """check_owned over the live items, taking series and volume from a cached lookup."""
+    """check_owned over the live items, taking what a cached lookup knows about the ISBN."""
     isbn13 = normalize_isbn(isbn) if isbn else None
+    series = series if series and normalize_text(series) else None
+    volume = volume if _volume(volume) is not None else None
+    # What to ask for, best first.
+    asked = [(series, volume)]
     record = None
-    if isbn13 and series is None and volume is None:
+    if isbn13:
         cached = session.get(LibraryLookupCache, isbn13)
         record = (
             parse_opensearch(cached.raw, isbn13) if cached and cached.status == "found" else None
         )
-        if record:
-            series, volume = record.fields.series, record.fields.series_index
+    if isbn13 and record:
+        book = record.fields
+        if series is None and volume is None:
+            asked = [(book.series, book.series_index)]
+        else:
+            if not has_copy(session, isbn13):
+                _refuse_another_volume(volume, book)
+            volume = volume if volume is not None else book.series_index
+            # My copy may carry the caller's name for the series instead of the record's.
+            asked = [(book.series or book.title, volume), (series, volume)]
     items = _live_items(session)
-    result = check_owned(
-        items,
-        isbn=isbn,
-        title=title,
-        creator=creator,
-        series=series,
-        volume=volume,
-    )
+    for asked_series, asked_volume in asked:
+        result = check_owned(
+            items,
+            isbn=isbn,
+            title=title,
+            creator=creator,
+            series=asked_series,
+            volume=asked_volume,
+        )
+        if result.verdict != "not_found":
+            break
     if result.verdict == "not_found" and record and not record.fields.series_index:
         found = [i for i in _live(items) if _same_book(i, record.fields)]
         if creator and normalize_name(creator):
@@ -437,14 +471,15 @@ async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
     # Refuse a question nothing can match, instead of answering "not_found".
     if args.isbn and args.isbn.strip() and isbn13 is None:
         raise ToolInputError("invalid ISBN")
-    usable = (
-        (args.isbn and args.isbn.strip())
-        or (args.title and normalize_text(args.title))
-        or (args.creator and normalize_name(args.creator))
-        or (args.series and normalize_text(args.series))  # the route takes no series
-    )
-    if not usable:
+    named = any(s and normalize_text(s) for s in (args.title, args.series))
+    creator = args.creator and normalize_name(args.creator)
+    if not (isbn13 or named or creator):  # the route takes no series
         raise ToolInputError("give an isbn, title, creator or series")
+    volume = _volume(args.volume)
+    if volume is not None and not (isbn13 or named):
+        raise ToolInputError(
+            "a volume needs a title, series or isbn: an author and a number do not name a book"
+        )
     result = check_owned_for_session(
         ctx.session,
         isbn=args.isbn,
@@ -456,8 +491,7 @@ async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
     found = (ctx.session.get(LibraryItem, i) for i in result.matches)
     unavailable = (
         isbn13 is not None
-        and args.series is None
-        and args.volume is None  # else the lookup is not used
+        and not (named and volume is not None)  # else the caller said which book it is
         and not has_copy(ctx.session, isbn13)
         and ctx.session.get(LibraryLookupCache, isbn13) is None
     )

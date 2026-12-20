@@ -148,6 +148,53 @@ def test_check_owned_says_when_an_isbn_has_no_cached_lookup(
 
 
 @pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        # Not looked up: a volume names no book, and a series does not say which volume it is.
+        ({"isbn": UNKNOWN, "volume": 24}, ("not_found", [], True)),
+        ({"isbn": UNKNOWN, "volume": 24, "creator": "不二涼介"}, ("not_found", [], True)),
+        ({"isbn": UNKNOWN, "series": SERIES}, ("not_found", [], True)),
+        ({"isbn": UNKNOWN, "series": SERIES, "volume": " "}, ("not_found", [], True)),
+        ({"isbn": UNKNOWN, "series": SERIES, "volume": 24}, ("different_edition", ["v24"], False)),
+        ({"isbn": UNKNOWN, "title": SERIES, "volume": 24}, ("different_edition", ["v24"], False)),
+        # Looked up: the record says which series, and which volume if the caller did not.
+        ({"isbn": EXPANSION, "volume": 24}, ("different_edition", ["v24"], False)),
+        ({"isbn": EXPANSION, "volume": "第24巻"}, ("different_edition", ["v24"], False)),
+        ({"isbn": EXPANSION, "volume": " "}, ("different_edition", ["v24"], False)),
+        ({"isbn": EXPANSION, "series": SERIES}, ("different_edition", ["v24"], False)),
+        ({"isbn": EXPANSION, "series": "Shangri-La"}, ("different_edition", ["v24"], False)),
+        # The ISBN of a copy decides, whatever else is given.
+        ({"isbn": REGULAR, "volume": 7}, ("owned", ["v24"], False)),
+    ],
+)
+def test_check_owned_isbn_with_a_volume_or_series(
+    client: TestClient, add: Callable[..., None], arguments: dict, expected: tuple
+) -> None:
+    add("other24", title="ONE PIECE 24", series="ONE PIECE", series_index="24")
+    add("other7", title="ONE PIECE 7", series="ONE PIECE", series_index="7")
+    answer = call(client, "library_check_owned", arguments)["structuredContent"]
+    assert (answer["verdict"], answer["matches"], answer["lookup_unavailable"]) == expected
+
+
+def test_check_owned_finds_the_series_under_the_callers_name(
+    client: TestClient, add: Callable[..., None], library_session: Session
+) -> None:
+    copy = library_session.get(LibraryItem, "v24")
+    assert copy
+    copy.title = copy.series = "Shangri-La Frontier"
+    library_session.commit()
+    asked = {"isbn": EXPANSION, "series": "Shangri-La Frontier"}
+    answer = call(client, "library_check_owned", asked)["structuredContent"]
+    assert (answer["verdict"], answer["matches"]) == ("different_edition", ["v24"])
+
+
+def test_check_owned_refuses_a_volume_the_isbn_contradicts(client: TestClient) -> None:
+    for more in ({}, {"series": SERIES}, {"title": SERIES}):
+        asked = {"isbn": EXPANSION, "volume": 23, **more}
+        assert "this isbn is volume 24" in error_text(call(client, "library_check_owned", asked))
+
+
+@pytest.mark.parametrize(
     ("arguments", "message"),
     [
         ({"isbn": "123"}, "invalid ISBN"),
