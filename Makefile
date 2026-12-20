@@ -14,7 +14,7 @@ COMPOSE_ARGS = -p "$(PROJECT)" $(if $(wildcard .env),--env-file .env )-f deploy/
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev dev-api dev-web test test-api test-web lint lint-api lint-web \
-	api-client api-client-check migrate migration release-migrations issue-setup-token build e2e check warn-empty-secrets up down logs pin-live
+	api-client api-client-check new-plugin migrate migration release-migrations issue-setup-token build e2e check warn-empty-secrets up down logs pin-live
 
 # `up`, `down` and `logs` on project `lifeboard` act on live data (its volumes, even with no
 # containers). scripts/live_guard.py decides, as each recipe's first line, so it works from any
@@ -93,6 +93,16 @@ api-client-check: api-client ## Fail if web/api-client is stale
 		git status --short -- web/api-client; \
 		exit 1; \
 	fi
+
+# id and name are untrusted text: $(value) and := keep make from expanding them, and they reach the
+# script through the environment, so no shell parses them. `unexport`: make would otherwise expand
+# them while exporting command-line variables. Only the command line counts, not an exported `name`.
+unexport id name
+new-plugin: export NEW_PLUGIN_ID := $(if $(filter command line,$(origin id)),$(value id))
+new-plugin: export NEW_PLUGIN_NAME := $(if $(filter command line,$(origin name)),$(value name))
+new-plugin: export PNPM := $(PNPM)
+new-plugin: ## Scaffold a plugin on both sides: make new-plugin id=<id> [name="<Name>"]
+	@cd api && $(UV) run python ../scripts/new_plugin.py
 
 migrate: ## alembic upgrade head against $(DATA_DIR)/lifeboard.db
 	cd api && DATA_DIR="$(DATA_DIR)" $(UV) run alembic upgrade head
