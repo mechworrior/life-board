@@ -1,8 +1,13 @@
+from dataclasses import replace
+from typing import Any
+
 import pytest
+from pydantic import BaseModel, ConfigDict, RootModel
 from sqlalchemy import Column, Integer, MetaData, Table
 from sqlmodel import SQLModel
 
 from lifeboard.core import registry as registry_module
+from lifeboard.core.plugin import Ctx, McpTool, ToolInputError
 from lifeboard.core.registry import (
     PLUGINS,
     RESERVED_IDS,
@@ -183,3 +188,130 @@ def test_plugin_cannot_claim_a_core_table() -> None:
         validate_plugins([FakePlugin("core", tables=[stub_table("core_session")])])
     with pytest.raises(PluginRegistryError, match="core_session"):
         validate_plugins([FakePlugin("fake", tables=[stub_table("core_session")])])
+
+
+class _Args(BaseModel):
+    q: str
+
+
+class _Answer(BaseModel):
+    n: int
+
+
+async def _count(ctx: Ctx, args: _Args) -> _Answer:
+    return _Answer(n=len(args.q))
+
+
+def _sync_count(ctx: Ctx, args: _Args) -> _Answer:
+    return _Answer(n=len(args.q))
+
+
+TOOL = McpTool(
+    name="fake_count_things",
+    description="Count things.",
+    input_model=_Args,
+    output_model=_Answer,
+    handler=_count,
+)
+
+
+def _tool_plugin(*tools: McpTool) -> FakePlugin:
+    plugin = FakePlugin("fake")
+    plugin.tools = list(tools)
+    return plugin
+
+
+@pytest.mark.parametrize(
+    "name", ["fake_count", "fake_count_things", "fake_top_10", "fake_x2", "fake_" + "a" * 59]
+)
+def test_tool_with_a_good_name_accepted(name: str) -> None:
+    validate_plugins([_tool_plugin(replace(TOOL, name=name))])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "count",
+        "fake",
+        "fake_",
+        "other_count",
+        "fakecount",
+        "fake.count",
+        "fake_Count",
+        "fake_count-things",
+        "fake_count.things",
+        "fake_count__things",
+        "fake__count",
+        "fake_count_",
+        "fake_1count",
+        "fake_count\n",
+        " fake_count",
+        "fake_" + "a" * 60,
+    ],
+)
+def test_tool_with_a_bad_name_rejected(name: str) -> None:
+    with pytest.raises(PluginRegistryError, match="tool name"):
+        validate_plugins([_tool_plugin(replace(TOOL, name=name))])
+
+
+def test_duplicate_tool_rejected() -> None:
+    with pytest.raises(PluginRegistryError, match="duplicate tool 'fake_count_things'"):
+        validate_plugins([_tool_plugin(TOOL, replace(TOOL, description="Again."))])
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"handler": _sync_count}, "async def"),
+        ({"description": ""}, "description"),
+        ({"description": " \n"}, "description"),
+        ({"input_model": dict}, "input_model"),
+        ({"input_model": _Args(q="an instance")}, "input_model"),
+        ({"output_model": dict[str, int]}, "output_model"),
+        ({"output_model": None}, "output_model"),
+    ],
+)
+def test_bad_tool_rejected_at_startup(change: dict[str, Any], match: str) -> None:
+    with pytest.raises(PluginRegistryError, match=f"fake_count_things.*{match}"):
+        create_app([_tool_plugin(replace(TOOL, **change))])
+
+
+def test_tool_input_error_is_a_value_error() -> None:
+    assert issubclass(ToolInputError, ValueError)
+
+
+class _Listed(RootModel[list[int]]):
+    pass
+
+
+class _Either(RootModel[int | str]):
+    pass
+
+
+class _Plain:
+    pass
+
+
+class _OpaqueType(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    thing: _Plain  # a class pydantic can't describe in JSON schema
+
+
+@pytest.mark.parametrize("field", ["input_model", "output_model"])
+@pytest.mark.parametrize(
+    "model", [_Listed, _Either, _OpaqueType, BaseModel], ids=lambda m: m.__name__
+)
+def test_tool_whose_schema_is_not_an_object_is_rejected(field: str, model: type) -> None:
+    with pytest.raises(PluginRegistryError, match=f"fake_count_things.*{field}.*schema"):
+        validate_plugins([_tool_plugin(replace(TOOL, **{field: model}))])
+
+
+class _Node(BaseModel):
+    children: list["_Node"] = []
+
+
+def test_tool_whose_schema_root_is_a_reference_is_rejected() -> None:
+    # Pydantic puts a recursive model's root behind a $ref; MCP wants "type": "object" there.
+    with pytest.raises(PluginRegistryError, match="type 'object' at its root"):
+        validate_plugins([_tool_plugin(replace(TOOL, input_model=_Node))])

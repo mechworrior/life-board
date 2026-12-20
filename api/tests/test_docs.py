@@ -57,6 +57,7 @@ DOCS = [
     "docs/ROADMAP.md",
     "docs/OPERATIONS.md",
     "docs/WORKFLOW.md",
+    "docs/plugins/authoring.md",
     "api/lifeboard/plugins/README.md",
     "web/plugins/README.md",
     ".github/pull_request_template.md",
@@ -89,8 +90,6 @@ SNAPSHOT_ALLOW = {
         "docs/runbook.md",
     },  # fmt: skip
     "docs/research/agent-first/plan.md": {
-        "docs/plugins/authoring.md",
-        "new-plugin",
         "api/lifeboard/plugins/dummy/router.py",  # example path; `<id>` is read as dummy
     },
 }
@@ -464,7 +463,7 @@ def test_link_starting_with_slash_resolves_from_the_repo_root(target: str, ok: b
 
 
 def test_id_placeholder_paths_are_checked_as_dummy() -> None:
-    assert "web/plugins/dummy/src/Page.tsx" in _paths("web/plugins/README.md")
+    assert "web/plugins/dummy/src/index.ts" in _paths("web/plugins/README.md")
 
 
 @pytest.mark.skipif(TRACKED is None, reason="needs git")

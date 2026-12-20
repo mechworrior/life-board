@@ -21,20 +21,33 @@ class DateRange(BaseModel):
 
 @dataclass
 class Ctx:
-    """Per-call context handed to plugins."""
+    """Per-call context handed to summaries and MCP tools."""
 
-    session: Session
+    session: Session  # refuses every write, for both
     settings: Settings
 
 
-@dataclass
-class McpTool:
-    """Placeholder MCP tool descriptor until MCP lands in a later milestone."""
+class ToolInputError(ValueError):
+    """Raised by an MCP tool when the caller can fix the call.
 
-    name: str
-    description: str
-    input_model: type[BaseModel]
-    handler: Callable[..., Awaitable[Any]]
+    Its message is shown to the caller, so write it for them and put nothing private in it. Any
+    other exception is logged and reported to the caller without its message.
+    """
+
+
+@dataclass
+class McpTool[In: BaseModel, Out: BaseModel]:
+    """One read-only MCP tool: `async def handler(ctx: Ctx, args: In) -> Out` (ADR 0014).
+
+    `ctx.session` is a write-refusing session like the one `summary()` gets. `validate_plugins`
+    checks every field at startup.
+    """
+
+    name: str  # <plugin id>_<snake_case>, at most 64 characters
+    description: str  # what the agent reads to decide when to call it
+    input_model: type[In]
+    output_model: type[Out]
+    handler: Callable[[Ctx, In], Awaitable[Out]]
 
 
 class AttentionItem(BaseModel):

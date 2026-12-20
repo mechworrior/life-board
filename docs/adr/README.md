@@ -32,3 +32,4 @@ One page each: what was decided, why, what it was weighed against, and where it 
 | [0011](0011-json-body-middleware-and-no-5xx-corpus.md) | JSON body middleware for every /api route, with the no-5xx corpus | accepted |
 | [0012](0012-hardening-stop-rule.md) | Hardening stop rule for input and secret validation | accepted |
 | [0013](0013-agent-first-repo-structure.md) | Agent-first repo structure | accepted |
+| [0014](0014-mcp-tool-contract.md) | MCP tool contract: typed, namespaced, read-only | accepted |

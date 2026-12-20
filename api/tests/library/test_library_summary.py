@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
+from typing import get_type_hints
 
 from fastapi import APIRouter
 from sqlmodel import SQLModel
@@ -109,8 +110,11 @@ def test_plugin_attributes() -> None:
     assert plugin.name == "Library"
     assert plugin.description == "Books I own, lend and want, with NDL lookups."
     assert isinstance(plugin.router, APIRouter)
-    assert {t.name for t in plugin.tools} == {"library.check_owned", "library.series_status"}
+    assert {t.name for t in plugin.tools} == {"library_check_owned", "library_series_status"}
     assert all(isinstance(t, McpTool) for t in plugin.tools)
+    for tool in plugin.tools:  # the declared models are the ones the handler is written for
+        hints = get_type_hints(tool.handler)
+        assert (hints["args"], hints["return"]) == (tool.input_model, tool.output_model)
     assert len(plugin.tables) == 4
     assert all(issubclass(t, SQLModel) for t in plugin.tables)
     assert all(t.__tablename__.startswith("library_") for t in plugin.tables)

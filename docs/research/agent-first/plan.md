@@ -123,7 +123,7 @@ These are ordered for value and to avoid conflicts with PR #2 and M3. Phases 1 o
 - A PR template with the definition-of-done checklist.
 - Once this lands, the coordinator's private notes just point to `docs/WORKFLOW.md`, and the repo is the source of truth.
 
-**Phase 5, the plugin golden path (after M3 merges):**
+**Phase 5, the plugin golden path (after M3 merges):** (Done 20 Dec 2026: `make new-plugin`, the authoring guide, ADR 0014.)
 - `make new-plugin id=<id>` scaffolds both sides from a template, including the registry lines and `pnpm install`.
 - `docs/plugins/authoring.md` uses Library as the annotated example: upserts with last-write-wins, soft delete, recorded fixtures, MCP tools.
 - Document the `McpTool` handler signature. Background jobs and per-plugin settings get documented as they appear.
