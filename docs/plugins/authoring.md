@@ -39,7 +39,7 @@ The phone may send a write again after losing the answer, and two devices may ed
 - **Last write wins.** `_upsert_item` returns the stored row unchanged when the body's `updated_at` is not newer. The client compares the answer with what it sent (`editRow`, section 7).
 - **`updated_at` is the client's clock, `received_at` the server's.** Filter "changed since" by `received_at` (`list_items`), or a late offline write is missed.
 - **Deletes are soft.** A delete is a `PUT` with `deleted_at` set. The row stays as a tombstone, so an older copy from another device cannot bring it back. Every list, summary and tool filters `deleted_at`.
-- **Use `put_row`** (`api/lifeboard/core/writes.py`) when nothing else has to happen in the write, as Food does: it does the whole upsert, lock included, for a body that extends `RowBody`.
+- **Use `put_row`** (`api/lifeboard/core/writes.py`) when nothing else has to happen in the write, as Food and Fitness do: it does the whole upsert, lock included, for a body that extends `RowBody`.
 - **Read and write under one lock.** Wrap the whole read-then-write in `write_transaction` (`api/lifeboard/core/writes.py`). It runs `BEGIN IMMEDIATE`, so nobody can write between your read and your write. Never `await` inside it.
 
 ## 4. summary()
@@ -86,7 +86,7 @@ Ask Tony before adding a dependency or a service that needs a key.
 - Set `model_config = ConfigDict(extra="forbid")` on the args model, so a misspelled field fails instead of being dropped and the call running without it.
 - Write the description for the agent: what it answers, not how.
 
-To let the agent read the records themselves, add `entries()` to the plugin class. Library's is in `entries.py`: not deleted, newest first by `created_at`, one page at a time by `(created_at, id)`, with the search the page uses. The rules are in the server README and [ADR 0016](../adr/0016-entries-contract.md). A plugin without it still works; the agent is told it has no entries.
+To let the agent read the records themselves, add `entries()` to the plugin class. Library's is in `entries.py`: not deleted, newest first by `created_at`, one page at a time by `(created_at, id)`, with the search the page uses. The rules are in the server README and [ADR 0016](../adr/0016-entries-contract.md). A plugin that searches its rows in Python needs only `entries_page` (`api/lifeboard/core/entries.py`), as Food and Fitness show. A plugin without `entries()` still works; the agent is told it has no entries.
 
 ## 7. Web
 

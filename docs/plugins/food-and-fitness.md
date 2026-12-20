@@ -1,6 +1,6 @@
 # Food and Fitness: design notes
 
-Food is built (`api/lifeboard/plugins/food/`, `web/plugins/food/`); Fitness is still a design. Follow [the authoring guide](authoring.md); this page says what is special about these two. Facts about the code were checked on 20 Dec 2026.
+Both are built: `api/lifeboard/plugins/food/` and `web/plugins/food/`, and the same folders named `fitness`. Follow [the authoring guide](authoring.md); this page says what is special about these two. Facts about the code were checked on 20 Dec 2026.
 
 **In short:** every entry stores its own calendar day, set on the device. A new goal never changes the past. Settings live in each plugin's own tables. No contract change, ADR, background job or MCP tool is needed.
 
@@ -49,10 +49,25 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 - An entry logged offline clears the desktop's item only after the phone has sent it.
 
 ### Shared code
-Both plugins use `put_row` (the last-write-wins upsert) and `write_transaction` in `api/lifeboard/core/writes.py`; in `web/api-client/src/`, `rows.ts` (edits and waiting rows, with one `RowKind` per kind of row), `answers.ts` (the server's answer, or else the offline copy), `days.ts`, and `refreshCopy` in `offline.ts`.
+Both plugins use, on the server (`api/lifeboard/core/`): `put_row` (the last-write-wins upsert) and `write_transaction` in `writes.py`, `goal_for` in `days.py`, and `entries_page` in `entries.py`. On the device (`web/api-client/src/`):
+
+| File | What it does |
+|---|---|
+| `rows.ts` | New, edited and waiting rows, with one `RowKind` per kind of row |
+| `answers.ts` | The server's answer, or else the offline copy |
+| `offline.ts` | The queue and the copy; `refreshCopy` |
+| `days.ts`, `goals.ts` | Days, and which goal counts for a day |
+| `ui.tsx` | Classes and small parts |
+| `row-form.tsx` | A row in a list that opens into a form. When the row leaves the list, the focus goes to the `h3` of its `<section>`, or to the button that opens the section. |
+| `settings-form.tsx` | `GoalForm` (the goal and the settings) and `OffsetNotice` |
+
+While a save runs, its button is `aria-disabled` and does nothing. A `disabled` one would lose the keyboard focus.
 
 ### A page that stays open
-At 04:00 the query for "this week" becomes another one. Keep the page and its forms mounted over that change: show the previous answer until the new one is there (`keepPreviousData`), but only for the days it covers. A day the user chose stays, one that was not chosen follows the clock. A form clears a saved field once the save is done, or it sends the old value again later, over another device's change. Food's page does all of this.
+- At 04:00 (Fitness: Monday 04:00) the query for "now" becomes another one. Keep the page and its forms mounted over that change: show the previous answer until the new one is there (Food: `keepPreviousData`; Fitness's `useLog` also keeps it when the new one fails), but only for the days it covers.
+- While a row is being edited the page stays on the day or week that was open, so that the row and its form are not taken away (`useHeldDay` and `OpenForms` in `row-form.tsx`). It moves on when the form closes.
+- A day the user chose stays; one that was not chosen follows the clock.
+- `GoalForm` forgets a typed value once it is saved and the page has the saved one. Otherwise the old value would go out again later, over another device's change. So the mutation puts the saved goal and settings into the query data in `onSuccess`. What was typed while the save ran stays, and becomes a goal of its own.
 
 ## 2. Food
 
@@ -102,7 +117,8 @@ A meal copies a favourite's name and kcal, so changing the favourite never chang
 **Use.** Phone home, "Log workout", Save. Kind (earlier ones are offered), minutes and note are optional. Each entry counts as one workout, also two on one day.
 
 - **Tile:** "2 of 3 workouts this week", the reminder, and a waiting line as in Food.
-- **Page** (one layout): this week against the goal, the last 4 weeks, settings.
+- **Page** (one layout): this week against the goal, the last 4 weeks, settings. A past week opens to show its workouts; "Show earlier weeks" adds 4 more, so any workout can be corrected. A week kept past Monday 04:00 by an edit (section 1) gets the title "An earlier week".
+- The reminder is hidden on the phone when the workouts waiting there reach the goal.
 
 **Week.** Monday 04:00 to Monday 04:00, by the `day` of each workout. The first day is a constant, not a setting: changing it would regroup old weeks and could turn a met goal into a missed one.
 
@@ -114,9 +130,9 @@ A meal copies a favourite's name and kcal, so changing the favourite never chang
 | `fitness_goals` | `from_day`, `per_week` (1 to 14, or empty) |
 | `fitness_settings` (one row) | `utc_offset_minutes`, `updated_at` |
 
-A week uses the goal valid on its Sunday. A change on Wednesday counts for this week, and past weeks stay as they were.
+A week uses the goal valid on its Sunday. A change on Wednesday counts for this week, and past weeks stay as they were. If a device with a clock ahead of this one gave a goal a later day in this week, the new goal takes that day, or it would not count.
 
-**Routes** under `/api/fitness`: `GET /log` as in Food (the copy holds 5 weeks), `GET` and `PUT /workouts/{id}`, `PUT /goals/{id}`, `PUT /settings`. **Sync handler:** `workouts`.
+**Routes** under `/api/fitness`: `GET /log` as in Food (the copy holds 5 weeks and the next one, for the Monday after it was made), `GET` and `PUT /workouts/{id}`, `PUT /goals/{id}`, `PUT /settings`. **Sync handler:** `workouts`.
 
 **Summary.** Metrics: `today`, and `weeks` from 4 weeks ago to next week, each with `start`, `done` and `goal`.
 

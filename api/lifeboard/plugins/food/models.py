@@ -8,7 +8,7 @@ from sqlalchemy import String
 from sqlmodel import Field as Column
 from sqlmodel import SQLModel
 
-from lifeboard.core.days import Day, UtcOffset
+from lifeboard.core.days import Day, UtcOffset, goal_for
 from lifeboard.core.writes import RowBody, UtcDatetime
 
 Slot = Literal["breakfast", "lunch", "dinner", "snack"]
@@ -70,12 +70,8 @@ class FoodSettings(SQLModel, table=True):
 
 
 def goal_on(goals: list[FoodGoal], day: date) -> int | None:
-    """The goal for a day: the latest one that had started by then. web/plugins/food/src/lib.ts
-    does the same."""
-    started = [g for g in goals if g.from_day <= day]
-    if not started:
-        return None
-    return max(started, key=lambda g: (g.from_day, g.updated_at, g.id)).kcal
+    goal = goal_for(goals, day)
+    return goal.kcal if goal else None
 
 
 # ---- API ----

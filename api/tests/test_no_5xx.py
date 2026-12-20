@@ -360,9 +360,14 @@ def test_no_hostile_field_or_query_gets_a_5xx() -> None:
         "PUT /api/food/goals/{id}",
         "PUT /api/food/settings",
         "GET /api/food/log",
+        "PUT /api/fitness/workouts/{id}",
+        "PUT /api/fitness/goals/{id}",
+        "PUT /api/fitness/settings",
+        "GET /api/fitness/log",
     ):
         assert (route, "valid") in accepted
     assert ("PUT /api/library/items/{id}", ".creators[].name:nul_inside") in accepted
+    assert ("PUT /api/fitness/workouts/{id}", ".note:nul_inside") in accepted
 
 
 def test_no_hostile_field_fails_a_synced_write() -> None:
@@ -386,5 +391,11 @@ def test_no_hostile_field_fails_a_synced_write() -> None:
                     status = response.json()["results"][0]["status"]
                     outcomes.setdefault(status, set()).add(f"{plugin.id}/{handler.kind}:{name}")
     assert "failed" not in outcomes, outcomes["failed"]
-    for kind in ("library/items", "library/collections", "food/meals", "food/favourites"):
+    for kind in (
+        "library/items",
+        "library/collections",
+        "food/meals",
+        "food/favourites",
+        "fitness/workouts",
+    ):
         assert f"{kind}:valid" in outcomes["applied"]

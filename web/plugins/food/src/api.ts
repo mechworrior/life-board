@@ -16,15 +16,14 @@ import {
   dayAt,
   deviceOffset,
   editRow,
-  FALLBACK_MS,
+  goalStart,
   nextUpdatedAt,
   orOffline,
   readCopy,
   refreshCopy,
-  sendOrQueue,
+  saveRow,
   unwrap,
   updateCopy,
-  waitForServer,
   withUnsent,
 } from "@lifeboard/api-client";
 import {
@@ -211,19 +210,6 @@ export function useUnsentMeals() {
 const refetch = (qc: QueryClient) =>
   void qc.invalidateQueries({ queryKey: ["food"] });
 
-const save = <Row extends SyncedRow, Fields extends object>(
-  kind: RowKind<Row, Fields>,
-  id: string,
-  fields: Fields,
-) => {
-  const body = { ...fields, updated_at: new Date().toISOString() };
-  const label = kind.label(kind.toRow(id, body)) ?? "";
-  return sendOrQueue(
-    { plugin: kind.plugin, kind: kind.kind, id, body, label },
-    () => kind.put(id, body, waitForServer(FALLBACK_MS)),
-  );
-};
-
 export interface NewMeal {
   id: string;
   fields: MealFields;
@@ -236,11 +222,11 @@ export function useSaveMeal() {
   return useMutation({
     networkMode: "always", // offline: queue now, don't wait for a connection
     mutationFn: async ({ id, fields, favourite }: NewMeal) => {
-      const meal = await save(MEALS, id, fields);
+      const meal = await saveRow(MEALS, id, fields);
       // The meal is safe by now, so a favourite that fails must not look like a lost meal.
       const favouriteFailed =
         !!favourite &&
-        (await save(FAVOURITES, favourite.id, favourite.fields).then(
+        (await saveRow(FAVOURITES, favourite.id, favourite.fields).then(
           () => false,
           () => true,
         ));
@@ -286,18 +272,12 @@ export function useSaveSettings() {
       const now = await getLog(today, today, signal);
       let { goals } = now;
       if (goal) {
-        // After every goal from the same day, or an earlier one would go on counting.
-        const updated_at = now.goals
-          .filter((g) => g.from_day === today)
-          .map((g) => nextUpdatedAt(g.updated_at))
-          .concat(new Date().toISOString())
-          .sort()
-          .at(-1) as string;
+        const { from_day, updated_at } = goalStart(now.goals, today);
         const saved = unwrap(
           await api().PUT("/api/food/goals/{goal_id}", {
             params: { path: { goal_id: goal.id } },
             body: {
-              from_day: today,
+              from_day,
               kcal: goal.kcal,
               created_at: updated_at,
               updated_at,

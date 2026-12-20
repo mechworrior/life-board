@@ -1,7 +1,6 @@
-import { dayAt, type Summary } from "@lifeboard/api-client";
+import { dayAt, type Summary, useNow } from "@lifeboard/api-client";
 import { useUnsentMeals } from "./api";
 import { kcalText, ofGoal, totalOf } from "./lib";
-import { useNow } from "./ui";
 
 // Metrics are untyped JSON: read only what has the expected shape.
 function dayIn(summary: Summary, today: string) {

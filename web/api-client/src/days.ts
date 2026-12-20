@@ -31,3 +31,32 @@ export function offsetText(minutes: number): string {
   const rest = size % 60 ? `:${pad(size % 60)}` : "";
   return `UTC${minutes < 0 ? "-" : "+"}${Math.floor(size / 60)}${rest}`;
 }
+
+/** "Sunday 20 December", or another form of the day. */
+export const dayText = (
+  day: Day,
+  form: Intl.DateTimeFormatOptions = {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  },
+) =>
+  new Intl.DateTimeFormat("en-GB", { ...form, timeZone: "UTC" }).format(
+    new Date(`${day}T00:00:00Z`),
+  );
+
+/** "Sun 20 Dec" */
+export const shortDay = (day: Day) =>
+  dayText(day, { weekday: "short", day: "numeric", month: "short" });
+
+// ---- the day an entry gets ----
+
+export const FIRST_DAY = "2000-01-01"; // the server's limit (core/days.py)
+
+/** The latest day an entry can have: tomorrow, so one logged in another time zone still fits. */
+export const lastDay = (today: Day) => addDays(today, 1);
+
+export const isDay = (day: string, today: Day) =>
+  /^\d{4}-\d\d-\d\d$/.test(day) && day >= FIRST_DAY && day <= lastDay(today);
+
+export const BAD_DAY = "Choose a day up to tomorrow.";

@@ -10,6 +10,7 @@ import {
   keepQueued,
   listQueue,
   type QueueEntry,
+  sendOrQueue,
 } from "./offline";
 
 /** What every row has that is written by last write wins. */
@@ -91,6 +92,21 @@ export async function withUnsent<Row extends SyncedRow, Fields extends object>(
 }
 
 // ---- one row ----
+
+/** Saves a new row, or queues it when the server can't be reached. Call it from a mutation with
+ * networkMode "always". */
+export function saveRow<Row extends SyncedRow, Fields extends object>(
+  kind: RowKind<Row, Fields>,
+  id: string,
+  fields: Fields,
+) {
+  const body = { ...fields, updated_at: new Date().toISOString() };
+  const label = kind.label(kind.toRow(id, body)) ?? "";
+  return sendOrQueue(
+    { plugin: kind.plugin, kind: kind.kind, id, body, label },
+    () => kind.put(id, body, waitForServer(FALLBACK_MS)),
+  );
+}
 
 const findWaiting = (of: { plugin: string; kind: string }, id: string) =>
   findQueued({ plugin: of.plugin, kind: of.kind, id }).catch(() => undefined);

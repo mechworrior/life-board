@@ -11,13 +11,18 @@ import {
   type FoodLog,
   type FoodMealOut,
   type FoodSettingsOut,
+  isDay,
   isNewer,
   listQueue,
   readCopy,
   type Summary,
   sendQueue,
 } from "@lifeboard/api-client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -31,7 +36,7 @@ import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { pullLog } from "./api";
 import LogMealSheet from "./LogMealSheet";
-import { goalOn, isDay, parseKcal, slotAt } from "./lib";
+import { goalOn, parseKcal, slotAt } from "./lib";
 import Page from "./Page";
 import { Tile } from "./Tile";
 
@@ -727,12 +732,19 @@ it("after a save the new goal shows at once, not the old one until the next answ
   const release = hold("PUT");
   fireEvent.click(within(settingsForm()).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(server.puts).toHaveLength(0));
+  const input = screen.getByLabelText(GOAL);
+  const shown: (string | null)[] = [];
+  new MutationObserver(() => shown.push(input.getAttribute("value"))).observe(
+    input,
+    { attributeFilter: ["value"] },
+  );
   await release();
   const answer = hold("GET");
   expect(await within(settingsForm()).findByText("Saved")).toBeVisible();
   expect(screen.getByLabelText(GOAL)).toHaveValue("2100");
   expect(within(day()).getByText("0 of 2,100 kcal")).toBeVisible();
   await answer();
+  expect(shown).not.toContain("2000"); // not for a moment either
 });
 
 it("keeps what was typed while a save ran, and after one that failed", async () => {
@@ -837,6 +849,20 @@ it("a correction, a new goal and settings saved online are in the copy", async (
   );
 });
 
+it("a page opened offline asks the server again once there is a connection", async () => {
+  server.settings = settings();
+  await pullLog();
+  server.online = false;
+  onlineManager.setOnline(false);
+  await showPage();
+  expect(await screen.findByText(/copy on this device/)).toBeVisible();
+  onServer(meal({ name: "From the desktop" }));
+  server.online = true;
+  act(() => onlineManager.setOnline(true));
+  expect(await within(day()).findByText("From the desktop")).toBeVisible();
+  expect(screen.queryByText(/copy on this device/)).toBeNull();
+});
+
 // ---- 04:00 with the page open ----
 
 const NIGHT = new Date(2026, 11, 21, 3, 59);
@@ -885,6 +911,61 @@ it.each([
     });
   },
 );
+
+it.each([1, 9])(
+  "at 04:00 a meal being corrected stays, with its day (%i days later)",
+  async (later) => {
+    at(NIGHT);
+    server.settings = settings();
+    const next = goal(MONDAY, 1700);
+    server.goals.set(next.id, next);
+    const curry = meal();
+    onServer(curry);
+    await showPage();
+    fireEvent.click(within(day()).getByRole("button", { name: /Curry/ }));
+    type("kcal", "900");
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: Request) =>
+      input.url.includes("/log?")
+        ? Response.json({}, { status: 500 })
+        : real(input)) as typeof fetch;
+    at(new Date(2026, 11, 20 + later, 4, 0));
+    tick();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const heading = within(day()).getByRole("heading");
+    expect(heading).toHaveTextContent(/^Sunday 20 December$/);
+    expect(
+      screen.getByRole("button", { name: "Sun 20 Dec800 kcal" }),
+    ).toBeVisible();
+    expect(field("kcal")).toHaveValue("900");
+    expect(field(GOAL)).toHaveValue("1700"); // the new day's
+    globalThis.fetch = real;
+    saveRow();
+    await waitFor(() => expect(heading).toHaveTextContent(/^Today, /));
+    expect(await within(day()).findByText("No meals logged.")).toBeVisible();
+    expect(heading).toHaveFocus();
+    expect(server.meals.get(curry.id)).toMatchObject({
+      day: SUNDAY,
+      kcal: 900,
+    });
+  },
+);
+
+it("Today, chosen while an edit holds the page on the day before, follows the clock", async () => {
+  at(NIGHT);
+  server.settings = settings();
+  onServer(meal());
+  await showPage();
+  fireEvent.click(within(day()).getByRole("button", { name: /Curry/ }));
+  at(MORNING);
+  tick();
+  click("Today");
+  const heading = within(day()).getByRole("heading");
+  expect(heading).toHaveTextContent("Today, Monday 21 December");
+  at(new Date(2026, 11, 22, 4, 0));
+  tick();
+  expect(heading).toHaveTextContent("Today, Tuesday 22 December");
+});
 
 it("a save that runs at 04:00 is still confirmed, also when the new week fails", async () => {
   at(NIGHT);
@@ -978,6 +1059,12 @@ it("a waiting meal counts and says so; a refused one is listed but not counted",
   expect(within(day()).getByText("800 kcal", { selector: "p" })).toBeVisible();
   expect(screen.queryByText(/still to be sent/)).toBeNull();
   expect(screen.getByRole("button", { name: "Today800 kcal" })).toBeVisible();
+  cleanup();
+  await waitingMeal({ kcal: 300 });
+  show(<Tile summary={summary(SUNDAY, 800)} />);
+  expect(
+    await screen.findByText("+300 kcal waiting on this phone"),
+  ).toBeVisible();
 });
 
 it("asks before deleting, and then puts the focus on the heading above", async () => {
@@ -1018,4 +1105,26 @@ it("after the first setup the focus is on the day", async () => {
   click("Save");
   await screen.findByRole("region", { name: "Settings" });
   expect(within(day()).getByRole("heading")).toHaveFocus();
+});
+
+it("the button keeps the focus while its save runs", async () => {
+  server.settings = settings();
+  onServer(meal());
+  await showPage();
+  fireEvent.click(within(day()).getByRole("button", { name: /Curry/ }));
+  type("kcal", "900");
+  type(GOAL, "2000");
+  const release = hold("PUT");
+  for (const section of [day(), settingsForm()]) {
+    const button = within(section).getByRole("button", { name: "Save" });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(button).toHaveAttribute("aria-disabled", "true"),
+    );
+    expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
+  }
+  await release();
+  await waitFor(() => expect(server.puts).toHaveLength(2));
 });
