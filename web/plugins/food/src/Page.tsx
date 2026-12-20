@@ -1,7 +1,13 @@
 import { addDays, type Day, dayAt } from "@lifeboard/api-client";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { covers, type LocalLog, useLog, useWeek } from "./api";
+import { type ReactNode, type Ref, useRef, useState } from "react";
+import {
+  covers,
+  firstOfWeek,
+  type LocalLog,
+  useOlderDay,
+  useWeek,
+} from "./api";
 import { LogMealForm } from "./LogMealForm";
 import {
   dayText,
@@ -22,7 +28,9 @@ type Meal = LocalLog["meals"][number];
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="space-y-3">
-      <h3 className="font-semibold">{title}</h3>
+      <h3 tabIndex={-1} className="font-semibold outline-none">
+        {title}
+      </h3>
       {children}
     </section>
   );
@@ -30,6 +38,10 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const mealsOn = (log: LocalLog, day: Day) =>
   log.meals.filter((m) => m.day === day);
+
+// The server has refused some for good; the tile leaves those out too.
+const counted = (meals: Meal[]) =>
+  totalOf(meals.filter((m) => m.unsent !== "refused"));
 
 const bySlot = (a: Meal, b: Meal) =>
   SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot) ||
@@ -45,7 +57,7 @@ function DayTotal({ log, day }: { log: LocalLog; day: Day }) {
         {meals.length > 0 && "; only meals still to be sent are shown"}.
       </p>
     );
-  const total = totalOf(meals);
+  const total = counted(meals);
   const goal = goalOn(log.goals, day);
   const waiting = totalOf(meals.filter((m) => m.unsent === "waiting"));
   return (
@@ -100,7 +112,7 @@ function LastDays({
               <span>{n === 0 ? "Today" : shortDay(day)}</span>
               <span className="font-medium">
                 {covers(log, day)
-                  ? ofGoal(totalOf(mealsOn(log, day)), goalOn(log.goals, day))
+                  ? ofGoal(counted(mealsOn(log, day)), goalOn(log.goals, day))
                   : "No data"}
               </span>
             </button>
@@ -115,10 +127,12 @@ function DayNav({
   day,
   today,
   onChoose,
+  heading,
 }: {
   day: Day;
   today: Day;
   onChoose: (day: Day) => void;
+  heading: Ref<HTMLHeadingElement>;
 }) {
   const cls =
     "rounded-md border p-2 hover:bg-accent disabled:opacity-30 [&>svg]:size-5";
@@ -132,7 +146,12 @@ function DayNav({
       >
         <ChevronLeft aria-hidden="true" />
       </button>
-      <h3 aria-live="polite" className="flex-1 text-center font-semibold">
+      <h3
+        ref={heading}
+        tabIndex={-1}
+        aria-live="polite"
+        className="flex-1 text-center font-semibold outline-none"
+      >
         {day === today && "Today, "}
         {dayText(day)}
       </h3>
@@ -149,43 +168,95 @@ function DayNav({
   );
 }
 
-function Content({ log, today }: { log: LocalLog; today: Day }) {
+// What the page knows about the chosen day.
+function DayLog({
+  query,
+  day,
+  today,
+}: {
+  query: ReturnType<typeof useWeek>;
+  day: Day;
+  today: Day;
+}) {
+  const { data: log, isError, isPlaceholderData } = query;
+  if (!log && isError)
+    return (
+      <p role="alert" className="text-sm">
+        Could not load this day.
+      </p>
+    );
+  if (!log || (isPlaceholderData && !covers(log, day)))
+    return <p className="text-sm">Loading...</p>;
+  const meals = mealsOn(log, day).sort(bySlot);
+  return (
+    <>
+      <DayTotal log={log} day={day} />
+      {meals.length > 0 && (
+        <MealList meals={meals} today={today} offline={!!log.offline} />
+      )}
+    </>
+  );
+}
+
+export default function Page() {
+  const today = dayAt(useNow());
+  const week = useWeek(today);
+  const log = week.data;
   const [chosen, setChosen] = useState<Day>(); // unset: today, also after 04:00
   const [adding, setAdding] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // For a save whose section then goes away, and the focus with it.
+  const toDay = () => heading.current?.focus();
   const day = chosen ?? today;
-  const first = addDays(today, -6);
-  // The page's own request while the day is in it, else one more for that day.
-  const recent = day >= first;
-  const shown = useLog(recent ? first : day, recent ? addDays(today, 1) : day);
-  const meals = shown.data ? mealsOn(shown.data, day).sort(bySlot) : [];
+  const recent = day >= firstOfWeek(today);
+  const older = useOlderDay(day, !recent);
   const choose = (to: Day) => {
     setChosen(to === today ? undefined : to);
     setAdding(false);
   };
 
   return (
-    <>
-      <section aria-label="Day" className="space-y-4">
-        <DayNav day={day} today={today} onChoose={choose} />
-        {shown.data ? (
-          <DayTotal log={shown.data} day={day} />
-        ) : shown.isError ? (
-          <p role="alert" className="text-sm">
-            Could not load this day.
-          </p>
-        ) : (
-          <p className="text-sm">Loading...</p>
+    <div className="max-w-2xl space-y-8">
+      <div className="space-y-3">
+        <h2 className="text-xl font-semibold">Food</h2>
+        <CopyNote offline={log?.offline} />
+        {log && <OffsetNotice log={log} onSaved={toDay} />}
+        {!log && week.isError && (
+          <>
+            <p role="alert" className="text-sm">
+              Could not load this page from the server.
+            </p>
+            <button
+              type="button"
+              className={secondaryBtn}
+              onClick={() => void week.refetch()}
+            >
+              Retry
+            </button>
+          </>
         )}
-        {meals.length > 0 && (
-          <MealList
-            meals={meals}
-            today={today}
-            offline={!!shown.data?.offline}
-          />
+      </div>
+
+      {log && !log.settings && !log.offline && (
+        <section
+          aria-label="Set up"
+          className="space-y-3 rounded-lg border border-neutral-900 p-4"
+        >
+          <h3 className="font-semibold">Set a goal and a reminder</h3>
+          <SettingsForm log={log} today={today} onSaved={toDay} />
+        </section>
+      )}
+
+      {/* Shown without a log too: a meal that is being typed or saved must outlive the change
+          to a new week at 04:00, also when that can't be loaded. */}
+      <section aria-label="Day" className="space-y-4">
+        <DayNav day={day} today={today} onChoose={choose} heading={heading} />
+        {!(recent && week.isError && !log) && (
+          <DayLog query={recent ? week : older} day={day} today={today} />
         )}
         {adding && (
           <div className="rounded-lg border p-4">
-            <LogMealForm key={day} on={chosen} />
+            <LogMealForm on={chosen} />
           </div>
         )}
         <div className="flex gap-2">
@@ -209,64 +280,32 @@ function Content({ log, today }: { log: LocalLog; today: Day }) {
         </div>
       </section>
 
-      <Section title="Last 7 days">
-        <LastDays log={log} chosen={day} today={today} onChoose={choose} />
-      </Section>
+      {log && (
+        <>
+          <Section title="Last 7 days">
+            <LastDays log={log} chosen={day} today={today} onChoose={choose} />
+          </Section>
 
-      <Section title="Favourites">
-        {log.favourites.length > 0 ? (
-          <FavouriteList favourites={log.favourites} offline={!!log.offline} />
-        ) : (
-          <p className="text-sm text-foreground/60">
-            None. Tick "Save as favourite" when you log a meal.
-          </p>
-        )}
-      </Section>
+          <Section title="Favourites">
+            {log.favourites.length > 0 ? (
+              <FavouriteList
+                favourites={log.favourites}
+                offline={!!log.offline}
+              />
+            ) : (
+              <p className="text-sm text-foreground/60">
+                None. Tick "Save as favourite" when you log a meal.
+              </p>
+            )}
+          </Section>
 
-      {log.settings && (
-        <Section title="Settings">
-          <SettingsForm log={log} today={today} />
-        </Section>
+          {log.settings && (
+            <Section title="Settings">
+              <SettingsForm log={log} today={today} />
+            </Section>
+          )}
+        </>
       )}
-    </>
-  );
-}
-
-export default function Page() {
-  const today = dayAt(useNow());
-  const { data: log, isError, refetch } = useWeek(today);
-  return (
-    <div className="max-w-2xl space-y-8">
-      <div className="space-y-3">
-        <h2 className="text-xl font-semibold">Food</h2>
-        <CopyNote offline={log?.offline} />
-        {log && <OffsetNotice log={log} />}
-        {!log && !isError && <p className="text-sm">Loading...</p>}
-        {!log && isError && (
-          <>
-            <p role="alert" className="text-sm">
-              Could not load this page from the server.
-            </p>
-            <button
-              type="button"
-              className={secondaryBtn}
-              onClick={() => void refetch()}
-            >
-              Retry
-            </button>
-          </>
-        )}
-      </div>
-      {log && !log.settings && !log.offline && (
-        <section
-          aria-label="Set up"
-          className="space-y-3 rounded-lg border border-neutral-900 p-4"
-        >
-          <h3 className="font-semibold">Set a goal and a reminder</h3>
-          <SettingsForm log={log} today={today} />
-        </section>
-      )}
-      {log && <Content log={log} today={today} />}
     </div>
   );
 }

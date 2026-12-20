@@ -40,7 +40,7 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 
 - The form makes one UUID when it opens, so a double tap saves one entry.
 - Set `worksOffline` on the quick action, and `offlineWrites: true` as Library does. Without it the page says "Changes here need a connection", although logging works (`web/shell/src/screens/apps.tsx`).
-- **Offline copy:** one route, `GET /log`, returns all that the page and the form need. `pullOffline` stores the answer as one row with `updateCopy` and replaces it each time, so no change feed is needed. The page puts waiting rows on top, by id.
+- **Offline copy:** one route, `GET /log`, returns all that the page and the form need. `pullOffline` stores the answer as one row with `updateCopy` and replaces it each time, so no change feed is needed. A save that reached the server pulls it again (`refreshCopy`), so what was saved online is there offline too. The page puts waiting rows on top, by id.
 
 ### How an attention item behaves
 - The contract has no "dismiss". Each summary works the items out again, and one goes away when its condition is false.
@@ -49,7 +49,10 @@ The rules of [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md), as in `
 - An entry logged offline clears the desktop's item only after the phone has sent it.
 
 ### Shared code
-Both plugins use `put_row` (the last-write-wins upsert) and `write_transaction` in `api/lifeboard/core/writes.py`; in `web/api-client/src/`, `rows.ts` (edits and waiting rows, with one `RowKind` per kind of row), `answers.ts` (the server's answer, or else the offline copy) and `days.ts`.
+Both plugins use `put_row` (the last-write-wins upsert) and `write_transaction` in `api/lifeboard/core/writes.py`; in `web/api-client/src/`, `rows.ts` (edits and waiting rows, with one `RowKind` per kind of row), `answers.ts` (the server's answer, or else the offline copy), `days.ts`, and `refreshCopy` in `offline.ts`.
+
+### A page that stays open
+At 04:00 the query for "this week" becomes another one. Keep the page and its forms mounted over that change: show the previous answer until the new one is there (`keepPreviousData`), but only for the days it covers. A day the user chose stays, one that was not chosen follows the clock. A form clears a saved field once the save is done, or it sends the old value again later, over another device's change. Food's page does all of this.
 
 ## 2. Food
 

@@ -7,7 +7,7 @@ import {
   type LocalRow,
 } from "@lifeboard/api-client";
 import type { UseMutationResult } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { FAVOURITES, MEALS, useEditRow } from "./api";
 import {
   BAD_DAY,
@@ -76,6 +76,7 @@ function EditForm<Fields extends { deleted_at: string | null }>({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (save.isPending) return;
     const values = read();
     if (typeof values === "string") return setError(values);
     // Only what was changed here, so another device's edits of the rest stay.
@@ -87,7 +88,7 @@ function EditForm<Fields extends { deleted_at: string | null }>({
   }
 
   function remove() {
-    if (!window.confirm(`Delete "${title}"?`)) return;
+    if (save.isPending || !window.confirm(`Delete "${title}"?`)) return;
     change({ deleted_at: new Date().toISOString() } as Partial<Fields>);
   }
 
@@ -111,14 +112,14 @@ function EditForm<Fields extends { deleted_at: string | null }>({
             <button
               type="submit"
               className={primaryBtn}
-              disabled={save.isPending}
+              aria-disabled={save.isPending}
             >
               Save
             </button>
             <button
               type="button"
               className={secondaryBtn}
-              disabled={save.isPending}
+              aria-disabled={save.isPending}
               onClick={remove}
             >
               Delete
@@ -128,8 +129,8 @@ function EditForm<Fields extends { deleted_at: string | null }>({
         <button
           type="button"
           className={secondaryBtn}
-          disabled={save.isPending}
-          onClick={close}
+          aria-disabled={save.isPending}
+          onClick={() => save.isPending || close()}
         >
           Back
         </button>
@@ -147,13 +148,30 @@ function Item({
 }) {
   const [open, setOpen] = useState(false);
   const wasOpen = useRef(false);
+  const item = useRef<HTMLLIElement>(null);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  // A row that leaves the list takes the focus with it: give that to the section's heading.
+  useLayoutEffect(() => {
+    const li = item.current;
+    const heading = li?.closest("section")?.querySelector("h3");
+    return () => {
+      const { activeElement, body } = document;
+      // A click does not focus a button in every browser; then the body has it.
+      if (
+        li?.contains(activeElement) ||
+        (isOpen.current && activeElement === body)
+      )
+        heading?.focus();
+    };
+  }, []);
   const close = () => {
     wasOpen.current = true;
     setOpen(false);
   };
-  if (open) return <li>{form(close)}</li>;
+  if (open) return <li ref={item}>{form(close)}</li>;
   return (
-    <li>
+    <li ref={item}>
       <button
         type="button"
         // Takes the focus back after the form.

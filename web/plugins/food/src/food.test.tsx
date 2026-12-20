@@ -8,10 +8,12 @@ import {
   enqueue,
   type FoodFavouriteOut,
   type FoodGoalOut,
+  type FoodLog,
   type FoodMealOut,
   type FoodSettingsOut,
   isNewer,
   listQueue,
+  readCopy,
   type Summary,
   sendQueue,
 } from "@lifeboard/api-client";
@@ -46,6 +48,9 @@ function fakeServer() {
   const server = {
     online: true,
     loseAnswers: false, // takes a write, but the device never hears of it
+    failing: "", // writes to these rows end in a 500
+    held: undefined as Promise<void> | undefined, // answers wait for this
+    holds: "", // which: "PUT" or "GET"
     meals: new Map<string, FoodMealOut>(),
     favourites: new Map<string, FoodFavouriteOut>(),
     goals: new Map<string, FoodGoalOut>(),
@@ -65,6 +70,7 @@ function fakeServer() {
     if (!server.online) throw new TypeError("Failed to fetch");
     const url = new URL(request.url);
     const [kind, id] = url.pathname.split("/").slice(3);
+    if (request.method === server.holds) await server.held;
     if (kind === "log") {
       const start = url.searchParams.get("start") ?? "";
       const end = url.searchParams.get("end") ?? "";
@@ -94,8 +100,12 @@ function fakeServer() {
     if (request.method === "PUT") {
       const body = await request.json();
       server.puts.push({ path: url.pathname, body });
-      if (kind === "settings") server.settings = body;
-      else put(kind, id, body);
+      if (kind === server.failing) return Response.json({}, { status: 500 });
+      if (kind === "settings") {
+        const old = server.settings;
+        if (!old || isNewer(body.updated_at, old.updated_at))
+          server.settings = body;
+      } else put(kind, id, body);
       if (server.loseAnswers) throw new TypeError("Failed to fetch");
       return Response.json(kind === "settings" ? body : tables[kind].get(id));
     }
@@ -141,6 +151,17 @@ const meal = (over: Partial<FoodMealOut> = {}): FoodMealOut => ({
   deleted_at: null,
   ...over,
 });
+/** Holds back the answers to one method until the returned function is called. */
+function hold(method: "PUT" | "GET") {
+  let release = () => {};
+  server.held = new Promise((resolve) => {
+    release = resolve;
+  });
+  server.holds = method;
+  return () => act(async () => release());
+}
+const tick = () =>
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
 function onServer(...meals: FoodMealOut[]) {
   for (const m of meals) server.meals.set(m.id, m);
 }
@@ -168,15 +189,22 @@ const settings = (over: Partial<FoodSettingsOut> = {}) => ({
   ...over,
 });
 
+// The page has a region called Day too.
+const field = (label: string | RegExp) =>
+  screen.getByLabelText(label, { selector: "input, select" });
 const type = (label: string | RegExp, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.change(field(label), { target: { value } });
 const click = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("button", { name }));
 const day = () => screen.getByRole("region", { name: "Day" });
 
 async function showPage() {
-  show(<Page />);
-  await screen.findByRole("region", { name: "Day" });
+  const client = show(<Page />);
+  await within(await screen.findByRole("region", { name: "Day" })).findByText(
+    /\d kcal$|not in the copy/,
+    { selector: "p" },
+  );
+  return client;
 }
 
 // The settings form on the page has a Save too.
@@ -445,6 +473,7 @@ it("says when reminders go by another clock, and switches only when asked", asyn
   await waitFor(() =>
     expect(screen.queryByText(/^Reminders use/)).not.toBeInTheDocument(),
   );
+  expect(within(day()).getByRole("heading")).toHaveFocus();
   // A change made on another device in the meantime stays.
   expect(server.settings).toMatchObject({
     dinner_from: null,
@@ -640,4 +669,353 @@ it("an open tile moves on to the next day at 04:00", () => {
 it("a tile without the expected metrics says so", () => {
   show(<Tile summary={{ metrics: { days: [null, "x"] }, attention: [] }} />);
   expect(screen.getByText("No data for today.")).toBeVisible();
+});
+
+// ---- what another device changed ----
+
+const settingsForm = () => screen.getByRole("region", { name: "Settings" });
+const saveSettings = async () => {
+  fireEvent.click(within(settingsForm()).getByRole("button", { name: "Save" }));
+  expect(await within(settingsForm()).findByText("Saved")).toBeVisible();
+};
+const GOAL = "Daily goal in kcal";
+const DINNER = /log dinner from/;
+const goalToday = () => goalOn([...server.goals.values()], SUNDAY);
+const minutesLater = (n: number) =>
+  new Date(EVENING.getTime() + n * 60_000).toISOString();
+const addGoal = (kcal: number, updated_at = T0) => {
+  const row = goal(SUNDAY, kcal, updated_at);
+  server.goals.set(row.id, row);
+};
+
+it("a goal and a time saved here are not sent again over another device's", async () => {
+  server.settings = settings();
+  addGoal(2000);
+  const client = await showPage();
+  type(GOAL, "2100");
+  await saveSettings();
+  expect(goalToday()).toBe(2100);
+
+  addGoal(1700, minutesLater(1)); // on the phone
+  at(new Date(minutesLater(2)));
+  await act(() => client.invalidateQueries());
+  await waitFor(() => expect(screen.getByLabelText(GOAL)).toHaveValue("1700"));
+  type(DINNER, "21:00");
+  await saveSettings();
+  expect(goalToday()).toBe(1700);
+
+  server.settings = settings({
+    dinner_from: "22:00",
+    updated_at: minutesLater(3),
+  });
+  at(new Date(minutesLater(4)));
+  await act(() => client.invalidateQueries());
+  await waitFor(() =>
+    expect(screen.getByLabelText(DINNER)).toHaveValue("22:00"),
+  );
+  type(GOAL, "1800");
+  await saveSettings();
+  expect(goalToday()).toBe(1800);
+  expect(server.settings?.dinner_from).toBe("22:00");
+});
+
+it("after a save the new goal shows at once, not the old one until the next answer", async () => {
+  server.settings = settings();
+  addGoal(2000);
+  await showPage();
+  type(GOAL, "2100");
+  const release = hold("PUT");
+  fireEvent.click(within(settingsForm()).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(server.puts).toHaveLength(0));
+  await release();
+  const answer = hold("GET");
+  expect(await within(settingsForm()).findByText("Saved")).toBeVisible();
+  expect(screen.getByLabelText(GOAL)).toHaveValue("2100");
+  expect(within(day()).getByText("0 of 2,100 kcal")).toBeVisible();
+  await answer();
+});
+
+it("keeps what was typed while a save ran, and after one that failed", async () => {
+  server.settings = settings();
+  addGoal(2000);
+  await showPage();
+  const save = () =>
+    within(settingsForm()).getByRole("button", { name: "Save" });
+  server.failing = "goals";
+  type(GOAL, "2100");
+  fireEvent.click(save());
+  expect(await screen.findByText("Could not save. Try again.")).toBeVisible();
+  expect(screen.getByLabelText(GOAL)).toHaveValue("2100");
+
+  server.failing = "";
+  type(DINNER, "21:00");
+  const release = hold("PUT");
+  fireEvent.click(save());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  type(GOAL, "2150");
+  await release();
+  await waitFor(() => expect(server.settings?.dinner_from).toBe("21:00"));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(goalToday()).toBe(2100);
+  expect(screen.getByLabelText(GOAL)).toHaveValue("2150");
+  expect(screen.queryByText("Saved")).toBeNull();
+  await saveSettings();
+  expect(goalToday()).toBe(2150);
+  // Each saved goal is a row of its own, so the earlier ones stay as they were.
+  expect(server.goals.size).toBe(3);
+});
+
+it("settings saved with a slow clock still count", async () => {
+  server.settings = settings({ updated_at: minutesLater(60) });
+  await showPage();
+  type(DINNER, "21:00");
+  await saveSettings();
+  expect(server.settings.dinner_from).toBe("21:00");
+});
+
+it("says when another device changed a meal during the save", async () => {
+  server.settings = settings();
+  const curry = meal();
+  onServer(curry);
+  await showPage();
+  fireEvent.click(await within(day()).findByRole("button", { name: /Curry/ }));
+  type("kcal", "900");
+  const release = hold("PUT");
+  saveRow();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  onServer({ ...curry, kcal: 700, updated_at: minutesLater(5) });
+  await release();
+  expect(
+    await screen.findByText(/^Another device changed it just now/),
+  ).toBeVisible();
+  expect(server.meals.get(curry.id)?.kcal).toBe(700);
+});
+
+// ---- the copy after a save with a connection ----
+
+const copied = async () => (await readCopy<FoodLog>("food/log")).rows[0];
+
+it("a meal and a favourite saved online are in the copy, and the form does not wait for it", async () => {
+  await pullLog();
+  show(<LogMealSheet />);
+  const release = hold("GET");
+  type("kcal", "640");
+  type(/Name/, "Soba");
+  fireEvent.click(screen.getByLabelText("Save as favourite"));
+  click("Save");
+  expect(await screen.findByText(/^Saved: Dinner: Soba/)).toBeVisible();
+  expect((await copied()).meals).toEqual([]);
+  await release();
+  await waitFor(async () =>
+    expect(await copied()).toMatchObject({
+      meals: [{ name: "Soba" }],
+      favourites: [{ name: "Soba" }],
+    }),
+  );
+  cleanup();
+  server.online = false;
+  await showPage();
+  expect(within(day()).getByRole("button", { name: /Soba/ })).toBeVisible();
+});
+
+it("a correction, a new goal and settings saved online are in the copy", async () => {
+  server.settings = settings();
+  onServer(meal());
+  await pullLog();
+  await showPage();
+  fireEvent.click(within(day()).getByRole("button", { name: /Curry/ }));
+  type("kcal", "900");
+  saveRow();
+  await waitFor(async () => expect((await copied()).meals[0].kcal).toBe(900));
+  type(GOAL, "2000");
+  await saveSettings();
+  await waitFor(async () => expect((await copied()).goals).toHaveLength(1));
+  type(DINNER, "21:00");
+  await saveSettings();
+  await waitFor(async () =>
+    expect((await copied()).settings?.dinner_from).toBe("21:00"),
+  );
+});
+
+// ---- 04:00 with the page open ----
+
+const NIGHT = new Date(2026, 11, 21, 3, 59);
+const MORNING = new Date(2026, 11, 21, 4, 0);
+const MONDAY = "2026-12-21";
+
+it.each([
+  ["follows the clock", undefined, MONDAY],
+  ["stays when it was chosen", "2026-12-19", "2026-12-19"],
+])(
+  "at 04:00 a meal being typed is kept; its day %s",
+  async (_, chosen, then) => {
+    at(NIGHT);
+    server.settings = settings();
+    onServer(meal());
+    await showPage();
+    click("Log meal");
+    type("kcal", "321");
+    if (chosen) type("Day", chosen);
+    type(GOAL, "1900");
+    const release = hold("GET");
+    at(MORNING);
+    tick();
+    expect(within(day()).getByRole("heading")).toHaveTextContent("Monday 21");
+    // The new week has not been loaded, and Sunday's meal is not shown as Monday's.
+    expect(within(day()).queryByText("Curry")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Sun 20 Dec800 kcal" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("kcal")).toHaveValue("321");
+    expect(field("Day")).toHaveValue(then);
+    expect(screen.getByLabelText(GOAL)).toHaveValue("1900");
+    await release();
+    fireEvent.click(
+      within(screen.getByRole("form", { name: "Log meal" })).getByRole(
+        "button",
+        {
+          name: "Save",
+        },
+      ),
+    );
+    await screen.findByText(/^Saved: /);
+    expect([...server.meals.values()].at(-1)).toMatchObject({
+      kcal: 321,
+      day: then,
+    });
+  },
+);
+
+it("a save that runs at 04:00 is still confirmed, also when the new week fails", async () => {
+  at(NIGHT);
+  await showPage();
+  click("Log meal");
+  type("kcal", "321");
+  const release = hold("PUT");
+  fireEvent.click(
+    within(screen.getByRole("form", { name: "Log meal" })).getByRole("button", {
+      name: "Save",
+    }),
+  );
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: Request) =>
+    input.url.includes("/log?")
+      ? Response.json({}, { status: 500 })
+      : real(input)) as typeof fetch;
+  at(MORNING);
+  tick();
+  expect(await screen.findByText(/^Could not load this page/)).toBeVisible();
+  await release();
+  expect(await screen.findByText(/^Saved: /)).toHaveTextContent(
+    "Dinner, 321 kcal, Sunday 20 December",
+  );
+});
+
+it("after days asleep the page does not take the old week for the new one", async () => {
+  onServer(meal());
+  await showPage();
+  const release = hold("GET");
+  at(new Date(2026, 11, 28, 9, 0));
+  tick();
+  expect(within(day()).getByText("Loading...")).toBeVisible();
+  expect(within(day()).queryByText(/kcal|copy/)).toBeNull();
+  await release();
+  expect(await within(day()).findByText("No meals logged.")).toBeVisible();
+});
+
+// ---- other days, refused meals, deleting ----
+
+it("logging while another day is shown uses that day, without No dinner today", async () => {
+  await showPage();
+  click("Log meal");
+  expect(screen.getByRole("button", { name: "No dinner today" })).toBeVisible();
+  click("Previous day");
+  click("Log meal");
+  expect(screen.queryByRole("button", { name: "No dinner today" })).toBeNull();
+  type("kcal", "500");
+  saveRow();
+  expect(await screen.findByText(/^Saved: /)).toHaveTextContent("19 December");
+  expect([...server.meals.values()]).toMatchObject([{ day: "2026-12-19" }]);
+});
+
+it("says when only the favourite could not be saved", async () => {
+  server.failing = "favourites";
+  show(<LogMealSheet />);
+  type("kcal", "500");
+  type(/Name/, "Ramen");
+  fireEvent.click(screen.getByLabelText("Save as favourite"));
+  click("Save");
+  await screen.findByText(/^Saved: /);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "The favourite could not be saved.",
+  );
+  expect(server.meals.size).toBe(1);
+});
+
+it("a waiting meal counts and says so; a refused one is listed but not counted", async () => {
+  server.settings = settings();
+  onServer(meal());
+  await pullLog();
+  server.online = false;
+  await waitingMeal({ name: "Ramen", kcal: 650 });
+  const page = await showPage();
+  expect(within(day()).getByText("1,450 kcal")).toBeVisible();
+  expect(
+    within(day()).getByText("650 kcal of it still to be sent."),
+  ).toBeVisible();
+
+  const [entry] = await listQueue();
+  server.online = true;
+  globalThis.fetch = (async (input: Request) =>
+    input.url.includes("/sync")
+      ? Response.json({ results: [{ status: "refused", detail: "no" }] })
+      : Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch;
+  await act(sendQueue);
+  await act(() => page.invalidateQueries());
+  expect((await listQueue())[0].id).toBe(entry.id);
+  expect(await within(day()).findByText("Not saved")).toBeVisible();
+  expect(within(day()).getByText("800 kcal", { selector: "p" })).toBeVisible();
+  expect(screen.queryByText(/still to be sent/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Today800 kcal" })).toBeVisible();
+});
+
+it("asks before deleting, and then puts the focus on the heading above", async () => {
+  onServer(meal());
+  favourite("Ramen", 650);
+  await showPage();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  for (const [section, name] of [
+    ["Day", "Curry"],
+    ["Favourites", "Ramen"],
+  ]) {
+    const region = within(screen.getByRole("region", { name: section }));
+    fireEvent.click(region.getByRole("button", { name: new RegExp(name) }));
+    confirm.mockReturnValue(false);
+    click("Delete");
+    expect(confirm).toHaveBeenLastCalledWith(`Delete "${name}"?`);
+    expect(server.puts.filter((p) => p.body.name === name)).toEqual([]);
+    confirm.mockReturnValue(true);
+    click("Delete");
+    await waitFor(() => expect(region.getByRole("heading")).toHaveFocus());
+    expect(region.queryByRole("listitem")).toBeNull();
+  }
+});
+
+it("a meal moved to another day leaves the focus on the heading", async () => {
+  onServer(meal());
+  await showPage();
+  fireEvent.click(within(day()).getByRole("button", { name: /Curry/ }));
+  type("Day", "2026-12-19");
+  saveRow();
+  await waitFor(() => expect(within(day()).getByRole("heading")).toHaveFocus());
+  expect(within(day()).queryByRole("listitem")).toBeNull();
+});
+
+it("after the first setup the focus is on the day", async () => {
+  await showPage();
+  type(GOAL, "2000");
+  click("Save");
+  await screen.findByRole("region", { name: "Settings" });
+  expect(within(day()).getByRole("heading")).toHaveFocus();
 });

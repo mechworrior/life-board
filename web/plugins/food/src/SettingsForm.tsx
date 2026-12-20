@@ -4,6 +4,7 @@ import {
   isUnreachable,
   offsetText,
 } from "@lifeboard/api-client";
+import { notifyManager } from "@tanstack/react-query";
 import { useState } from "react";
 import { type LocalLog, type SettingsChange, useSaveSettings } from "./api";
 import { BAD_KCAL, goalOn, parseKcal } from "./lib";
@@ -13,25 +14,48 @@ const NEEDS_CONNECTION = "The goal and the settings need a connection.";
 const why = (error: unknown) =>
   isUnreachable(error) ? NEEDS_CONNECTION : "Could not save. Try again.";
 
+interface Typed {
+  goal?: string;
+  dinner?: string;
+}
+
 /** The goal and the reminder. On the first visit it offers one at 20:00. */
-export function SettingsForm({ log, today }: { log: LocalLog; today: Day }) {
+export function SettingsForm({
+  log,
+  today,
+  onSaved,
+}: {
+  log: LocalLog;
+  today: Day;
+  onSaved?: () => void;
+}) {
   const first = !log.settings;
   const goal = goalOn(log.goals, today);
   const dinner = first ? "20:00" : (log.settings?.dinner_from ?? "");
-  const [typed, setTyped] = useState<{ goal?: string; dinner?: string }>({});
+  const [typed, setTyped] = useState<Typed>({});
   const [goalId, setGoalId] = useState(() => crypto.randomUUID());
   const [error, setError] = useState("");
   const save = useSaveSettings();
   const values = { goal: goal === null ? "" : String(goal), dinner, ...typed };
   const offline = log.offline !== undefined;
 
-  function edit(change: typeof typed) {
+  function edit(change: Typed) {
     setTyped({ ...typed, ...change });
-    save.reset(); // "Saved" is about the old values
+    // "Saved" is about the old values. A save that still runs has to report back.
+    if (!save.isPending) save.reset();
   }
+
+  // What was saved is now in the log. Left here, it would be sent again with the next change,
+  // over what another device saved in between.
+  const forget = (sent: Typed) =>
+    setTyped((now) => ({
+      ...(now.goal !== sent.goal && { goal: now.goal }),
+      ...(now.dinner !== sent.dinner && { dinner: now.dinner }),
+    }));
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (save.isPending) return;
     const kcal = values.goal.trim() ? parseKcal(values.goal) : null;
     if (kcal === undefined || kcal === 0) return setError(BAD_KCAL);
     if (values.dinner && !/^(1[6-9]|2[0-3]):\d\d$/.test(values.dinner))
@@ -42,7 +66,12 @@ export function SettingsForm({ log, today }: { log: LocalLog; today: Day }) {
     if (first || values.dinner !== dinner)
       change.dinner_from = values.dinner || null;
     save.mutate(change, {
-      onSuccess: () => setGoalId(crypto.randomUUID()),
+      onSuccess: () => {
+        setGoalId(crypto.randomUUID());
+        // After the new log has arrived here, or the old value would show for a moment.
+        notifyManager.schedule(() => forget(typed));
+        onSaved?.();
+      },
     });
   }
 
@@ -93,11 +122,12 @@ export function SettingsForm({ log, today }: { log: LocalLog; today: Day }) {
         <button
           type="submit"
           className={primaryBtn}
-          disabled={offline || save.isPending}
+          disabled={offline}
+          aria-disabled={save.isPending}
         >
           Save
         </button>
-        {save.isSuccess && !error && (
+        {save.isSuccess && !error && Object.keys(typed).length === 0 && (
           <span role="status" className="text-sm">
             Saved
           </span>
@@ -109,7 +139,13 @@ export function SettingsForm({ log, today }: { log: LocalLog; today: Day }) {
 
 /** Shown while this device's clock is not the one the reminder goes by. It never switches by
  * itself: a phone abroad and a PC at home would keep changing it back. */
-export function OffsetNotice({ log }: { log: LocalLog }) {
+export function OffsetNotice({
+  log,
+  onSaved,
+}: {
+  log: LocalLog;
+  onSaved: () => void;
+}) {
   const save = useSaveSettings();
   const stored = log.settings?.utc_offset_minutes;
   const device = deviceOffset();
@@ -124,8 +160,12 @@ export function OffsetNotice({ log }: { log: LocalLog }) {
       <button
         type="button"
         className={secondaryBtn}
-        disabled={offline || save.isPending}
-        onClick={() => save.mutate({ utc_offset_minutes: device })}
+        disabled={offline}
+        aria-disabled={save.isPending}
+        onClick={() => {
+          if (!save.isPending)
+            save.mutate({ utc_offset_minutes: device }, { onSuccess: onSaved });
+        }}
       >
         Use this device's time
       </button>

@@ -3,10 +3,12 @@ import { SLOT_LABEL, SLOTS, type Slot } from "./lib";
 
 export const inputCls =
   "w-full rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-50";
+// While a save runs a button is aria-disabled, and its handler does nothing: a browser takes the
+// keyboard focus off a disabled one.
 export const primaryBtn =
-  "rounded-md bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50";
+  "rounded-md bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50 aria-disabled:opacity-50";
 export const secondaryBtn =
-  "rounded-md border px-4 py-2 text-sm disabled:opacity-50";
+  "rounded-md border px-4 py-2 text-sm disabled:opacity-50 aria-disabled:opacity-50";
 export const listCls = "divide-y overflow-hidden rounded-lg border";
 
 const TICK_MS = 30_000;
