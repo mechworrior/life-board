@@ -26,6 +26,7 @@ from lifeboard.core.settings import (
     require_secrets,
     require_static_dir,
 )
+from lifeboard.core.spa_cache import SpaCacheMiddleware
 from lifeboard.core.sync import build_sync_router
 
 
@@ -104,6 +105,7 @@ def create_app(plugins: list[ServerPlugin] | None = None) -> FastAPI:
     # SPA mounted last so API routes win.
     if settings.static_dir.is_dir():
         app.frontend("/", directory=settings.static_dir)
+        app.add_middleware(SpaCacheMiddleware)  # only adds headers, like FramingMiddleware
 
     return app
 

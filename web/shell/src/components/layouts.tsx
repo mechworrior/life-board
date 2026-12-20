@@ -1,7 +1,11 @@
 import { Link, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { navItems } from "@/components/nav";
-import { OfflineBanner, OfflineNotice } from "@/components/offline-notice";
+import {
+  OfflineBanner,
+  OfflineNotice,
+  UpdateNotice,
+} from "@/components/offline-notice";
 import { Badge } from "@/components/ui/badge";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { cn } from "@/lib/utils";
@@ -48,6 +52,7 @@ function PhoneLayout({ children }: { children: ReactNode }) {
         <h1 className="text-lg font-semibold">Life-Board</h1>
       </header>
       <main className="space-y-4 p-4 pb-28">
+        <UpdateNotice />
         <OfflineBanner />
         <StaleApps />
         {children}
@@ -128,6 +133,7 @@ function DesktopLayout({ children }: { children: ReactNode }) {
         )}
       </aside>
       <main className="min-w-0 flex-1 space-y-4 p-8">
+        <UpdateNotice />
         <OfflineBanner />
         <StaleApps />
         {children}

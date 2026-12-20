@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Life-Board</title>
+  <rect width="512" height="512" rx="112" fill="#171717"/>
+  <g fill="#fafafa">
+    <rect x="128" y="128" width="116" height="148" rx="24"/>
+    <rect x="268" y="128" width="116" height="92" rx="24"/>
+    <rect x="128" y="300" width="116" height="84" rx="24"/>
+    <rect x="268" y="244" width="116" height="140" rx="24" fill="#f59e0b"/>
+  </g>
+</svg>

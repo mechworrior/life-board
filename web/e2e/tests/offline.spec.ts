@@ -1,0 +1,331 @@
+import {
+  type BrowserContext,
+  devices,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+import { BASE_URL, issueSetupToken } from "../env";
+import { type ServerProxy, startProxy } from "../proxy";
+
+type State = Awaited<ReturnType<BrowserContext["storageState"]>>;
+let session: State;
+let proxy: ServerProxy;
+
+// One passkey sign-in for the file; every test then gets its own device.
+test.beforeAll(async ({ browser }) => {
+  const context = await browser.newContext();
+  await context.credentials.install();
+  const page = await context.newPage();
+  await page.goto("/login");
+  await page.getByLabel("Setup token").fill(issueSetupToken());
+  await page.getByRole("button", { name: "Set up passkey" }).click();
+  await expect(page).toHaveURL("/");
+  session = await context.storageState();
+  await context.close();
+});
+test.beforeEach(async () => {
+  proxy = await startProxy();
+});
+test.afterEach(() => proxy.close());
+
+const OFFLINE = "showing what this device last loaded";
+const phone = {
+  ...devices["Pixel 7"],
+  serviceWorkers: "allow" as const,
+};
+
+// A phone that has opened the app once: the worker is in charge and the first copy is complete.
+async function visited(
+  browser: import("@playwright/test").Browser,
+  url = BASE_URL,
+) {
+  const context = await browser.newContext({
+    ...phone,
+    baseURL: url,
+    storageState: session,
+  });
+  await context.route(
+    ({ hostname }) => hostname !== "localhost",
+    (route) => route.abort(),
+  );
+  const page = await context.newPage();
+  const pulled = page.waitForResponse(/\/api\/library\/changes/);
+  await page.goto("/");
+  await pulled;
+  await page.waitForFunction(() => navigator.serviceWorker?.controller);
+  return { context, page };
+}
+
+async function addBook(page: Page, title: string, saved: string) {
+  await page.getByRole("button", { name: /Add book/ }).tap();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: "No ISBN" }).tap();
+  await sheet.getByLabel("Title", { exact: true }).fill(title);
+  await sheet.getByRole("button", { name: "Save" }).tap();
+  await expect(sheet.getByText(`${saved}: ${title}`)).toBeVisible();
+  await sheet.getByRole("button", { name: "Close" }).tap();
+}
+
+const unsent = (page: Page, n: number) =>
+  page.getByRole("link", { name: `Sync, ${n} unsent` });
+const allSent = (page: Page) =>
+  page.getByRole("link", { name: "Sync", exact: true });
+
+// Asked of the server directly, not through the app.
+async function rowsOnServer(context: BrowserContext, title: string) {
+  const response = await context.request.get(`${BASE_URL}/api/library/items`, {
+    params: { q: title },
+  });
+  expect(response.ok()).toBe(true);
+  return (await response.json()).items.length;
+}
+
+test("a book added offline is pending, survives a reload, and is sent exactly once", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser);
+  const title = "Offline Alpha";
+
+  await context.setOffline(true);
+  await addBook(page, title, "Saved on this device");
+  await expect(unsent(page, 1)).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText(OFFLINE)).toBeVisible();
+  await expect(unsent(page, 1)).toBeVisible();
+  await unsent(page, 1).tap();
+  await expect(page.getByText(title)).toBeVisible();
+  await expect(page.getByText("Waiting to send")).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(allSent(page)).toBeVisible();
+  await expect(page.getByText("Everything is on the server.")).toBeVisible();
+  expect(await rowsOnServer(context, title)).toBe(1);
+  await page.goto("/apps/library");
+  await expect(page.getByRole("button", { name: title })).toHaveCount(1);
+  await expect(page.getByText("Waiting to send")).toHaveCount(0);
+  await context.close();
+});
+
+test("opened offline: any page, the list and check-owned work from this device", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser);
+  await addBook(page, "Copied Beta 3", "Saved");
+  const pulled = page.waitForResponse(/\/api\/library\/changes/);
+  await page.reload();
+  await pulled;
+
+  await context.setOffline(true);
+  await page.goto("/apps/library");
+  await expect(page.getByRole("button", { name: /Copied Beta/ })).toBeVisible();
+  await expect(page.getByText(/copy on this device/)).toBeVisible();
+
+  await page.goto("/");
+  await page.getByRole("button", { name: /Check owned/ }).tap();
+  const sheet = page.getByRole("dialog");
+  const check = async (title: string) => {
+    await sheet.getByLabel("ISBN or title").fill(title);
+    await sheet.getByRole("button", { name: "Check", exact: true }).tap();
+  };
+  await check("copied beta 3");
+  await expect(sheet.getByRole("status")).toHaveText("Already owned");
+  await expect(sheet.getByText(/Offline answer/)).toBeVisible();
+  await check("copied beta 4");
+  await expect(sheet.getByRole("status")).toHaveText(
+    "Not in the copy on this device",
+  );
+  await context.close();
+});
+
+test("two tabs send a waiting book once", async ({ browser }) => {
+  const { context, page } = await visited(browser, proxy.url);
+  const other = await context.newPage();
+  await other.goto("/");
+  proxy.rules[""] = "down";
+  await addBook(page, "Two Tabs Gamma", "Saved on this device");
+  await expect(unsent(other, 1)).toBeVisible(); // the other tab hears of it
+
+  proxy.forwarded.length = 0;
+  proxy.rules = {};
+  await Promise.all(
+    [page, other].map((p) =>
+      p.evaluate(() => window.dispatchEvent(new Event("online"))),
+    ),
+  );
+  await expect(allSent(page)).toBeVisible();
+  await expect(allSent(other)).toBeVisible();
+  expect(proxy.forwarded.filter((p) => p === "/api/sync")).toHaveLength(1);
+  expect(await rowsOnServer(context, "Two Tabs Gamma")).toBe(1);
+  await context.close();
+});
+
+for (const [name, rule] of [
+  ["does not answer", "down"],
+  ["is down behind its proxy", 502],
+] as const)
+  test(`online, but the server ${name}: the app opens and books wait`, async ({
+    browser,
+  }) => {
+    const { context, page } = await visited(browser, proxy.url);
+    const title = `Server Down ${rule}`;
+    proxy.rules[""] = rule;
+    await page.reload();
+    await expect(page.getByText(OFFLINE)).toBeVisible();
+    await addBook(page, title, "Saved on this device");
+    await expect(unsent(page, 1)).toBeVisible();
+
+    proxy.rules = {};
+    await unsent(page, 1).tap();
+    await page.getByRole("button", { name: "Send now" }).tap();
+    await expect(allSent(page)).toBeVisible();
+    await expect(page.getByText(OFFLINE)).toHaveCount(0);
+    expect(await rowsOnServer(context, title)).toBe(1);
+    await context.close();
+  });
+
+test("a save and a sync whose answers are lost still make one row", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser, proxy.url);
+  proxy.rules = { "/api/library/items/": "lost", "/api/sync": "lost" };
+  await addBook(page, "Lost Answer Delta", "Saved on this device");
+  await expect
+    .poll(() => proxy.forwarded.filter((p) => p === "/api/sync").length)
+    .toBeGreaterThan(0);
+  await expect(unsent(page, 1)).toBeVisible();
+
+  proxy.rules = {};
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(allSent(page)).toBeVisible();
+  expect(await rowsOnServer(context, "Lost Answer Delta")).toBe(1);
+  await context.close();
+});
+
+test("signed out while syncing: the book stays and goes out after signing in again", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser, proxy.url);
+  const title = "Signed Out Epsilon";
+  proxy.rules[""] = "down";
+  await addBook(page, title, "Saved on this device");
+
+  proxy.rules = { "/api/sync": 401 };
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByText(/1 unsent change is kept/)).toBeVisible();
+  expect(await rowsOnServer(context, title)).toBe(0);
+
+  // Opening the app again with a good session stands in for the passkey, which belongs to
+  // BASE_URL; queue and sign-in together are tested in shell.test.tsx.
+  proxy.rules = {};
+  await page.goto("/");
+  await expect.poll(() => rowsOnServer(context, title)).toBe(1);
+  await expect(allSent(page)).toBeVisible();
+  await context.close();
+});
+
+test("signing out leaves nothing on the device", async ({ browser }) => {
+  const { context, page } = await visited(browser, proxy.url);
+  // Not a real logout: the other tests share the session.
+  proxy.rules = { "/api/auth/logout": 204 };
+  await page.getByRole("link", { name: "Settings" }).tap();
+  await page.getByRole("button", { name: "Log out" }).tap();
+  await expect(page).toHaveURL(/\/login/);
+  const left = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open("lifeboard");
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const stores = [...db.objectStoreNames];
+    const tx = db.transaction(stores);
+    const counts = stores.map(
+      (name) =>
+        new Promise((resolve) => {
+          const count = tx.objectStore(name).count();
+          count.onsuccess = () => resolve(count.result);
+        }),
+    );
+    return {
+      rows: await Promise.all(counts),
+      remembered: Object.keys(localStorage).filter((k) =>
+        k.startsWith("lifeboard."),
+      ),
+      // What the worker keeps is the app itself, never an answer from the API.
+      data: (
+        await Promise.all(
+          (
+            await caches.keys()
+          ).map(async (k) =>
+            (await (await caches.open(k)).keys()).map((r) => r.url),
+          ),
+        )
+      )
+        .flat()
+        .filter((url) => /^\/(api|mcp)\b/.test(new URL(url).pathname)),
+    };
+  });
+  expect(left).toEqual({ rows: [0, 0, 0], remembered: [], data: [] });
+  await context.close();
+});
+
+test("an update: an open tab keeps working, offers a reload, and the new version opens offline", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser, proxy.url);
+  const entry = () =>
+    page.locator('script[type="module"]').first().getAttribute("src");
+  const before = await entry();
+
+  proxy.updated = true;
+  await page.evaluate(async () => {
+    await (await navigator.serviceWorker.ready).update();
+  });
+  await expect(page.getByText("A new version is ready")).toBeVisible();
+  // This sheet was never opened, and its file is gone from the server.
+  await page.getByRole("button", { name: /Add book/ }).tap();
+  await expect(
+    page.getByRole("dialog").getByRole("button", { name: "No ISBN" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).tap();
+
+  await page.getByRole("button", { name: "Reload" }).tap();
+  await expect.poll(entry).toMatch(/v2\.js$/);
+  expect(await entry()).not.toBe(before);
+  await expect(page.getByRole("button", { name: /Add book/ })).toBeVisible();
+  await expect(page.getByText("A new version is ready")).toHaveCount(0);
+
+  proxy.rules[""] = "down";
+  await page.reload();
+  await expect(page.getByText(OFFLINE)).toBeVisible();
+  expect(await entry()).toMatch(/v2\.js$/);
+  await context.close();
+});
+
+// Chrome offers to install an app with a worker and a manifest it accepts. Headless Chromium
+// doesn't say whether it would (it reports no problem for any page), so this checks the parts.
+test("the manifest is one Chrome accepts, and its icons are what it says", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser);
+  const cdp = await context.newCDPSession(page);
+  const { url, errors, data } = await cdp.send("Page.getAppManifest");
+  expect(url).toBe(`${BASE_URL}/manifest.webmanifest`);
+  expect(errors).toEqual([]);
+  const { icons, display } = JSON.parse(data ?? "");
+  expect(display).toBe("standalone");
+  const pngs = icons.filter((i: { type: string }) => i.type === "image/png");
+  expect(pngs).toHaveLength(3);
+  for (const { src, sizes } of pngs) {
+    const real = await page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return `${image.naturalWidth}x${image.naturalHeight}`;
+    }, src);
+    expect(real).toBe(sizes);
+  }
+  await context.close();
+});
