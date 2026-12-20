@@ -511,6 +511,23 @@ def _makefile_secret() -> str:
     return base64.b64encode(os.urandom(32)).decode().translate(str.maketrans("+/", "-_", "="))
 
 
+def _draw(generate: Callable[[], str]) -> str:
+    # Startup refuses two kinds of short hex value on purpose, however random: digits only
+    # (1 token_hex(16) in 3.4 million) and under 8 distinct characters (1 in 28 million).
+    # 4000 draws a run hit one now and then, so draw again.
+    while (value := generate()).isdigit() or len(set(value)) < 8:
+        pass
+    return value
+
+
+@pytest.mark.parametrize("refused", ["31415926535897932384626433832795", "0123abc" * 4 + "cab3"])
+def test_draw_skips_a_random_value_that_startup_refuses(refused: str) -> None:
+    with pytest.raises(ConfigError, match="looks too weak"):
+        require_secrets(Settings(session_secret=refused, mcp_token=secrets.token_urlsafe(32)))
+    good = "9f86d081884c7d659a2feaa0c55ad015"
+    assert _draw(iter([refused, good]).__next__) == good
+
+
 @pytest.mark.parametrize(
     "generate",
     [
@@ -524,7 +541,7 @@ def _makefile_secret() -> str:
 )
 def test_independent_random_secrets_are_accepted(generate: Callable[[], str]) -> None:
     for _ in range(2000):
-        require_secrets(Settings(session_secret=generate(), mcp_token=generate()))
+        require_secrets(Settings(session_secret=_draw(generate), mcp_token=_draw(generate)))
 
 
 def _micros_from_now() -> int:
