@@ -257,3 +257,20 @@ def test_entries_page_through_the_workouts_newest_first(fitness) -> None:
     start, end = datetime(2026, 1, 2, 0, tzinfo=UTC), datetime(2026, 1, 2, 1, tzinfo=UTC)
     assert found(start=start, end=end) == ["Workout", "Run"]
     get_summary_engine().dispose()
+
+
+def test_paging_neither_skips_nor_repeats_workouts_logged_at_the_same_moment(fitness) -> None:
+    ids = sorted((fitness.log_workout()["id"] for _ in range(5)), reverse=True)
+    seen: list[str] = []
+    after = None
+    with Session(get_summary_engine()) as session:
+        ctx = Ctx(session=session, settings=get_settings())
+        while len(seen) <= len(ids):
+            page = asyncio.run(plugin.entries(ctx, EntriesQuery(limit=2, after=after)))
+            seen += [e.id for e in page.entries]
+            if not page.more:
+                break
+            last = page.entries[-1]
+            after = EntryPosition(timestamp=last.timestamp, id=last.id)
+    assert seen == ids
+    get_summary_engine().dispose()

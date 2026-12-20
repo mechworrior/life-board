@@ -159,3 +159,10 @@ def test_of_two_writers_at_once_the_newer_one_wins(
     with Session(get_engine()) as session:
         stored = session.connection().exec_driver_sql(f"SELECT {column} FROM {table}").all()
     assert stored == [(10,)]
+
+
+def test_of_two_writes_with_the_same_time_the_first_stays(fitness) -> None:
+    fitness.log_workout(KEY, 5, minutes=20)
+    assert fitness.log_workout(KEY, 5, minutes=40)["minutes"] == 20
+    fitness.settings(60, changed=5)
+    assert fitness.settings(540, changed=5)["utc_offset_minutes"] == 60

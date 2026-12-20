@@ -30,7 +30,11 @@ export function SettingsForm({ log, monday }: { log: LocalLog; monday: Day }) {
     if (per_week === undefined) return setError(BAD_PER_WEEK);
     setError("");
     save.mutate(per_week === goal ? {} : { goal: { id: goalId, per_week } }, {
-      onSuccess: () => setGoalId(crypto.randomUUID()),
+      onSuccess: () => {
+        setGoalId(crypto.randomUUID());
+        // Kept, it would go out again with a later save, over another device's newer goal.
+        setTyped((now) => (now === typed ? undefined : now));
+      },
     });
   }
 

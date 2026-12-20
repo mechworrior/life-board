@@ -20,6 +20,7 @@ import {
   saveRow,
   unwrap,
   updateCopy,
+  withSyncLock,
   withUnsent,
 } from "@lifeboard/api-client";
 import {
@@ -29,6 +30,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useRef } from "react";
 import { addWeeks, sundayOf, weekOf, workoutText } from "./lib";
 
 // Created per call so the current global fetch is used.
@@ -136,14 +138,19 @@ async function readLog(start: Day, end: Day): Promise<LocalLog> {
 /** The log from some weeks before `monday` to the end of the week after it. */
 export function useLog(monday: Day, weeksBack = WEEKS_BACK) {
   const [start, end] = daysFor(monday, weeksBack);
-  return useQuery({
+  const query = useQuery({
     queryKey: ["fitness", "log", start, end],
     networkMode: "always", // offline: answer from the copy
     ...askAgain,
-    // The page stays while it asks for more weeks; covers() knows which ones are missing.
     placeholderData: keepPreviousData,
     queryFn: () => readLog(start, end),
   });
+  // The last answer stays when other weeks are asked for, also if that fails: an open form must
+  // not go when a new week starts. covers() knows which weeks are in it.
+  const last = useRef<LocalLog>(undefined);
+  if (query.data) last.current = query.data;
+  const { isError, refetch } = query;
+  return { data: last.current, isError, refetch };
 }
 
 /** The workouts this device has not sent yet. */
@@ -165,6 +172,10 @@ export function useUnsentWorkouts() {
 const refetch = (qc: QueryClient) =>
   void qc.invalidateQueries({ queryKey: ["fitness"] });
 
+// What the server has just taken must be there too when the app is next opened offline. The shell
+// refreshes the copy itself after sending what was queued.
+const refreshCopy = () => void withSyncLock(pullLog).catch(() => {});
+
 /** Saves a new workout, or queues it when the server can't be reached. */
 export function useSaveWorkout() {
   const qc = useQueryClient();
@@ -172,6 +183,9 @@ export function useSaveWorkout() {
     networkMode: "always", // offline: queue now, don't wait for a connection
     mutationFn: ({ id, fields }: { id: string; fields: WorkoutFields }) =>
       saveRow(WORKOUTS, id, fields),
+    onSuccess: (result) => {
+      if ("sent" in result) refreshCopy();
+    },
     onSettled: () => refetch(qc),
   });
 }
@@ -183,6 +197,9 @@ export function useEditWorkout(id: string) {
     networkMode: "always",
     mutationFn: (changes: Partial<WorkoutFields>) =>
       editRow(WORKOUTS, id, () => changes),
+    onSuccess: ({ outcome }) => {
+      if (outcome !== "queued") refreshCopy();
+    },
     onSettled: () => refetch(qc),
   });
 }
@@ -232,6 +249,7 @@ export function useSaveSettings() {
         }),
       );
     },
+    onSuccess: refreshCopy,
     onSettled: () => refetch(qc),
   });
 }
