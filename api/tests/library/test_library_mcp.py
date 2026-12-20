@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,11 +11,11 @@ from sqlmodel import Session
 
 from lifeboard.main import create_app
 from lifeboard.plugins.library.fts import index_item
-from lifeboard.plugins.library.matching import check_owned
+from lifeboard.plugins.library.matching import Verdict, check_owned
 from lifeboard.plugins.library.models import LibraryItem, LibraryLookupCache
 from lifeboard.plugins.library.ndl import NdlClient, get_ndl_client
 from tests.clients import auth_client
-from tests.mcp_client import call, error_text, mcp_client, serve, with_sdk_client
+from tests.mcp_client import call, error_text, mcp_client, rpc, serve, with_sdk_client
 
 NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
 SERIES = "シャングリラ・フロンティア"
@@ -96,6 +96,15 @@ def test_do_i_already_own_this(shelf: None, mode: str) -> None:
             ("not_found", []),
             ("not_found", []),
         ]
+
+
+def test_the_tools_explain_themselves(client: TestClient) -> None:
+    tools = {t["name"]: t for t in rpc(client, "tools/list")["result"]["tools"]}
+    for name in ("library_check_owned", "library_series_status", "get_entries"):
+        for argument, schema in tools[name]["inputSchema"]["properties"].items():
+            assert schema.get("description"), f"{name}: {argument}"
+    for word in (*get_args(Verdict), "lookup_unavailable"):
+        assert word in tools["library_check_owned"]["description"]
 
 
 def test_check_owned_describes_the_match(client: TestClient) -> None:

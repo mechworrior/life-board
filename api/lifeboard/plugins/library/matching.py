@@ -81,17 +81,31 @@ class SeriesStatus(BaseModel):
 class CheckOwnedArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    isbn: str | None = None
-    title: str | None = None
-    creator: str | None = None
-    series: str | None = None
-    volume: int | str | None = None
+    isbn: str | None = Field(
+        None, description="ISBN-10 or ISBN-13. The surest way to name one edition."
+    )
+    title: str | None = Field(
+        None, description="The title, or part of it. It may end in the volume: 'ONE PIECE 3'."
+    )
+    creator: str | None = Field(
+        None,
+        description="An author or artist. Narrows the other arguments; alone, it finds every "
+        "book by them.",
+    )
+    series: str | None = Field(
+        None,
+        description="The full name of the series, without a volume. Alone, any volume matches.",
+    )
+    volume: int | str | None = Field(
+        None,
+        description="The volume: 3, or 上. Needs a title, series or isbn to say of what.",
+    )
 
 
 class SeriesStatusArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    series: str
+    series: str = Field(description="The full name of the series, without a volume.")
 
 
 def _series(item: LibraryItem) -> str | None:

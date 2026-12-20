@@ -127,10 +127,15 @@ class GetSummaryArgs(BaseModel):
 
 class GetEntriesArgs(BaseModel):
     plugin: str = Field(description="A plugin id.")
-    q: str | None = Field(None, max_length=1000, description="Text to search for.")
+    q: str | None = Field(
+        None,
+        max_length=1000,
+        description="One phrase to find inside a single field (for a book: title, reading, "
+        "series, creator or notes). Not keywords: a title and an author together find nothing.",
+    )
     start: Time = Field(None, description=f"Only entries added at or after this. {_TIME}")
     end: Time = Field(None, description=f"Only entries added at or before this. {_TIME}")
-    limit: Annotated[int, Field(ge=1, le=100)] = 20
+    limit: int = Field(20, ge=1, le=100, description="The most entries to return.")
     cursor: str | None = Field(None, description="next_cursor of the page before this one.")
 
 
@@ -295,6 +300,7 @@ def _core_tools(plugins: Sequence[ServerPlugin]) -> list[_Served]:
         _serve(
             "get_entries",
             "Read a plugin's own records, newest first, optionally searched by text or time. "
+            "An entry's timestamp is when it was added, not when it last changed. "
             f"Plugins with entries: {readable}.",
             GetEntriesArgs,
             Entries,

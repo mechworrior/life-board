@@ -36,7 +36,13 @@ class LibraryPlugin:
     tools: list[McpTool] = [
         McpTool(
             name="library_check_owned",
-            description="Check whether a book is already owned, lent or on the wishlist.",
+            description="Does Tony already have this book? The verdict is one of: "
+            "owned; lent (his, but someone has it); "
+            "different_edition (he has the same book under another ISBN); "
+            "wishlist (wanted, not owned); "
+            "not_found (none of these; also a book he no longer has). "
+            "items are the books that matched: check they are the one asked about. "
+            "If lookup_unavailable is true, a not_found is not certain: ask again with the title.",
             input_model=CheckOwnedArgs,
             output_model=CheckOwnedResult,
             handler=check_owned_tool,
