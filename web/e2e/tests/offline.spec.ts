@@ -57,12 +57,17 @@ async function visited(
   return { context, page };
 }
 
-async function addBook(page: Page, title: string, saved: string) {
+async function startSaving(page: Page, title: string) {
   await page.getByRole("button", { name: /Add book/ }).tap();
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("button", { name: "No ISBN" }).tap();
   await sheet.getByLabel("Title", { exact: true }).fill(title);
   await sheet.getByRole("button", { name: "Save" }).tap();
+}
+
+async function addBook(page: Page, title: string, saved: string) {
+  await startSaving(page, title);
+  const sheet = page.getByRole("dialog");
   await expect(sheet.getByText(`${saved}: ${title}`)).toBeVisible();
   await sheet.getByRole("button", { name: "Close" }).tap();
 }
@@ -203,6 +208,155 @@ test("a save and a sync whose answers are lost still make one row", async ({
   await context.close();
 });
 
+// Another device changes a book, given the server's row.
+async function editElsewhere(
+  context: BrowserContext,
+  title: string,
+  change: object,
+) {
+  const row = await onServer(context, title);
+  const { id, ...fields } = row;
+  const response = await context.request.put(
+    `${BASE_URL}/api/library/items/${id}`,
+    {
+      data: { ...fields, ...change, updated_at: new Date().toISOString() },
+      headers: { "X-Lifeboard-CSRF": "1" },
+    },
+  );
+  expect(response.ok()).toBe(true);
+}
+async function onServer(context: BrowserContext, title: string) {
+  const response = await context.request.get(`${BASE_URL}/api/library/items`, {
+    params: { q: title },
+  });
+  const { items } = await response.json();
+  expect(items).toHaveLength(1);
+  return items[0];
+}
+
+for (const [state, how] of [
+  ["waiting", "with a connection"],
+  ["kept", "with a connection"],
+  ["waiting", "offline"],
+])
+  test(`a save whose answer was lost, changed on another device, then edited here ${how} (${state})`, async ({
+    browser,
+  }) => {
+    const { context, page } = await visited(browser, proxy.url);
+    const title = `Two Devices ${state} ${how}`;
+    proxy.rules = { "/api/library/items/": "lost", "/api/sync": "down" };
+    await addBook(page, title, "Saved on this device");
+    await editElsewhere(context, title, { location: "Shelf 9", notes: "desk" });
+
+    if (state === "kept") {
+      proxy.rules = {};
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await unsent(page, 1).tap();
+      await expect(page.getByText(/newer change/)).toBeVisible();
+    }
+    proxy.rules = how === "offline" ? { "": "down" } : { "/api/sync": "down" };
+    await page.goto("/apps/library");
+    await page.getByRole("button", { name: new RegExp(title) }).tap();
+    if (how !== "offline")
+      await expect(page.getByLabel("Location")).toHaveValue("Shelf 9");
+    await page.getByLabel("Subtitle").fill("phone");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await expect(page.getByRole("status").getByText(/Saved/)).toBeVisible();
+
+    proxy.rules = {};
+    await page.goto("/sync");
+    if (how === "offline")
+      await expect(page.getByText(/newer change/)).toBeVisible();
+    else
+      await expect(
+        page.getByText("Everything is on the server."),
+      ).toBeVisible();
+    expect(await onServer(context, title)).toMatchObject({
+      location: "Shelf 9",
+      notes: "desk",
+      subtitle: how === "offline" ? null : "phone",
+    });
+    await context.close();
+  });
+
+test("a server that takes requests and never answers: the app opens, the list answers, the book is sent later", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const { context, page } = await visited(browser, proxy.url);
+  const title = "Hanging Zeta";
+  // The app's request timeouts, five times as fast. Without one the request still never ends.
+  await context.addInitScript(() => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (ms) => timeout(ms / 5);
+  });
+  await addBook(page, "Known Book", "Saved");
+  const pulled = page.waitForResponse(/\/api\/library\/changes/);
+  await page.reload();
+  await pulled;
+
+  proxy.rules[""] = "hang";
+  await startSaving(page, title);
+  await expect(page.getByText(`Saved on this device: ${title}`)).toBeVisible({
+    timeout: 15_000,
+  });
+  // Everything below waits on a timeout of the app's own: page, session, list, send.
+  await page.goto("/apps/library", { waitUntil: "commit" });
+  await expect(page.getByText(OFFLINE)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: /Known Book/ })).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.getByRole("button", { name: title })).toBeVisible();
+
+  // Requests already taken stay unanswered; only the app's timeouts get past them.
+  proxy.rules = { "/api/sync": "hang" };
+  proxy.forwarded.length = 0;
+  let hung = false;
+  page.on("request", (r) => {
+    hung ||= r.url().endsWith("/api/sync");
+  });
+  await expect.poll(() => hung, { timeout: 30_000 }).toBe(true);
+  proxy.rules = {};
+  await expect
+    .poll(() => rowsOnServer(context, title), { timeout: 40_000 })
+    .toBe(1);
+  await context.close();
+});
+
+test("the app closed while a save waits: the book is there and is sent", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser, proxy.url);
+  const title = "Pocketed Eta";
+  proxy.rules = { "/api/library/items/": "hang" };
+  const asked = page.waitForRequest(/\/api\/library\/items\/[^/]+$/);
+  await startSaving(page, title);
+  await asked;
+  await page.close();
+
+  // Opened again ten seconds later, when the first page can't be sending it any more.
+  const again = await context.newPage();
+  await again.addInitScript(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 10_000;
+  });
+  await again.goto("/");
+  await expect.poll(() => rowsOnServer(context, title)).toBe(1);
+  await expect(allSent(again)).toBeVisible();
+  await context.close();
+});
+
+test("signed out while adding: the book waits for the sign-in", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser, proxy.url);
+  proxy.rules = { "/api/library/items/": 401 };
+  await startSaving(page, "Expired Theta");
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByText(/1 unsent change is kept/)).toBeVisible();
+  await context.close();
+});
+
 test("signed out while syncing: the book stays and goes out after signing in again", async ({
   browser,
 }) => {
@@ -305,6 +459,36 @@ test("an update: an open tab keeps working, offers a reload, and the new version
   await page.reload();
   await expect(page.getByText(OFFLINE)).toBeVisible();
   expect(await entry()).toMatch(/v2\.js$/);
+  await context.close();
+});
+
+test("an update that fails half way keeps the version that works", async ({
+  browser,
+}) => {
+  const { context, page } = await visited(browser, proxy.url);
+  const entry = () =>
+    page.locator('script[type="module"]').first().getAttribute("src");
+  const before = await entry();
+
+  proxy.updated = true;
+  proxy.rules = { "/icon-512.png": 500 };
+  const state = await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    await registration.update();
+    const worker = registration.installing;
+    while (worker && !/installed|redundant|activat/.test(worker.state))
+      await new Promise((done) =>
+        worker.addEventListener("statechange", done, { once: true }),
+      );
+    return worker?.state;
+  });
+  expect(state).toBe("redundant");
+
+  proxy.rules = { "": "down" };
+  await page.reload();
+  await expect(page.getByText(OFFLINE)).toBeVisible();
+  expect(await entry()).toBe(before);
+  await expect(page.getByRole("button", { name: /Add book/ })).toBeVisible();
   await context.close();
 });
 

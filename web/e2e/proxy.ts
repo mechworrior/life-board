@@ -4,12 +4,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { PORT } from "./env";
 
-type Rule = "down" | "lost" | number;
+type Rule = "down" | "hang" | "lost" | number;
 
 export interface ServerProxy {
   url: string;
   /** What happens to requests whose path starts with a key ("" is every request).
-   * down: no connection; lost: the server acts on it but the answer never arrives;
+   * down: no connection; hang: the connection opens and nothing more happens; lost: the server acts on it but the answer never arrives;
    * a number: that status, without asking the server. */
   rules: Record<string, Rule>;
   /** Serve a rebuilt app: every asset has a new name and the old names are gone. */
@@ -30,6 +30,7 @@ export async function startProxy(): Promise<ServerProxy> {
     );
     const rule = key === undefined ? undefined : proxy.rules[key];
     if (rule === "down") return void req.socket.destroy();
+    if (rule === "hang") return;
     if (typeof rule === "number") return void res.writeHead(rule).end();
     if (proxy.updated && path.startsWith("/assets/")) {
       if (!NEW_NAMES.test(path)) return void res.writeHead(404).end();
