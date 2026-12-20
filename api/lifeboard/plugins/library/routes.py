@@ -6,10 +6,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, delete, select
 
 from lifeboard.core.db import get_session
+from lifeboard.plugins.library.db import write_transaction
 from lifeboard.plugins.library.fts import index_item, search_item_ids
 from lifeboard.plugins.library.matching import (
     CheckOwnedResponse,
@@ -80,11 +80,7 @@ def _fill_lookup(session: Session, row: LibraryItem) -> None:
 def put_item(item_id: uuid.UUID, body: LibraryItemIn, session: SessionDep) -> LibraryItemOut:
     """Idempotent last-write-wins upsert of one item."""
     isbn = _clean_isbn(body.isbn13)
-    try:
-        return _upsert_item(item_id, body, isbn, session)
-    except IntegrityError:
-        # A concurrent first PUT of the same id won; redo against its row.
-        session.rollback()
+    with write_transaction(session):
         return _upsert_item(item_id, body, isbn, session)
 
 
@@ -145,7 +141,6 @@ def _upsert_item(
         )
     session.flush()
     index_item(session, row)
-    session.commit()
     session.refresh(row)
     return to_out(row)
 
@@ -233,6 +228,13 @@ def put_collection(
     collection_id: uuid.UUID, body: LibraryCollectionIn, session: SessionDep
 ) -> LibraryCollectionOut:
     """Idempotent last-write-wins upsert of one collection."""
+    with write_transaction(session):
+        return _upsert_collection(collection_id, body, session)
+
+
+def _upsert_collection(
+    collection_id: uuid.UUID, body: LibraryCollectionIn, session: Session
+) -> LibraryCollectionOut:
     key = str(collection_id)
     row = session.get(LibraryCollection, key)
     if row is not None and body.updated_at <= row.updated_at:
@@ -249,7 +251,7 @@ def put_collection(
         setattr(row, name, getattr(body, name))
     row.received_at = datetime.now(UTC)
     session.add(row)
-    session.commit()
+    session.flush()
     session.refresh(row)
     return _collection_out(row)
 

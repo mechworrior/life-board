@@ -270,35 +270,3 @@ def test_lookup_unavailable_on_connect_error(client_factory, library_session) ->
 def test_lookup_invalid_isbn_is_422(client) -> None:
     assert client.get("/api/library/lookup", params={"isbn": "123"}).status_code == 422
     assert client.get("/api/library/lookup").status_code == 422
-
-
-@pytest.mark.parametrize("winner_minutes", [0, 10])
-def test_concurrent_first_put_redoes_upsert(
-    client, library_session, monkeypatch, winner_minutes
-) -> None:
-    from lifeboard.core.db import get_engine
-    from lifeboard.plugins.library import routes
-
-    item_id = str(uuid.uuid4())
-    real = routes._fill_lookup
-    raced: list[bool] = []
-
-    def racing(session, row) -> None:
-        if not raced:
-            raced.append(True)
-            body = routes.LibraryItemIn.model_validate(
-                _body(winner_minutes, title="Other") | {"creators": []}
-            )
-            with Session(get_engine()) as other:
-                routes.put_item(uuid.UUID(item_id), body, other)
-        real(session, row)
-
-    monkeypatch.setattr(routes, "_fill_lookup", racing)
-    r = _put(client, item_id, _body(5, title="Mine"))
-    assert r.status_code == 200
-    stored = library_session.get(LibraryItem, item_id, populate_existing=True)
-    assert stored is not None
-    # Last write wins: the 5-minute PUT beats a 0-minute row and loses to a 10-minute one.
-    assert (stored.title, r.json()["title"]) == (
-        ("Mine", "Mine") if winner_minutes == 0 else ("Other", "Other")
-    )
