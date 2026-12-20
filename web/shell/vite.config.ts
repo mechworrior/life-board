@@ -1,14 +1,49 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+
+// Writes sw.js last, with the list of everything else that was built and a version made from
+// its content. Build only: `make dev` has no service worker.
+function offlineShell(): Plugin {
+  return {
+    name: "lifeboard-offline-shell",
+    apply: "build",
+    writeBundle({ dir }) {
+      if (!dir) throw new Error("no output folder");
+      const files = readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile() && e.name !== "sw.js")
+        .map((e) => path.relative(dir, path.join(e.parentPath, e.name)))
+        .map((file) => file.replaceAll(path.sep, "/"))
+        .sort();
+      const worker = readFileSync(
+        path.resolve(import.meta.dirname, "sw.js"),
+        "utf8",
+      );
+      const hash = createHash("sha256").update(worker);
+      for (const file of files)
+        hash.update(`\0${file}\0`).update(readFileSync(path.join(dir, file)));
+      const list = JSON.stringify(files.map((file) => `/${file}`));
+      writeFileSync(
+        path.join(dir, "sw.js"),
+        worker
+          .replace('"__VERSION__"', `"${hash.digest("hex").slice(0, 16)}"`)
+          .replace('["__FILES__"]', () => list),
+      );
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
     tanstackRouter({ target: "react", autoCodeSplitting: true }),
     react(),
     tailwindcss(),
+    offlineShell(),
   ],
   resolve: {
     alias: [

@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useSignedIn } from "@/auth/session";
 import { api } from "@/lib/api";
+import { remember, remembered } from "@/offline/remembered";
 
 export type SummaryResult = Summaries["results"][string];
 // Summaries plus, per plugin, consecutive busy/timeout fetches.
@@ -48,10 +49,16 @@ export function useSummaries() {
   const query = useQuery<SummariesData>({
     queryKey: SUMMARIES_KEY,
     enabled: signedIn,
+    initialData: () => {
+      const last = remembered<Summaries>("summaries");
+      return last && { ...last, busyStreak: {} };
+    },
+    initialDataUpdatedAt: 0,
     queryFn: async ({ signal }) => {
       const reset = resetPending.has(client);
       const { data, error } = await api.GET("/api/summaries", { signal });
       if (error || !data) throw new Error("failed to load summaries");
+      remember("summaries", data);
       // Only a fetch that completed consumes the reset.
       resetPending.delete(client);
       // Counted per fetch (here, not in render) so StrictMode can't double it.

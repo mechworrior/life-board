@@ -1,6 +1,8 @@
 import asyncio
+import json
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -642,3 +644,22 @@ def test_check_owned_tool_answers_for_a_series(library_session, volume, verdict)
     library_session.commit()
     args = CheckOwnedArgs(series="シャングリラフロンティア", volume=volume)
     assert asyncio.run(check_owned_tool(_ctx(library_session), args)).verdict == verdict
+
+
+# Shared with web/plugins/library/src/matching.test.ts, the matcher the phone uses offline.
+OFFLINE = Path(__file__).parent / "fixtures" / "check_owned.json"
+
+
+@pytest.mark.parametrize(
+    "group", json.loads(OFFLINE.read_text(encoding="utf-8")), ids=lambda g: g["name"]
+)
+def test_the_answers_shared_with_the_offline_matcher(group) -> None:
+    items = []
+    for fields in group["items"]:
+        row = {"status": "owned"} | fields
+        row["lookup_metadata"] = row.pop("metadata", None)
+        row["deleted_at"] = NOW if row.pop("deleted", False) else None
+        items.append(_item(row.pop("id"), **row))
+    for asked in group["asks"]:
+        result = check_owned(items, isbn=asked.get("isbn"), title=asked.get("title"))
+        assert (result.verdict, result.matches) == (asked["verdict"], asked["matches"]), asked

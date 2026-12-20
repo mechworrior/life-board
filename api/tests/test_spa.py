@@ -164,3 +164,48 @@ def test_static_dir_inside_data_dir_never_serves_the_db(
     assert response.status_code in (200, 404)
     if response.status_code == 200:  # the SPA fallback
         assert "<title>Life-Board</title>" in response.text
+
+
+# ---- what browsers may keep ----
+
+
+@pytest.fixture
+def pwa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    static = _spa_in(tmp_path / "static")
+    (static / "assets").mkdir()
+    for name in ("sw.js", "manifest.webmanifest", "assets/app-1a2b.js"):
+        (static / name).write_text("{}", encoding="utf-8")
+    serve_spa(monkeypatch, static)
+    return auth_client(main.create_app())
+
+
+def test_hashed_assets_are_kept_and_everything_else_is_checked_again(pwa: TestClient) -> None:
+    forever = "public, max-age=31536000, immutable"
+    expected = {
+        "/": "no-cache",
+        "/apps/library": "no-cache",
+        "/index.html": "no-cache",
+        "/sw.js": "no-cache",
+        "/manifest.webmanifest": "no-cache",
+        "/assets/app-1a2b.js": forever,
+        # Gone after an update: the 404 must not outlive it.
+        "/assets/old-9f9f.js": "no-cache",
+    }
+    for path, cache in expected.items():
+        response = pwa.get(path, headers=BROWSER if "." not in path else {})
+        assert response.headers.get_list("cache-control") == [cache], path
+    # A page in place of a missing asset must not be kept under the asset's name.
+    page = pwa.get("/assets/old-9f9f.js", headers=BROWSER)
+    if page.status_code == 200:
+        assert page.headers["cache-control"] == "no-cache"
+
+
+def test_worker_and_manifest_have_the_types_browsers_require(pwa: TestClient) -> None:
+    assert pwa.get("/sw.js").headers["content-type"].startswith("text/javascript")
+    manifest = pwa.get("/manifest.webmanifest")
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+
+
+def test_api_responses_are_not_given_an_asset_lifetime(pwa: TestClient) -> None:
+    for path in ("/api/plugins", "/api/assets/app-1a2b.js"):
+        assert "cache-control" not in pwa.get(path).headers, path

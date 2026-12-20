@@ -2,7 +2,15 @@
 
 from sqlmodel import SQLModel
 
-from lifeboard.core.plugin import Ctx, DateRange, EntriesPage, EntriesQuery, McpTool, Summary
+from lifeboard.core.plugin import (
+    Ctx,
+    DateRange,
+    EntriesPage,
+    EntriesQuery,
+    McpTool,
+    Summary,
+    SyncHandler,
+)
 from lifeboard.plugins.library.entries import entries as list_entries
 from lifeboard.plugins.library.matching import (
     CheckOwnedArgs,
@@ -18,7 +26,7 @@ from lifeboard.plugins.library.models import (
     LibraryItemCollection,
     LibraryLookupCache,
 )
-from lifeboard.plugins.library.routes import router
+from lifeboard.plugins.library.routes import SYNC, router
 from lifeboard.plugins.library.summary import summary as build_summary
 
 
@@ -57,6 +65,8 @@ class LibraryPlugin:
             handler=series_status_tool,
         ),
     ]
+
+    sync: list[SyncHandler] = SYNC
 
     async def summary(self, ctx: Ctx, range: DateRange) -> Summary:
         return await build_summary(ctx, range)

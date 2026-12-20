@@ -3,10 +3,12 @@ import { useState } from "react";
 import { useItems } from "./api";
 import { ItemDetail } from "./ItemDetail";
 import {
+  CopyNote,
   inputCls,
   itemTitle,
   StatusChip,
   seriesText,
+  UnsentChip,
   useDebounced,
 } from "./ui";
 
@@ -41,11 +43,12 @@ export default function MobilePage() {
         value={search}
         onChange={(e) => setSearch(e.target.value)}
       />
+      <CopyNote offline={items.data?.offline} />
       {items.isPending && <p>Loading...</p>}
       {items.isError && <p role="alert">Could not load the library.</p>}
-      {items.data && items.data.length === 0 && <p>No items found.</p>}
+      {items.data && items.data.items.length === 0 && <p>No items found.</p>}
       <ul className="divide-y">
-        {(items.data ?? []).map((item) => (
+        {(items.data?.items ?? []).map((item) => (
           <li key={item.id}>
             <button
               type="button"
@@ -58,7 +61,10 @@ export default function MobilePage() {
                   {seriesText(item)}
                 </span>
               </span>
-              <StatusChip status={item.status} />
+              <span className="flex flex-wrap justify-end gap-1">
+                <UnsentChip item={item} />
+                <StatusChip status={item.status} />
+              </span>
             </button>
           </li>
         ))}

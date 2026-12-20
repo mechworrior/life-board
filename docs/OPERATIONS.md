@@ -24,7 +24,15 @@ or, from SQL:
     VACUUM INTO '/backups/lifeboard-2026-01-01.db';
 
 To restore, stop the app, replace `lifeboard.db`, delete any old `-wal`/`-shm` next to it,
-and start the app again.
+and start the app again. Then sign out and in again on every phone and browser that has the app:
+their offline copies may hold rows the restored database does not.
+
+## The app on phones
+
+The app installs from the browser menu ("Install app" or "Add to Home screen") when opened over HTTPS with a
+certificate the phone trusts. After a deploy a phone gets the new version on its next visit; an open one
+offers "Reload". Entries made offline wait on the phone, under Sync, until it reaches the server. They exist
+only there, so clearing the browser's data or uninstalling the app loses them.
 
 ## WAL growth
 

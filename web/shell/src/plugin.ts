@@ -11,7 +11,9 @@ export interface QuickAction {
   label: string;
   icon: LucideIcon;
   Sheet: LazyComponent; // the form the action opens
-  worksOffline: boolean; // stored now; the M4 offline queue will use it
+  // Its form is useful without a connection: it saves through sendOrQueue, or answers from the
+  // plugin's offline copy. Others are disabled while offline.
+  worksOffline: boolean;
 }
 
 export interface WebPlugin {
@@ -22,5 +24,10 @@ export interface WebPlugin {
   Page: LazyComponent;
   MobilePage?: LazyComponent;
   quickActions?: QuickAction[];
+  // Every write this plugin offers can be queued. Without it, its page says offline that changes
+  // need a connection.
   offlineWrites?: boolean;
+  // Brings the plugin's offline copy up to date. The shell calls it while signed in: at startup,
+  // after sending the queue, and when the connection or the user comes back.
+  pullOffline?: () => Promise<void>;
 }

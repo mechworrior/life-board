@@ -7,7 +7,9 @@ import {
   normalizeIsbn,
   VERDICT_LABEL,
 } from "./lib";
+import { NoCopyError } from "./offline";
 import {
+  CopyNote,
   inputCls,
   itemTitle,
   primaryBtn,
@@ -24,6 +26,9 @@ export default function CheckOwnedSheet() {
   const [badIsbn, setBadIsbn] = useState(false);
   const [scanning, setScanning] = useState(false);
   const result = useCheckOwned(params);
+  const [askedAt, setAskedAt] = useState(0);
+  // The user's question is open. An answer also stays while it is asked again by itself.
+  const checking = result.isFetching && result.dataUpdatedAt < askedAt;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -44,6 +49,7 @@ export default function CheckOwnedSheet() {
       setParams(null);
       return;
     }
+    setAskedAt(Date.now());
     const next = isbn ? { isbn } : { title: value };
     // The same question has the same query key, so ask again by hand.
     if (params?.isbn === next.isbn && params?.title === next.title)
@@ -86,7 +92,7 @@ export default function CheckOwnedSheet() {
           </button>
         </div>
       </form>
-      {params && result.isFetching && <p>Checking...</p>}
+      {params && checking && <p>Checking...</p>}
       {badIsbn && <p role="alert">{BAD_CHECK_DIGIT}</p>}
       {params && result.isError && (
         <p role="alert">
@@ -94,14 +100,21 @@ export default function CheckOwnedSheet() {
             ? params.isbn
               ? BAD_CHECK_DIGIT
               : "Enter a title or ISBN to check."
-            : "Could not check your library."}
+            : `Could not check your library.${
+                result.error instanceof NoCopyError
+                  ? " You are offline, and this device has no complete copy of it yet."
+                  : ""
+              }`}
         </p>
       )}
-      {params && result.data && !result.isFetching && (
+      {params && result.data && !checking && (
         <div className="space-y-2">
           <p role="status" className="text-lg font-semibold">
-            {VERDICT_LABEL[result.data.verdict] ?? result.data.verdict}
+            {result.data.offline && result.data.verdict === "not_found"
+              ? "Not in the copy on this device"
+              : (VERDICT_LABEL[result.data.verdict] ?? result.data.verdict)}
           </p>
+          <CopyNote offline={result.data.offline} />
           {result.data.lookup_unavailable &&
             result.data.verdict === "not_found" && (
               <p className="text-sm">

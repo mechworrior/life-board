@@ -8,10 +8,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AfterValidator
-from sqlmodel import Session, col, delete, select
+from sqlmodel import Session, and_, col, delete, or_, select
 
 from lifeboard.core.db import get_session
-from lifeboard.plugins.library.db import write_transaction
+from lifeboard.core.plugin import SyncHandler
+from lifeboard.plugins.library.db import next_received_at, write_transaction
 from lifeboard.plugins.library.fts import index_item, search_item_ids
 from lifeboard.plugins.library.matching import (
     CheckOwnedResponse,
@@ -21,6 +22,7 @@ from lifeboard.plugins.library.matching import (
     series_status_for_session,
 )
 from lifeboard.plugins.library.models import (
+    LibraryChanges,
     LibraryCollection,
     LibraryCollectionIn,
     LibraryCollectionList,
@@ -143,7 +145,7 @@ def _upsert_item(
     row.attrs = body.attrs.model_dump()
     row.collection_ids = list(dict.fromkeys(body.collection_ids))
     row.isbn13 = isbn
-    row.received_at = datetime.now(UTC)
+    row.received_at = next_received_at(session)
     if body.status != "lent":
         row.lent_at = None
     elif not was_lent or row.lent_at is None:
@@ -217,6 +219,23 @@ def list_items(
     return LibraryItemList(items=[to_out(r) for r in rows])
 
 
+@router.get("/changes", response_model=LibraryChanges)
+def list_changes(
+    session: SessionDep,
+    after: UtcDatetime | None = None,
+    after_id: QueryText = "",
+    limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+) -> LibraryChanges:
+    """One page of the items written after a position: the received_at and id of the last item
+    the device has. This is how it keeps its offline copy; no position means from the start."""
+    received_at, id = col(LibraryItem.received_at), col(LibraryItem.id)
+    stmt = select(LibraryItem).order_by(received_at, id).limit(limit + 1)
+    if after is not None:
+        stmt = stmt.where(or_(received_at > after, and_(received_at == after, id > after_id)))
+    rows = list(session.exec(stmt))
+    return LibraryChanges(items=[to_out(r) for r in rows[:limit]], more=len(rows) > limit)
+
+
 @router.get("/items/{item_id}", response_model=LibraryItemOut)
 def get_item(item_id: uuid.UUID, session: SessionDep) -> LibraryItemOut:
     """One item, deleted or not."""
@@ -272,6 +291,20 @@ def _upsert_collection(
     session.flush()
     session.refresh(row)
     return _collection_out(row)
+
+
+def _sync_item(session: Session, id: uuid.UUID, body: LibraryItemIn) -> bool:
+    return put_item(id, body, session).updated_at == body.updated_at
+
+
+def _sync_collection(session: Session, id: uuid.UUID, body: LibraryCollectionIn) -> bool:
+    return put_collection(id, body, session).updated_at == body.updated_at
+
+
+SYNC = [
+    SyncHandler("items", LibraryItemIn, _sync_item),
+    SyncHandler("collections", LibraryCollectionIn, _sync_collection),
+]
 
 
 async def _cache_lookup(session: Session, client: NdlClient, isbn13: str) -> bool:

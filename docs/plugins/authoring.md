@@ -87,9 +87,20 @@ To let the agent read the records themselves, add `entries()` to the plugin clas
 - **Quick actions** open a lazy `Sheet` from the phone's home screen, or from an attention item. The shell draws the frame and the title and refetches the summaries after a save; you draw the form.
 - **The phone tab bar** is fixed at the bottom at `z-40`, and the layout pads normal pages for it. A full-screen overlay needs `z-50` and bottom padding with `env(safe-area-inset-bottom)`, or the bar covers its buttons. See the `fixed inset-0` block in `MobilePage.tsx`.
 - **Data** goes through `@lifeboard/api-client` and TanStack Query, with query keys that start with the plugin id (`api.ts`). To use TanStack Query, add it to `package.json` at Library's version and run `pnpm install` in `web/`.
-- Give a save a timeout and `networkMode: "always"`, so it fails at once when offline instead of hanging (`useSaveItem`).
+- Give a save a timeout and `networkMode: "always"`, so it fails at once when offline instead of hanging (`useEditItem`), or queue it (next section).
 
 Run `make api-client` after every change to a route or model. Add short type names to `web/api-client/src/index.ts` if you use them often.
+
+### Offline (optional)
+
+See [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md). Writes that follow section 3 can be queued with little work:
+
+1. Server: declare a `SyncHandler` per kind of row (`SYNC` in `routes.py`). Its `apply` calls the function the `PUT` route calls.
+2. Web: save through `sendOrQueue` (`useSaveItem` in `api.ts`) and tell the user which it was: saved, or saved on this device.
+3. Show waiting rows in your lists (`withUnsent` in `offline.ts`). Edit a waiting row with `editQueued`, never with a new time of your own (ADR 0017 says why); for other rows say that a change needs a connection.
+4. Set `worksOffline` on the quick actions this covers, and `offlineWrites: true` when it covers every write.
+
+To answer questions offline, keep a copy: a route that pages through changes by `received_at`, tombstones included (`list_changes`), and a `pullOffline` that stores them (`pullItems`). An answer from the copy says so and how old it is, and never claims more than the copy knows.
 
 ## 8. Tests
 
@@ -104,6 +115,8 @@ Run `make api-client` after every change to a route or model. Add short type nam
 | Tools, including bad input | `api/tests/library/test_library_matching.py` |
 | Tools and entries as an agent calls them | `api/tests/library/test_library_mcp.py` |
 | Pages and sheets with a fake API | `web/plugins/library/src/library.test.tsx` |
+| Queued writes: repeat, mixed results, refusals | `api/tests/library/test_library_sync.py` |
+| Queue and offline copy in the browser | `web/plugins/library/src/offline.test.tsx` |
 | The main flow on phone and desktop | `web/e2e/tests/library.spec.ts` |
 
 The scaffold has no web tests. To add them, copy `vitest.config.ts`, the `test` script and the test dependencies from Library, and set `types` and `include` in `tsconfig.json` as Library does (`types` names the vitest and jest-dom globals, `include` adds `vitest.config.ts`), then run `pnpm install` in `web/`. `api/tests/test_no_5xx.py` fuzzes your routes without any work from you.
@@ -119,6 +132,6 @@ On top of the [definition of done](../WORKFLOW.md) for every PR:
 - [ ] `summary()` reads only its own tables, and its attention ids are stable.
 - [ ] Outside calls have timeouts, fail softly and are tested from recorded fixtures.
 - [ ] Tools are typed, read-only and have descriptions an agent can act on.
-- [ ] The page works on a phone: nothing under the tab bar, and a clear message when offline.
+- [ ] The page works on a phone: nothing under the tab bar, and offline it works or says what needs a connection.
 - [ ] `make api-client` run; `web/api-client` and `web/pnpm-lock.yaml` committed.
 - [ ] `make check` passes on the committed tree.

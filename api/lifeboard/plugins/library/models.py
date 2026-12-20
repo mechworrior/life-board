@@ -195,6 +195,13 @@ class LibraryItemList(BaseModel):
     items: list[LibraryItemOut]
 
 
+class LibraryChanges(BaseModel):
+    """Items in the order the server stored them, deleted ones included."""
+
+    items: list[LibraryItemOut]
+    more: bool  # ask again after the last one
+
+
 class LibraryCollectionIn(BaseModel):
     """Body of PUT /collections/{id}."""
 

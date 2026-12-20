@@ -11,7 +11,7 @@ import {
   STATUSES,
   type Status,
 } from "./lib";
-import { inputCls, primaryBtn, secondaryBtn } from "./ui";
+import { CopyNote, inputCls, primaryBtn, secondaryBtn } from "./ui";
 
 const BarcodeScanner = lazy(() => import("./BarcodeScanner"));
 
@@ -47,12 +47,15 @@ export default function AddItemSheet() {
   const [form, setForm] = useState(EMPTY);
   const [status, setStatus] = useState<Status>("owned");
   const [error, setError] = useState("");
-  const [savedTitle, setSavedTitle] = useState("");
+  const [saved, setSaved] = useState({ title: "", queued: false });
   const lookup = useLookup(isbn);
   const owned = useCheckOwned(isbn ? { isbn } : null);
   const save = useSaveItem();
 
-  const checking = isbn !== null && (lookup.isPending || owned.isPending);
+  // Only the first answer: a refetch after an error must not take the form away.
+  const checking =
+    isbn !== null &&
+    [lookup, owned].some((q) => q.isPending && !q.isFetchedAfterMount);
   const rejected = isInvalidInput(lookup.error) || isInvalidInput(owned.error);
   const lookupStatus = lookup.isError ? "unavailable" : lookup.data?.status;
   const hints = lookup.data?.fields;
@@ -124,11 +127,12 @@ export default function AddItemSheet() {
       created_at: now,
       updated_at: now,
     };
+    const title = body.title ?? hints?.title ?? "";
     save.mutate(
-      { id, body },
+      { id, body, label: title },
       {
-        onSuccess: () => {
-          setSavedTitle(body.title ?? hints?.title ?? "");
+        onSuccess: (result) => {
+          setSaved({ title, queued: "queued" in result });
           setPhase("saved");
         },
       },
@@ -139,8 +143,14 @@ export default function AddItemSheet() {
     return (
       <div className="space-y-3">
         <p role="status" className="text-base">
-          Saved: {savedTitle}
+          {saved.queued ? "Saved on this device" : "Saved"}: {saved.title}
         </p>
+        {saved.queued && (
+          <p className="text-sm">
+            The server can't be reached. It will be sent when there is a
+            connection.
+          </p>
+        )}
         <button type="button" className={primaryBtn} onClick={reset}>
           Add another
         </button>
@@ -235,6 +245,7 @@ export default function AddItemSheet() {
           {DUPLICATE_TEXT[verdict]}
         </p>
       )}
+      <CopyNote offline={owned.data?.offline} />
       {rejected && (
         <p role="alert" className="text-sm text-red-700">
           {BAD_CHECK_DIGIT}

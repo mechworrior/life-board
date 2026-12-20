@@ -12,7 +12,7 @@ import httpx
 from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
-from lifeboard.plugins.library.db import write_transaction
+from lifeboard.plugins.library.db import next_received_at, write_transaction
 from lifeboard.plugins.library.fts import index_item
 from lifeboard.plugins.library.models import (
     BookAttrs,
@@ -263,6 +263,7 @@ async def _retry_one(session: Session, client: NdlClient, item_id: str, isbn13: 
         item.metadata_source = "ndl"
         item.metadata_fetched_at = datetime.now(UTC)
         item.metadata_pending = False
+        item.received_at = next_received_at(session)  # devices with an offline copy want this
         session.add(item)
         index_item(session, item)
     return True

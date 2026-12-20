@@ -98,6 +98,19 @@ plugin class lets the agent page through your records with `get_entries`.
 - Skip deleted rows. `data` is any finite JSON: short names, plain values.
 - It runs under the rules for tools above, `ToolInputError` included.
 
+## Queued writes
+
+Optional (ADR 0017): `sync = [SyncHandler(kind="items", input_model=..., apply=...)]` on the plugin class.
+`POST /api/sync` hands it the writes a device queued while offline.
+
+- `apply(session, id, body)` is a plain `def` that does what the `PUT` route does, under the same write lock, and
+  commits. Return true when the row is now as sent (a repeat included), false when a newer one was kept.
+- Refuse a write by raising `SyncRefused("...")`, whose message is shown to the user, or an `HTTPException` with a 4xx
+  status. Anything else counts as a fault on our side: it is logged and the device tries again later.
+- Each write gets its own session, so one failure changes nothing for the others.
+
+Startup refuses a bad or repeated `kind`, a model that is not a pydantic model, or an `async def` handler.
+
 Design note: `/api/summaries` gathers every plugin into one response, so one slow plugin
 delays every tile by up to the deadline (5s). If that hurts, the options are a summary
 endpoint per plugin, or streaming each result as it arrives.

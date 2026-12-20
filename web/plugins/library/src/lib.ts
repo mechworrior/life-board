@@ -43,7 +43,7 @@ function names(list: unknown): string[] {
     .filter((n): n is string => typeof n === "string" && n.trim() !== "");
 }
 
-function metaText(item: LibraryItemOut, field: string): string {
+export function metaText(item: LibraryItemOut, field: string): string {
   const v = item.metadata?.[field];
   return typeof v === "string" || typeof v === "number" ? String(v) : "";
 }
@@ -133,6 +133,18 @@ export function nextUpdatedAt(previous: string): string {
 
 export const sameInstant = (a: string, b: string) =>
   Date.parse(a) === Date.parse(b);
+
+// How long ago, in the largest whole unit: "3 hours ago".
+export function timeAgo(iso: string): string {
+  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
+  const [n, unit] =
+    minutes < 60
+      ? [minutes, "minute"]
+      : minutes < 24 * 60
+        ? [Math.floor(minutes / 60), "hour"]
+        : [Math.floor(minutes / (24 * 60)), "day"];
+  return n < 1 ? "just now" : `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+}
 
 export const orNull = (s: string): string | null =>
   s.trim() === "" ? null : s.trim();

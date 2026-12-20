@@ -1,4 +1,7 @@
 import "@testing-library/jest-dom/vitest";
+import { beforeEach } from "vitest";
+
+beforeEach(() => localStorage.clear()); // what the app remembers between visits
 
 // jsdom lacks scrollTo; the router calls it.
 window.scrollTo = () => {};

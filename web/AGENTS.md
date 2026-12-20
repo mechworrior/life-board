@@ -20,7 +20,9 @@ lucide-react, Vitest, Biome, pnpm 12 workspace. Root rules: `../AGENTS.md`.
 - Shared code lives in `web/shell`. A new plugin: `make new-plugin`, then `docs/plugins/authoring.md`; rules in `plugins/README.md`.
 <!-- failure: a folder named notes-app with package @lifeboard/plugin-notes fails with TS2307 -->
 - A `QuickAction` opens its lazy `Sheet`: from the quick actions row on phone, and from an attention item with
-  `action == "quick"` (matched via `quick_action`) on desktop. `worksOffline` is stored for the M4 offline queue.
+  `action == "quick"` (matched via `quick_action`) on desktop. Without `worksOffline` it is disabled while offline.
+- Offline (ADR 0017, 0018): a save goes through `sendOrQueue`, an offline copy through `pullOffline`; both live in
+  `api-client/src/offline.ts`. The service worker `shell/sw.js` exists only in a build; Playwright blocks it except in `offline.spec.ts`.
 
 ## API client
 

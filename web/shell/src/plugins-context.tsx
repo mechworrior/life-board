@@ -1,3 +1,4 @@
+import type { PluginInfo } from "@lifeboard/api-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
@@ -9,6 +10,7 @@ import {
 import { useSignedIn } from "@/auth/session";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { api } from "@/lib/api";
+import { remember, remembered } from "./offline/remembered";
 import type { WebPlugin } from "./plugin";
 import { plugins as registry } from "./registry";
 import { retryUnlessCached, STALE_POLL_MS } from "./summaries";
@@ -52,9 +54,13 @@ export function PluginsProvider({
     queryKey: ["plugins"],
     // Anonymous requests only 401; wait for the session.
     enabled: signedIn,
+    // Last known, until the server answers; opening offline it is all there is.
+    initialData: () => remembered<PluginInfo[]>("plugins"),
+    initialDataUpdatedAt: 0,
     queryFn: async ({ signal }) => {
       const { data, error } = await api.GET("/api/plugins", { signal });
       if (error || !data) throw new Error("failed to load plugins");
+      remember("plugins", data);
       return data;
     },
     retry: retryUnlessCached(client, ["plugins"]),

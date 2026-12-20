@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useQueue } from "@/offline/hooks";
 
 // Only same-origin targets; control chars and whitespace are stripped by URL
 // parsing, so "/\t/host" would otherwise become "//host". Dot segments can
@@ -34,6 +35,7 @@ export function Login({ redirect }: { redirect: string }) {
   const supported = usePasskey().isSupported();
   const login = useLogin();
   const register = useRegister();
+  const unsent = useQueue().length;
   const error = login.error ?? register.error;
   const unsupported = "This browser doesn't support passkeys.";
   const done = () => router.history.push(safeRedirect(redirect));
@@ -69,6 +71,12 @@ export function Login({ redirect }: { redirect: string }) {
           <CardTitle>Sign in to Life-Board</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          {unsent > 0 && (
+            <p className="text-sm">
+              {unsent} unsent {unsent === 1 ? "change is" : "changes are"} kept
+              on this device. Sign in to send {unsent === 1 ? "it" : "them"}.
+            </p>
+          )}
           <Button
             disabled={!supported || busy}
             onClick={() =>

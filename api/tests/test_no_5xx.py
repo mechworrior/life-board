@@ -28,6 +28,7 @@ from fastapi.testclient import TestClient
 
 from lifeboard.core import registry
 from lifeboard.core.auth import CSRF_HEADER, SESSION_COOKIE
+from lifeboard.core.sync import sync_handlers
 from lifeboard.main import create_app
 from tests.clients import BASE_URL, anon_client, session_cookie
 from tests.fakes import raw_routes_plugin
@@ -354,3 +355,27 @@ def test_no_hostile_field_or_query_gets_a_5xx() -> None:
     for route in ("PUT /api/library/items/{id}", "PUT /api/library/collections/{id}"):
         assert (route, "valid") in accepted
     assert ("PUT /api/library/items/{id}", ".creators[].name:nul_inside") in accepted
+
+
+def test_no_hostile_field_fails_a_synced_write() -> None:
+    """The same walk over each body POST /api/sync passes on: its "failed" is a hidden 500."""
+    command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "head")
+    app = create_app()
+    schemas = _Schema(app.openapi())
+    outcomes: dict[str, set[str]] = {}
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.cookies.set(SESSION_COOKIE, session_cookie())
+        for plugin in registry.PLUGINS:
+            for handler in sync_handlers(plugin):
+                ref = {"$ref": f"#/components/schemas/{handler.input_model.__name__}"}
+                for name, value in [("valid", schemas.sample(ref)), *schemas.hostile(ref)]:
+                    operation = {"plugin": plugin.id, "kind": handler.kind, "id": str(uuid.uuid4())}
+                    body = _to_json({"operations": [operation | {"body": value}]})
+                    headers = {CSRF_HEADER: "1", "Content-Type": JSON}
+                    response = client.post("/api/sync", content=body, headers=headers)
+                    if response.status_code == 422:  # refused by JsonBodyMiddleware
+                        continue
+                    status = response.json()["results"][0]["status"]
+                    outcomes.setdefault(status, set()).add(f"{plugin.id}/{handler.kind}:{name}")
+    assert "failed" not in outcomes, outcomes["failed"]
+    assert {"library/items:valid", "library/collections:valid"} <= outcomes["applied"]

@@ -140,6 +140,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Changes
+         * @description One page of the items written after a position: the received_at and id of the last item
+         *     the device has. This is how it keeps its offline copy; no position means from the start.
+         */
+        get: operations["list_changes_api_library_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/check-owned": {
         parameters: {
             query?: never;
@@ -312,6 +333,26 @@ export interface paths {
         get: operations["summaries_api_summaries_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync
+         * @description Apply queued writes in order. Each one stands alone, and all are safe to send twice.
+         */
+        post: operations["sync_api_sync_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -497,6 +538,16 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /**
+         * LibraryChanges
+         * @description Items in the order the server stored them, deleted ones included.
+         */
+        LibraryChanges: {
+            /** Items */
+            items: components["schemas"]["LibraryItemOut"][];
+            /** More */
+            more: boolean;
         };
         /**
          * LibraryCollectionIn
@@ -917,6 +968,44 @@ export interface components {
             status: "ok";
             summary: components["schemas"]["Summary"];
         };
+        /**
+         * SyncOperation
+         * @description One queued write. Only the shape is checked here: a bad value refuses its own item.
+         */
+        SyncOperation: {
+            /** Body */
+            body: unknown;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Plugin */
+            plugin: string;
+        };
+        /** SyncRequest */
+        SyncRequest: {
+            /** Operations */
+            operations: components["schemas"]["SyncOperation"][];
+        };
+        /** SyncResponse */
+        SyncResponse: {
+            /** Results */
+            results: components["schemas"]["SyncResult"][];
+        };
+        /**
+         * SyncResult
+         * @description applied: stored, now or by an earlier send. kept: the server has a newer version of the row.
+         *     refused: it can never be applied as it is. failed: a server error, send it again.
+         */
+        SyncResult: {
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "applied" | "kept" | "refused" | "failed";
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -1132,6 +1221,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    list_changes_api_library_changes_get: {
+        parameters: {
+            query?: {
+                after?: string | null;
+                after_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChanges"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1427,6 +1549,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Summaries"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_api_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncResponse"];
                 };
             };
             /** @description Validation Error */

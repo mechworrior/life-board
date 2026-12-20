@@ -1,9 +1,15 @@
 import { Link, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { navItems } from "@/components/nav";
-import { OfflineNotice } from "@/components/offline-notice";
+import {
+  OfflineBanner,
+  OfflineNotice,
+  UpdateNotice,
+} from "@/components/offline-notice";
+import { Badge } from "@/components/ui/badge";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { cn } from "@/lib/utils";
+import { useQueue } from "@/offline/hooks";
 import { usePlugins, useVisiblePlugins } from "@/plugins-context";
 
 const linkBase =
@@ -15,13 +21,39 @@ function StaleApps() {
   return isStale ? <OfflineNotice what="apps" onRetry={refetch} /> : null;
 }
 
+// The Sync link's name and badge while something has not been sent.
+function useUnsent() {
+  const { length } = useQueue();
+  return (to: string) =>
+    to === "/sync" && length > 0
+      ? { count: length, name: `Sync, ${length} unsent` }
+      : {};
+}
+
+function UnsentBadge({
+  count,
+  className,
+}: {
+  count?: number;
+  className: string;
+}) {
+  return count ? (
+    <Badge className={className} aria-hidden="true">
+      {count}
+    </Badge>
+  ) : null;
+}
+
 function PhoneLayout({ children }: { children: ReactNode }) {
+  const unsent = useUnsent();
   return (
     <div className="min-h-screen">
       <header className="border-b px-4 py-3">
         <h1 className="text-lg font-semibold">Life-Board</h1>
       </header>
       <main className="space-y-4 p-4 pb-28">
+        <UpdateNotice />
+        <OfflineBanner />
         <StaleApps />
         {children}
       </main>
@@ -34,11 +66,16 @@ function PhoneLayout({ children }: { children: ReactNode }) {
             key={to}
             to={to}
             activeOptions={{ exact }}
-            className="flex flex-col items-center gap-1 py-2 text-xs font-medium text-foreground/60"
+            aria-label={unsent(to).name}
+            className="relative flex flex-col items-center gap-1 py-2 text-xs font-medium text-foreground/60"
             activeProps={{ className: "text-foreground" }}
           >
             <Icon className="size-5" />
             {label}
+            <UnsentBadge
+              count={unsent(to).count}
+              className="absolute top-1 left-1/2 ml-2"
+            />
           </Link>
         ))}
       </nav>
@@ -47,6 +84,7 @@ function PhoneLayout({ children }: { children: ReactNode }) {
 }
 
 function DesktopLayout({ children }: { children: ReactNode }) {
+  const unsent = useUnsent();
   const { plugins } = useVisiblePlugins();
   const { id } = useParams({ strict: false });
   const inSidebar = plugins.some((p) => p.web.id === id);
@@ -64,11 +102,13 @@ function DesktopLayout({ children }: { children: ReactNode }) {
               activeOptions={{
                 exact: exact || (to === "/apps" && inSidebar),
               }}
+              aria-label={unsent(to).name}
               className={linkBase}
               activeProps={{ className: cn(linkBase, linkActive) }}
             >
               <Icon className="size-4" />
               {label}
+              <UnsentBadge count={unsent(to).count} className="ml-auto" />
             </Link>
           ))}
         </nav>
@@ -93,6 +133,8 @@ function DesktopLayout({ children }: { children: ReactNode }) {
         )}
       </aside>
       <main className="min-w-0 flex-1 space-y-4 p-8">
+        <UpdateNotice />
+        <OfflineBanner />
         <StaleApps />
         {children}
       </main>

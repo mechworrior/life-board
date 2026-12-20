@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
+import { useOffline } from "@/offline/hooks";
 import { type ResolvedPlugin, useVisiblePlugins } from "@/plugins-context";
 import { isWaiting, useSummaries } from "@/summaries";
 
@@ -76,6 +77,7 @@ function TileBody({ plugin }: { plugin: ResolvedPlugin }) {
 function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   const sheet = useQuickActionSheet(plugins);
   const { isStale, retry } = useSummaries();
+  const offline = useOffline();
   const actions = plugins.flatMap((p) =>
     (p.web.quickActions ?? []).map((a) => ({
       pluginId: p.web.id,
@@ -98,6 +100,7 @@ function PhoneHome({ plugins }: { plugins: ResolvedPlugin[] }) {
               key={`${pluginId}/${action.id}`}
               variant="outline"
               aria-label={`${pluginName}: ${action.label}`}
+              disabled={offline && !action.worksOffline}
               onClick={() => sheet.open({ pluginId, actionId: action.id })}
             >
               <action.icon />
@@ -179,6 +182,7 @@ function LauncherEntry({ plugin }: { plugin: ResolvedPlugin }) {
 function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
   const sheet = useQuickActionSheet(plugins);
   const { data, isPending, isError, isStale, retry } = useSummaries();
+  const offline = useOffline();
   const items = useMemo(
     () =>
       plugins.flatMap((p) => {
@@ -189,9 +193,9 @@ function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
           item,
           // A quick item whose action this plugin lacks falls back to an open link.
           quick:
-            item.action === "quick" &&
-            p.web.quickActions?.some((a) => a.id === item.quick_action) ===
-              true,
+            item.action === "quick"
+              ? p.web.quickActions?.find((a) => a.id === item.quick_action)
+              : undefined,
         }));
       }),
     [plugins, data],
@@ -257,6 +261,7 @@ function DesktopHome({ plugins }: { plugins: ResolvedPlugin[] }) {
                     <button
                       type="button"
                       className={cls}
+                      disabled={offline && !quick.worksOffline}
                       onClick={() =>
                         sheet.open({
                           pluginId: plugin.web.id,
