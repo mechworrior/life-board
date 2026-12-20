@@ -31,8 +31,8 @@ MAX_ID, MAX_NAME = 20, 40  # longer ones push strings past the 100 column limit
 JS_WORDS = """
 arguments async await break case catch class const constructor continue debugger default
 delete do else enum escape eval export extends false finally for function if implements import
-in instanceof interface let new null package private protected public return static super switch this throw true try typeof
-undefined unescape var void while with yield
+in instanceof interface let new null package private protected public return static
+super switch this throw true try typeof undefined unescape var void while with yield
 """
 # The roadmap plans an Email plugin, and lifeboard.plugins.email does not hide the stdlib module.
 STDLIB_OK = {"email"}
