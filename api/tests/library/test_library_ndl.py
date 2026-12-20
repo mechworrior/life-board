@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 from sqlmodel import select
 
 from lifeboard.core.settings import get_settings
@@ -146,6 +147,96 @@ def test_lookup_network_error_is_unavailable_and_not_cached(
     assert library_session.exec(select(LibraryLookupCache)).all() == []
 
 
+def _answer(total: str | None, items: str = "") -> str:
+    count = "" if total is None else f"<o:totalResults>{total}</o:totalResults>"
+    return (
+        '<rss xmlns:o="http://a9.com/-/spec/opensearchrss/1.0/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" '
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+        f"<channel>{count}{items}</channel></rss>"
+    )
+
+
+OTHER_BOOK = (
+    "<item><dc:title>Other</dc:title>"
+    f'<dc:identifier xsi:type="dcndl:ISBN">{SHANGRILA}</dc:identifier></item>'
+)
+
+
+def _raise(error: type[httpx.TransportError]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error("down", request=request)
+
+    return handler
+
+
+UNCLEAR = {
+    "connection": _raise(httpx.ConnectError),
+    "timeout": _raise(httpx.ReadTimeout),
+    "404": lambda _: httpx.Response(404),
+    "500 with an empty result": lambda _: httpx.Response(500, text=_answer("0")),
+    "empty": lambda _: httpx.Response(200, text=""),
+    "not xml": lambda _: httpx.Response(200, text="<rss"),
+    "a page": lambda _: httpx.Response(200, text="<html><body>Maintenance</body></html>"),
+    "no channel": lambda _: httpx.Response(200, text="<rss/>"),
+    "no count": lambda _: httpx.Response(200, text=_answer(None)),
+    "blank count": lambda _: httpx.Response(200, text=_answer("")),
+    "odd count": lambda _: httpx.Response(200, text=_answer("-1")),
+    "results left out": lambda _: httpx.Response(200, text=_answer("2", OTHER_BOOK)),
+}
+
+
+@pytest.mark.parametrize("handler", UNCLEAR.values(), ids=UNCLEAR)
+def test_an_unclear_answer_is_not_a_not_found(library_session, make_ndl_client, handler) -> None:
+    library_session.add(_item("a", NONE))
+    library_session.commit()
+    client = make_ndl_client(handler)
+    assert asyncio.run(lookup(library_session, client, NONE)).status == "unavailable"
+    assert library_session.exec(select(LibraryLookupCache)).all() == []
+    assert asyncio.run(retry_pending(library_session, client)) == 0
+    a = library_session.get(LibraryItem, "a", populate_existing=True)
+    assert (a.metadata_pending, a.metadata_source, a.metadata_fetched_at) == (True, None, None)
+
+
+@pytest.mark.parametrize("answer", [_answer("0"), _answer(" 1 ", OTHER_BOOK)])
+def test_a_clear_not_found_settles_a_pending_item(
+    library_session, make_ndl_client, ndl_calls, answer
+) -> None:
+    library_session.add(_item("a", NONE))
+    library_session.commit()
+    before = library_session.get(LibraryItem, "a").received_at
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        ndl_calls.append(request.url.params["isbn"])
+        return httpx.Response(200, text=answer)
+
+    for _ in range(2):  # the second run has nothing left to ask
+        assert asyncio.run(retry_pending(library_session, make_ndl_client(handler))) == 0
+    assert ndl_calls == [NONE]
+    a = library_session.get(LibraryItem, "a", populate_existing=True)
+    assert (a.metadata_pending, a.metadata_source, a.lookup_metadata) == (False, "ndl", None)
+    assert a.metadata_fetched_at is not None
+    assert a.received_at > before  # devices with an offline copy hear of it
+    assert (a.title, a.updated_at) == ("My Title", datetime(2026, 1, 1, tzinfo=UTC))
+
+
+def test_a_not_found_for_the_old_isbn_does_not_settle_the_new_one(
+    library_session, make_ndl_client, ndl_xml
+) -> None:
+    item_id = str(uuid.uuid4())
+    library_session.add(_item(item_id, NONE))
+    library_session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        _put_via_other_session(item_id, SHANGRILA, 5)
+        return httpx.Response(200, text=ndl_xml(NONE))
+
+    assert asyncio.run(retry_pending(library_session, make_ndl_client(handler))) == 0
+    row = library_session.get(LibraryItem, item_id, populate_existing=True)
+    assert (row.isbn13, row.metadata_pending, row.metadata_source) == (SHANGRILA, True, None)
+    assert asyncio.run(retry_pending(library_session, make_ndl_client())) == 1
+
+
 def _item(item_id: str, isbn: str | None, **kw) -> LibraryItem:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     return LibraryItem(
@@ -180,10 +271,8 @@ def test_retry_pending_fills_metadata_only(library_session, make_ndl_client) -> 
     assert a.lookup_metadata["title"] == "シャングリラフロンティア"
     assert a.title == "My Title"
     assert a.updated_at == datetime(2026, 1, 1, tzinfo=UTC)
-    for item_id in ("b", "d"):
-        other = library_session.get(LibraryItem, item_id)
-        assert other is not None
-        assert other.metadata_pending is True
+    pending = {i.id: i.metadata_pending for i in library_session.exec(select(LibraryItem))}
+    assert pending == {"a": False, "b": False, "c": False, "d": True}  # NDL has no b; d is deleted
 
 
 def _put_via_other_session(

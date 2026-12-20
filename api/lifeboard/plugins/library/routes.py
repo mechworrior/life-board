@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -53,6 +53,8 @@ logger = logging.getLogger(__name__)
 
 # How long check-owned (asked in a bookshop) waits for NDL before answering without it.
 CHECK_OWNED_LOOKUP_S = 4.0
+# How long a "not found" counts for a book saved later. NDL gets new books all the time.
+NOT_FOUND_FRESH = timedelta(days=1)
 
 
 def _no_nul(value: str) -> str:
@@ -90,6 +92,13 @@ def _fill_lookup(session: Session, row: LibraryItem) -> None:
     if cached is not None and record is not None:
         row.lookup_metadata = record.metadata
         row.metadata_source = "ndl"
+        row.metadata_fetched_at = cached.fetched_at
+    elif (
+        cached is not None
+        and cached.status == "not_found"
+        and datetime.now(UTC) - cached.fetched_at < NOT_FOUND_FRESH
+    ):
+        row.metadata_source = "ndl"  # without metadata: see lookup_missed()
         row.metadata_fetched_at = cached.fetched_at
     else:
         row.metadata_pending = True

@@ -232,6 +232,11 @@ def to_out(item: LibraryItem) -> LibraryItemOut:
     return LibraryItemOut.model_validate(data)
 
 
+def lookup_missed(item: LibraryItem) -> bool:
+    """Whether NDL clearly answered that it does not have this ISBN."""
+    return item.metadata_source == "ndl" and item.lookup_metadata is None
+
+
 def effective(item: LibraryItem, field: str) -> Any:
     """My value for a field, else the looked-up metadata value."""
     return getattr(item, field) or (item.lookup_metadata or {}).get(field)

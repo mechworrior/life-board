@@ -96,7 +96,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Goal:** the first real daily-use app.
 - **In:**
   - Tables, including the FTS5 trigram search table.
-  - NDL Search ISBN lookup and the daily retry for books still missing details.
+  - NDL Search ISBN lookup and the daily retry for books still missing details. When NDL clearly does not have the book, the retries stop and the app says "Not found, fill in by hand" (Tony, 21 Dec 2026).
   - Text normalization; `check_owned` and `series_status`. A title without a volume is owned only when it is the exact title; similar titles, and a series of which some volumes are owned, are "maybe" (Tony, 21 Dec 2026).
   - Upsert `PUT`.
   - The desktop page (search, filters, table or cover grid) and the `MobilePage`.

@@ -33,6 +33,7 @@ _NS = {
     "dc": "http://purl.org/dc/elements/1.1/",
     "dcndl": "http://ndl.go.jp/dcndl/terms/",
     "dcterms": "http://purl.org/dc/terms/",
+    "openSearch": "http://a9.com/-/spec/opensearchrss/1.0/",
 }
 _XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 _ROLES = {
@@ -196,6 +197,17 @@ def parse_opensearch(xml: str, isbn13: str) -> ParsedRecord | None:
     return _record(preferred if preferred is not None else matches[0])
 
 
+def _says_not_found(xml: str) -> bool:
+    """Whether an answer without our ISBN is a search result that shows everything it found.
+    Anything else, such as a maintenance page, says nothing about the book."""
+    root = ET.fromstring(xml)
+    total = (root.findtext("channel/openSearch:totalResults", "", _NS) or "").strip()
+    shown = len(root.findall("channel/item"))
+    return (
+        root.tag == "rss" and re.fullmatch(r"[0-9]{1,9}", total) is not None and shown >= int(total)
+    )
+
+
 def _result(isbn13: str, record: ParsedRecord) -> LookupResult:
     return LookupResult(
         isbn13=isbn13, status="found", fields=record.fields, metadata=record.metadata
@@ -203,7 +215,10 @@ def _result(isbn13: str, record: ParsedRecord) -> LookupResult:
 
 
 async def lookup(session: Session, client: NdlClient, isbn13: str) -> LookupResult:
-    """Look up an ISBN-13, using the cache for found records and never raising on network errors."""
+    """Look up an ISBN-13, using the cache for found records and never raising on network errors.
+
+    "not_found" is NDL's clear answer; "unavailable" is everything that is worth another try.
+    """
     cached = session.get(LibraryLookupCache, isbn13)
     if cached is not None and cached.status == "found":
         record = parse_opensearch(cached.raw, isbn13)
@@ -214,6 +229,9 @@ async def lookup(session: Session, client: NdlClient, isbn13: str) -> LookupResu
         raw = await client.fetch_isbn(isbn13)
         record = parse_opensearch(raw, isbn13)
     except (httpx.HTTPError, ET.ParseError):
+        return LookupResult(isbn13=isbn13, status="unavailable")
+    if record is None and not _says_not_found(raw):
+        logger.warning("NDL gave an answer that is no search result")
         return LookupResult(isbn13=isbn13, status="unavailable")
     status = "found" if record else "not_found"
     with write_transaction(session):
@@ -228,7 +246,8 @@ async def lookup(session: Session, client: NdlClient, isbn13: str) -> LookupResu
 
 
 async def retry_pending(session: Session, client: NdlClient) -> int:
-    """Fill metadata for live items whose lookup is pending; returns how many resolved."""
+    """Look up live items whose lookup is pending; returns how many were found. One that NDL
+    clearly does not have is no longer pending either."""
     stmt = select(LibraryItem.id, LibraryItem.isbn13).where(
         col(LibraryItem.metadata_pending).is_(True),
         col(LibraryItem.deleted_at).is_(None),
@@ -248,7 +267,7 @@ async def retry_pending(session: Session, client: NdlClient) -> int:
 
 async def _retry_one(session: Session, client: NdlClient, item_id: str, isbn13: str) -> bool:
     result = await lookup(session, client, isbn13)
-    if result.status != "found":
+    if result.status == "unavailable":
         return False
     with write_transaction(session):
         # Re-read under the lock: the item may have changed while we fetched.
@@ -260,11 +279,11 @@ async def _retry_one(session: Session, client: NdlClient, item_id: str, isbn13: 
             or item.deleted_at is not None
         ):
             return False
-        item.lookup_metadata = result.metadata
+        item.lookup_metadata = result.metadata  # None: not found, see lookup_missed()
         item.metadata_source = "ndl"
         item.metadata_fetched_at = datetime.now(UTC)
         item.metadata_pending = False
         item.received_at = next_received_at(session)  # devices with an offline copy want this
         session.add(item)
         index_item(session, item)
-    return True
+    return result.status == "found"

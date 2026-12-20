@@ -139,8 +139,34 @@ it("detail notes pending metadata", async () => {
   renderWithQuery(<Page />);
   fireEvent.click(await screen.findByText("X"));
   expect(
-    await screen.findByText(/details pending \(NDL has no record yet\)/i),
+    await screen.findByText("Details pending (NDL has not answered yet)"),
   ).toBeInTheDocument();
+  expect(screen.queryByText(/fill in by hand/)).toBeNull();
+});
+
+const MISSED = { isbn13: "9784999999903", metadata_pending: false };
+
+it("detail says when NDL does not have the book", async () => {
+  mockApi(
+    listHandler([makeItem({ title: "X", ...MISSED, metadata_source: "ndl" })]),
+  );
+  renderWithQuery(<Page />);
+  fireEvent.click(await screen.findByText("X"));
+  expect(
+    await screen.findByText(/^Not found, fill in by hand/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Details pending/)).toBeNull();
+});
+
+it.each([
+  ["not looked up yet", {}],
+  ["found", { metadata_source: "ndl", metadata: { title: "X" } }],
+])("detail does not say so for a book that is %s", async (_, fields) => {
+  mockApi(listHandler([makeItem({ title: "X", ...MISSED, ...fields })]));
+  renderWithQuery(<Page />);
+  fireEvent.click(await screen.findByText("X"));
+  await screen.findByRole("dialog", { name: "Item details" });
+  expect(screen.queryByText(/fill in by hand/)).toBeNull();
 });
 
 it("detail save PUTs my fields with updated_at and no metadata", async () => {
@@ -258,7 +284,9 @@ it("AddItemSheet allows manual entry when NDL has no record", async () => {
   );
   renderWithQuery(<AddItemSheet />);
   await enterIsbn();
-  expect(await screen.findByText(/no record of this ISBN/)).toBeInTheDocument();
+  expect(
+    await screen.findByText(/^Not found, fill in by hand/),
+  ).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Title"), {
     target: { value: "Typed" },
   });

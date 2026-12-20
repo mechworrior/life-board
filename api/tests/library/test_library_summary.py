@@ -104,6 +104,31 @@ def test_attention_pending_and_lent(library_session) -> None:
     assert lent.due == END - timedelta(days=1)
 
 
+def test_a_book_ndl_does_not_have_is_to_be_filled_in_by_hand(library_session) -> None:
+    def add(id: str, edited_after: bool = False, **kw) -> None:
+        item = _item(id, END - timedelta(days=9), isbn13="9784999999903", **kw)
+        item.metadata_source = "ndl"
+        item.metadata_fetched_at = item.updated_at + timedelta(hours=-1 if edited_after else 1)
+        library_session.add(item)
+
+    author = [{"name": "A"}]
+    add("bare", title="Bare")
+    add("untitled", creators=author)
+    add("filled", title="Filled", creators=author)  # nothing left to ask for
+    add("seen", title="Seen", edited_after=True)
+    add("found", lookup_metadata={"title": "Found"})
+    add("deleted", title="Deleted", deleted_at=END)
+    library_session.commit()
+
+    attention = {a.id: a for a in _run(library_session).attention}
+    assert {id: a.title for id, a in attention.items()} == {
+        "library-not-found-bare": "Not found, fill in by hand: Bare",
+        "library-not-found-untitled": "Not found, fill in by hand: (untitled)",
+    }
+    bare = attention["library-not-found-bare"]
+    assert (bare.detail, bare.action) == ("9784999999903", "open")
+
+
 def test_plugin_attributes() -> None:
     assert isinstance(plugin, LibraryPlugin)
     assert plugin.id == "library"
