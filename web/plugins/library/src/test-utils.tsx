@@ -1,4 +1,4 @@
-import type { LibraryItemOut } from "@lifeboard/api-client";
+import { isNewer, type LibraryItemOut } from "@lifeboard/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -24,7 +24,7 @@ export function mockApi(handler: Handler) {
       method: req.method,
       path: url.pathname,
       query: url.searchParams,
-      body: req.method === "PUT" ? await req.clone().json() : undefined,
+      body: req.method !== "GET" ? await req.clone().json() : undefined,
       signal: req.signal,
     };
     calls.push(call);
@@ -81,13 +81,27 @@ export function fakeLibrary(items: LibraryItemOut[] = []) {
       };
     if (c.path === "/api/library/items")
       return { items: [...db.values()].filter((i) => !i.deleted_at) };
+    if (c.path === "/api/sync") {
+      const { operations } = c.body as {
+        operations: { id: string; body: LibraryItemOut }[];
+      };
+      return {
+        results: operations.map(({ id, body }) => {
+          const row = db.get(id);
+          if (row && isNewer(row.updated_at, body.updated_at))
+            return { status: "kept" };
+          db.set(id, makeItem({ ...row, ...body, id }));
+          return { status: "applied" };
+        }),
+      };
+    }
     const id = c.path.split("/").pop() as string;
     if (c.method === "PUT") {
       const answer = await server.onPut?.(c);
       if (answer) return answer;
       const sent = echoPut(c);
       const row = db.get(id);
-      if (!row || Date.parse(sent.updated_at) > Date.parse(row.updated_at))
+      if (!row || isNewer(sent.updated_at, row.updated_at))
         db.set(id, { ...row, ...sent });
     }
     return db.get(id) ?? Response.json({}, { status: 404 });

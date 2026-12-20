@@ -3,7 +3,7 @@
 // - copies: a plugin's rows, kept to answer from while offline.
 // Every function rejects where IndexedDB is missing or refused (private modes, a full disk);
 // callers then behave as if this module did not exist.
-import { createApiClient } from "./client";
+import { createApiClient, isUnreachable } from "./client";
 
 export interface QueuedWrite {
   plugin: string;
@@ -17,6 +17,8 @@ export interface QueueEntry extends QueuedWrite {
   seq: number; // send order; a newer version of the same row gets a new one
   queuedAt: string;
   error?: string; // why it was not saved; set entries are not sent again by themselves
+  kept?: string; // when it lost to a newer row on the server; sending it again is no use
+  heldUntil?: number; // see isHeld
 }
 
 // Fired on window when the queue changed, in this tab (detail "added": something new to send)
@@ -127,6 +129,41 @@ export const listQueue = () =>
 export const findQueued = (row: Row) =>
   transact(["queue"], "readonly", (store) => findRow(store("queue"), row));
 
+// Microseconds: the server compares them, a Date drops them.
+const micros = (iso: string) =>
+  Date.parse(iso) * 1000 +
+  Number((/\.\d{3}(\d{1,3})/.exec(iso)?.[1] ?? "").padEnd(3, "0"));
+
+/** Whether updated_at `a` is later than `b`, as the server sees it. */
+export const isNewer = (a: string, b: string) => micros(a) > micros(b);
+
+function nextMicrosecond(iso: string): string {
+  const next = micros(iso) + 1;
+  const rest = String(next % 1000).padStart(3, "0");
+  return new Date(Math.floor(next / 1000))
+    .toISOString()
+    .replace("Z", `${rest}Z`);
+}
+
+/** Being sent by the form that made it; left alone until then, in case that app is closed. */
+export const isHeld = (entry: QueueEntry) =>
+  (entry.heldUntil ?? 0) > Date.now();
+
+async function addEntry(
+  store: IDBObjectStore,
+  { plugin, kind, id, body, label }: QueuedWrite,
+  old?: QueueEntry,
+  heldUntil?: number,
+): Promise<number> {
+  if (old) await result(store.delete(old.seq));
+  const entry = { plugin, kind, id, body, label, heldUntil };
+  const queuedAt = new Date().toISOString();
+  return (await result(store.add({ ...entry, queuedAt }))) as number;
+}
+
+// Ask the browser not to evict the queue when the disk fills up. Best effort.
+const persist = () => void navigator.storage?.persist?.().catch(() => {});
+
 /**
  * Keeps a write until it is sent. A body is the whole row, so a newer one replaces the entry
  * the row already has, and an older one (a slow request that gave up late) is dropped.
@@ -134,37 +171,53 @@ export const findQueued = (row: Row) =>
 export async function enqueue(write: QueuedWrite) {
   await transact(["queue"], "readwrite", async (store) => {
     const old = await findRow(store("queue"), write);
-    if (old) {
-      if (Date.parse(old.body.updated_at) > Date.parse(write.body.updated_at))
-        return;
-      await result(store("queue").delete(old.seq));
-    }
-    const { plugin, kind, id, body, label } = write;
-    const queuedAt = new Date().toISOString();
-    await result(
-      store("queue").add({ plugin, kind, id, body, label, queuedAt }),
-    );
+    if (old && isNewer(old.body.updated_at, write.body.updated_at)) return;
+    await addEntry(store("queue"), write, old);
   });
-  // Ask the browser not to evict it when the disk fills up. Best effort.
-  void navigator.storage?.persist?.().catch(() => {});
+  persist();
   changed("added");
 }
 
+/**
+ * Edits a row that still waits; false when there is none to edit. The server may have the row
+ * after all (its answer was lost) and another device may have changed it since. So the new
+ * version is only a microsecond newer than the one it replaces: it beats that one, and loses
+ * to any edit made elsewhere, which is at least a millisecond newer. Use the given updated_at.
+ */
+export async function editQueued(
+  row: Row,
+  edit: (entry: QueueEntry, updated_at: string) => QueuedWrite | undefined,
+): Promise<boolean> {
+  const found = await transact(["queue"], "readwrite", async (store) => {
+    const old = await findRow(store("queue"), row);
+    if (!old || old.kept) return false;
+    const write = edit(old, nextMicrosecond(old.body.updated_at));
+    if (write) await addEntry(store("queue"), write, old);
+    return true;
+  });
+  if (found) changed("added");
+  return found;
+}
+
 // By seq, so an entry replaced meanwhile is left alone.
-async function settle(changes: { seq: number; error?: string }[]) {
+async function settle(
+  changes: { seq: number; error?: string; kept?: string }[],
+  quiet = false,
+) {
   if (changes.length === 0) return;
   await transact(["queue"], "readwrite", async (store) => {
-    for (const { seq, error } of changes) {
+    for (const { seq, error, kept } of changes) {
       if (error === undefined) await result(store("queue").delete(seq));
       else {
         const entry = await result<QueueEntry | undefined>(
           store("queue").get(seq),
         );
-        if (entry) await result(store("queue").put({ ...entry, error }));
+        // Gone if a newer version took its place meanwhile.
+        if (entry) await result(store("queue").put({ ...entry, error, kept }));
       }
     }
   });
-  changed();
+  if (!quiet) changed();
 }
 
 export const discardQueued = (seq: number) => settle([{ seq }]);
@@ -179,38 +232,62 @@ export async function retryQueued(seq: number) {
   changed("added");
 }
 
-/** No answer from the app itself: offline, timed out, or only the proxy is up. */
-export function isUnreachable(error: unknown): boolean {
-  const { name, status } = (error ?? {}) as { name?: string; status?: number };
-  return (
-    error instanceof TypeError || // fetch's network error
-    name === "TimeoutError" ||
-    (status !== undefined && status >= 502 && status <= 504)
-  );
-}
+// Longer than a form waits for its own request.
+const HOLD_MS = 10_000;
 
 /**
- * Sends a write, or queues it when the server can't be reached. While an older version of the
- * row is still queued the new one joins the queue, so it cannot be overtaken.
+ * Sends a write, or queues it when the server can't be reached or wants a new sign-in. It is
+ * queued first, so closing the app meanwhile loses nothing, and taken out again once the server
+ * has answered. While an older version of the row waits the new one joins the queue, so it
+ * cannot be overtaken.
  */
 export async function sendOrQueue<T>(
   write: QueuedWrite,
   send: () => Promise<T>,
 ): Promise<{ sent: T } | { queued: true }> {
-  const waiting = await findQueued(write).catch(() => undefined);
-  if (waiting) {
+  let seq: number | undefined;
+  try {
+    seq = await transact(["queue"], "readwrite", async (store) => {
+      if (await findRow(store("queue"), write)) return undefined;
+      const until = Date.now() + HOLD_MS;
+      return addEntry(store("queue"), write, undefined, until);
+    });
+  } catch {
+    return { sent: await send() }; // no IndexedDB: as if there were no queue
+  }
+  if (seq === undefined) {
     await enqueue(write);
     return { queued: true };
   }
+  persist();
+  const remove = () => settle([{ seq }], true).catch(() => {});
+  let sent: T;
   try {
-    return { sent: await send() };
+    sent = await send();
   } catch (error) {
-    if (!isUnreachable(error)) throw error;
-    await enqueue(write).catch(() => {
+    const { status } = (error ?? {}) as { status?: number };
+    if (!isUnreachable(error) && status !== 401) {
+      await remove();
       throw error;
-    });
+    }
+    // Missing only if the user signed out in another tab. If the disk fails now, the entry
+    // is there all the same and its time runs out by itself.
+    if (!(await release(write).catch(() => true))) throw error;
     return { queued: true };
   }
+  await remove();
+  return { sent };
+}
+
+async function release(row: Row): Promise<boolean> {
+  const found = await transact(["queue"], "readwrite", async (store) => {
+    const entry = await findRow(store("queue"), row);
+    if (entry?.heldUntil)
+      await result(store("queue").put({ ...entry, heldUntil: undefined }));
+    return entry !== undefined;
+  });
+  changed("added");
+  return found;
 }
 
 // ---- sending ----
@@ -259,11 +336,13 @@ export async function sendQueue(): Promise<"done" | "retry" | "signed-out"> {
   let max = MAX_BATCH;
   for (;;) {
     // Read again each round: the user may have added, changed or discarded something.
-    const waiting = (await listQueue()).filter(
-      (e) => e.error === undefined && !failed.has(e.seq),
+    const unsent = (await listQueue()).filter((e) => e.error === undefined);
+    const batch = nextBatch(
+      unsent.filter((e) => !failed.has(e.seq) && !isHeld(e)),
+      max,
     );
-    const batch = nextBatch(waiting, max);
-    if (batch.length === 0) return failed.size > 0 ? "retry" : "done";
+    // What is left failed, or is held by a form that will finish or be closed.
+    if (batch.length === 0) return unsent.length > 0 ? "retry" : "done";
     const operations = batch.map(({ plugin, kind, id, body }) => ({
       plugin,
       kind,
@@ -284,7 +363,8 @@ export async function sendQueue(): Promise<"done" | "retry" | "signed-out"> {
         batch.flatMap(({ seq }, i) => {
           const { status, detail } = results[i];
           if (status === "applied") return [{ seq }];
-          if (status === "kept") return [{ seq, error: KEPT }];
+          if (status === "kept")
+            return [{ seq, error: KEPT, kept: new Date().toISOString() }];
           if (status === "refused")
             return [{ seq, error: detail ?? "The server refused it." }];
           failed.add(seq);

@@ -4,6 +4,7 @@ import {
   ApiError,
   copyCursor,
   createApiClient,
+  isNewer,
   type LibraryItemIn,
   type LibraryItemOut,
   listQueue,
@@ -96,20 +97,30 @@ export function fromBody(
 
 export const bodyOf = (entry: QueueEntry) => entry.body as LibraryItemIn;
 
-/** The rows with their unsent versions in place, those first. */
-export async function withUnsent(rows: LibraryItemOut[]): Promise<LocalItem[]> {
+/** Whether the version that waits is newer than the server's row, if that has one. A kept entry
+ * has lost to a newer row, so it never is. */
+export const isAhead = (entry: QueueEntry, row?: LibraryItemOut) =>
+  !entry.kept && (!row || isNewer(entry.body.updated_at, row.updated_at));
+
+/** The rows with the newer versions that wait here in their place, those first. With
+ * `copy`, the rows are this device's copy: an entry that lost since then stands in for the
+ * server's row, which the copy does not have yet. */
+export async function withUnsent(
+  rows: LibraryItemOut[],
+  copy?: { copiedAt?: string },
+): Promise<LocalItem[]> {
   const queue = await listQueue().catch(() => []);
-  const mine = queue.filter(
-    (e) => e.plugin === "library" && e.kind === "items",
-  );
-  const unsent = mine.map((entry): LocalItem => {
-    const known = rows.find((r) => r.id === entry.id);
-    return {
-      ...fromBody(entry.id, bodyOf(entry), known),
-      unsent: entry.error === undefined ? "waiting" : "refused",
-    };
-  });
-  const ids = new Set(mine.map((e) => e.id));
+  const unsent = queue
+    .filter((e) => e.plugin === "library" && e.kind === "items")
+    .flatMap((entry): LocalItem[] => {
+      const row = rows.find((r) => r.id === entry.id);
+      const notCopied =
+        copy && !row && entry.kept && entry.kept > (copy.copiedAt ?? "");
+      if (!isAhead(entry, row) && !notCopied) return [];
+      const item = fromBody(entry.id, bodyOf(entry), row);
+      return [{ ...item, unsent: entry.error ? "refused" : "waiting" }];
+    });
+  const ids = new Set(unsent.map((i) => i.id));
   return [...unsent, ...rows.filter((r) => !ids.has(r.id))];
 }
 
@@ -118,7 +129,10 @@ export async function withUnsent(rows: LibraryItemOut[]): Promise<LocalItem[]> {
 /** Everything on this device; copiedAt is unset when the copy was never finished. */
 async function localItems() {
   const { rows, syncedAt } = await readCopy<LibraryItemOut>(COPY);
-  return { items: await withUnsent(rows), copiedAt: syncedAt };
+  return {
+    items: await withUnsent(rows, { copiedAt: syncedAt }),
+    copiedAt: syncedAt,
+  };
 }
 
 export class NoCopyError extends Error {}
