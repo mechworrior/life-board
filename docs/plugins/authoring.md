@@ -97,7 +97,7 @@ See [ADR 0017](../adr/0017-offline-queue-and-sync-contract.md). Writes that foll
 
 1. Server: declare a `SyncHandler` per kind of row (`SYNC` in `routes.py`). Its `apply` calls the function the `PUT` route calls.
 2. Web: save through `sendOrQueue` (`useSaveItem` in `api.ts`) and tell the user which it was: saved, or saved on this device.
-3. Show waiting rows in your lists (`withUnsent` in `offline.ts`). Edit a waiting row in the queue; for other rows say that a change needs a connection.
+3. Show waiting rows in your lists (`withUnsent` in `offline.ts`). Edit a waiting row with `editQueued`, never with a new time of your own (ADR 0017 says why); for other rows say that a change needs a connection.
 4. Set `worksOffline` on the quick actions this covers, and `offlineWrites: true` when it covers every write.
 
 To answer questions offline, keep a copy: a route that pages through changes by `received_at`, tombstones included (`list_changes`), and a `pullOffline` that stores them (`pullItems`). An answer from the copy says so and how old it is, and never claims more than the copy knows.
