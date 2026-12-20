@@ -118,11 +118,16 @@ const yomiKey = (s: string) => normalizeYomi(keepGaps(s));
 
 const yomiOf = (item: LibraryItemOut) => display(item, "title_yomi").value;
 
+// The title, and the ways to write it together with its subtitle.
+const withSubtitle = (title: string, subtitle: string) =>
+  subtitle ? [title, `${title} ${subtitle}`, `${title}: ${subtitle}`] : [title];
+
 // What an item can be called, and which volume it is.
 class Names {
   private readonly names: Set<string>;
+  private readonly titleNames: Set<string>; // names without that of the series
   private readonly read: [name: string, volume: Volume][];
-  private readonly volume: Volume | null;
+  readonly volume: Volume | null;
   private readonly titles: Set<string>; // those that name this book alone
 
   constructor(readonly item: LibraryItemOut) {
@@ -142,10 +147,16 @@ class Names {
         )
         .map((v): [string, Volume] => [toKey(v.name), v.volume]),
     );
-    this.names = new Set([
-      ...[...titles, display(item, "series").value].map(key),
+    const subtitle = display(item, "subtitle").value;
+    const full = titles.flatMap((title) => withSubtitle(title, subtitle));
+    this.titleNames = new Set([
+      ...full.map(key),
       ...this.read.map(([name]) => name),
       yomiKey(yomi),
+    ]);
+    this.names = new Set([
+      ...this.titleNames,
+      key(display(item, "series").value),
     ]);
     this.names.delete("");
     // Of a volume, a title that is the name of its series is what all volumes are called.
@@ -153,7 +164,11 @@ class Names {
       .filter(Boolean)
       .map(key);
     const own = titles
-      .map((title) => [title, ...withoutEditionNotes(title)].map(key))
+      .map((title) =>
+        [title, ...withoutEditionNotes(title)]
+          .flatMap((t) => withSubtitle(t, subtitle))
+          .map(key),
+      )
       .filter(
         (forms) =>
           this.volume === null ||
@@ -173,10 +188,23 @@ class Names {
     return this.names.has(key(name)) || this.names.has(yomiKey(name));
   }
 
-  isVolume(name: string, volume: Volume) {
-    if (this.volume === volume && this.isNamed(name)) return true;
+  volumes(name: string): Volume[] {
     const keys = [key(name), yomiKey(name)];
-    return this.read.some(([n, v]) => v === volume && keys.includes(n));
+    const read = this.read.filter(([n]) => keys.includes(n)).map(([, v]) => v);
+    return this.volume !== null && this.isNamed(name)
+      ? [...read, this.volume]
+      : read;
+  }
+
+  // volumes(), but none when only the series has that name.
+  titleVolumes(name: string): Volume[] {
+    const own =
+      this.titleNames.has(key(name)) || this.titleNames.has(yomiKey(name));
+    return own ? this.volumes(name) : [];
+  }
+
+  isVolume(name: string, volume: Volume) {
+    return this.volumes(name).includes(volume);
   }
 }
 
@@ -207,9 +235,12 @@ function matchesTitle(item: LibraryItemOut, title: string): boolean {
   );
 }
 
+const isWish = (n: Names) => n.item.status === "wishlist";
+
 interface Found {
   items: LibraryItemOut[];
   exact: boolean; // false: the title is only like theirs, or the name of their series
+  unsure?: boolean; // exact, but the title also names other books that matter
 }
 
 function find(named: Names[], title: string): Found {
@@ -219,20 +250,37 @@ function find(named: Names[], title: string): Found {
       // 進撃の巨人3 is a volume only of a series we know.
       (!read.glued || named.some((n) => n.isNamed(read.name))),
   );
-  const pick = (test: (n: Names) => boolean) =>
-    named.filter(test).map((n) => n.item);
-  const volumes = pick((n) =>
+  const itemsOf = (list: Names[]) => list.map((n) => n.item);
+  const byVolume = named.filter((n) =>
     inTitle.some((r) => n.isVolume(r.name, r.volume)),
   );
-  if (volumes.length > 0) return { items: volumes, exact: true };
   // The whole title may itself be a name that ends in a number (エリア 88).
-  const titled = pick((n) => n.isTitled(title));
-  if (titled.length > 0) return { items: titled, exact: true };
-  const similar = pick(
+  const titled =
+    byVolume.length > 0 ? [] : named.filter((n) => n.isTitled(title));
+  const found = [...byVolume, ...titled];
+  if (found.length > 0) {
+    const names = [title, ...withoutEditionNotes(title)];
+    const alike = named.filter(
+      (n) => found.includes(n) || names.some((name) => n.isNamed(name)),
+    );
+    // A wish must not hide what I already have under that name,
+    const hidden = found.every(isWish) && !alike.every(isWish);
+    // and a title that several volumes share doesn't say which one is meant.
+    const volumes = new Set(titled.map((n) => n.volume));
+    volumes.delete(null);
+    if (volumes.size > 0)
+      for (const n of named)
+        for (const v of names.flatMap((name) => n.titleVolumes(name)))
+          volumes.add(v);
+    if (hidden || volumes.size > 1)
+      return { items: itemsOf(alike), exact: true, unsure: true };
+    return { items: itemsOf(found), exact: true };
+  }
+  const similar = named.filter(
     (n) =>
       n.isNamed(title) || (inTitle.length === 0 && matchesTitle(n.item, title)),
   );
-  return { items: similar, exact: false };
+  return { items: itemsOf(similar), exact: false };
 }
 
 type Held = "owned" | "lent" | "wishlist";
@@ -257,7 +305,11 @@ export function checkOwned(
   if (found.length === 0 && title && normalizeText(title)) {
     const named = live.map((i) => new Names(i));
     for (const asked of [title, ...withoutEditionNotes(title)]) {
-      const { items, exact } = find(named, asked);
+      const { items, exact, unsure } = find(named, asked);
+      if (unsure) {
+        similar = items;
+        break;
+      }
       if (exact) {
         found = items;
         break;

@@ -176,6 +176,11 @@ def _yomi_key(s: str) -> str:
     return normalize_yomi(_DIGIT_GAP.sub("\0", unicodedata.normalize("NFKC", s)))
 
 
+def _with_subtitle(title: str, subtitle: str | None) -> list[str]:
+    """The title, and the ways to write it together with its subtitle."""
+    return [title, f"{title} {subtitle}", f"{title}: {subtitle}"] if subtitle else [title]
+
+
 class _Names:
     """What an item can be called, and which volume it is."""
 
@@ -194,10 +199,12 @@ class _Names:
             for v in _title_volumes(text)
             if type(v.volume) is not type(self.volume) or v.volume == self.volume
         ]
-        self._names = {_key(t) for t in (*titles, self.series) if t}
-        self._names |= {name for name, _ in self._read}
+        self._subtitle = effective(item, "subtitle")
+        full = [f for t in titles for f in _with_subtitle(t, self._subtitle)]
+        self._title_names = {_key(t) for t in full} | {name for name, _ in self._read}
         if yomi:
-            self._names.add(_yomi_key(yomi))
+            self._title_names.add(_yomi_key(yomi))
+        self._names = self._title_names | {_key(self.series or "")}
         self._names.discard("")
         self._titles = self._own_titles(
             titles, {_key(s) for s in (self.series, meta.get("series")) if s}
@@ -211,7 +218,11 @@ class _Names:
         does not: it is what all volumes are called."""
         own: set[str] = set()
         for title in titles:
-            forms = {_key(t) for t in (title, *_without_edition_notes(title))}
+            forms = {
+                _key(form)
+                for t in (title, *_without_edition_notes(title))
+                for form in _with_subtitle(t, self._subtitle)
+            }
             if self.volume is None or (series and not forms & series):
                 own |= forms
         return own
@@ -222,6 +233,11 @@ class _Names:
 
     def is_named(self, name: str) -> bool:
         return _key(name) in self._names or _yomi_key(name) in self._names
+
+    def title_volumes(self, name: str) -> set[Volume]:
+        """volumes(), but none when only the series has that name."""
+        own = _key(name) in self._title_names or _yomi_key(name) in self._title_names
+        return self.volumes(name) if own else set()
 
     def volumes(self, name: str) -> set[Volume]:
         """Which volumes this is of something called exactly name; more than one if its title
@@ -279,10 +295,15 @@ def _matches_creator(item: LibraryItem, creator: str) -> bool:
     return False
 
 
+def _is_wish(names: _Names) -> bool:
+    return names.item.status == "wishlist"
+
+
 class _Found(NamedTuple):
     items: list[LibraryItem]
     by_volume: bool  # a volume was given
     exact: bool = True  # False: the title is only like theirs, or the name of their series
+    unsure: bool = False  # exact, but the title also names other books that matter
 
 
 def _find(named: list[_Names], title: str | None, series: str | None, vol: Volume | None) -> _Found:
@@ -305,10 +326,21 @@ def _find(named: list[_Names], title: str | None, series: str | None, vol: Volum
         return _Found(found, by_volume)
     if not title:
         return _Found([n.item for n in pool if not series or n.is_named(series)], by_volume)
-    found = [n.item for n in pool if any(n.is_volume(r.name, r.volume) for r in in_title)]
+    found = [n for n in pool if any(n.is_volume(r.name, r.volume) for r in in_title)]
     # The whole title may itself be a name that ends in a number (エリア 88).
-    if found := found or [n.item for n in pool if n.is_titled(title)]:
-        return _Found(found, by_volume)
+    titled = [] if found else [n for n in pool if n.is_titled(title)]
+    if found := found or titled:
+        names = [title, *_without_edition_notes(title)]
+        alike = [n for n in pool if n in found or any(n.is_named(name) for name in names)]
+        # A wish must not hide what I already have under that name,
+        hidden = all(_is_wish(n) for n in found) and not all(_is_wish(n) for n in alike)
+        # and a title that several volumes share doesn't say which one is meant.
+        volumes = {n.volume for n in titled} - {None}
+        if volumes:
+            volumes |= {v for n in pool for name in names for v in n.title_volumes(name)}
+        if hidden or len(volumes) > 1:
+            return _Found([n.item for n in alike], by_volume, unsure=True)
+        return _Found([n.item for n in found], by_volume)
     similar = [
         n.item
         for n in pool
@@ -347,7 +379,8 @@ def check_owned(
     """Decide whether a book is already owned, lent, wanted or unknown.
 
     A title without a volume has to be the exact title of a book. One that is only similar, or
-    that is the name of a series of which some volumes are here, is a "maybe".
+    that is the name of a series of which some volumes are here, is a "maybe". So is an exact one
+    that is only a wish, or is shared by several volumes, when that would hide owned books.
     """
     live = _live(items)
     title = title if title and normalize_text(title) else None
@@ -371,6 +404,8 @@ def check_owned(
     similar: list[LibraryItem] = []
     for asked in [title, *_without_edition_notes(title or "")]:
         found = _find(named, asked, series, vol)
+        if found.unsure:
+            return _maybe(found.items)
         if found.items and found.exact:
             as_edition = isbn13 and found.by_volume
             return (_edition_verdict if as_edition else _status_verdict)(found.items)
