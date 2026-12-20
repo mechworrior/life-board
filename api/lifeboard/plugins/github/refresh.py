@@ -17,7 +17,13 @@ from lifeboard.plugins.github.client import (
     sendable,
     wait_seconds,
 )
-from lifeboard.plugins.github.models import GithubItem, GithubState, Kind, personal_owners
+from lifeboard.plugins.github.models import (
+    TOKEN_ERRORS,
+    GithubItem,
+    GithubState,
+    Kind,
+    personal_owners,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +63,8 @@ async def _fetch(client: GithubClient) -> tuple[list[GithubItem], GithubState, s
 
 def _save_error(session: Session, error: GithubError, now: datetime) -> None:
     state = session.get(GithubState, 1) or GithubState(unreadable_owners=[])
-    state.error = error.kind
+    if error.kind in TOKEN_ERRORS or state.error not in TOKEN_ERRORS:
+        state.error = error.kind
     state.retry_at = None
     if error.kind == "rate_limited":
         wait = timedelta(seconds=max(1.0, wait_seconds(error, now, state.limited)))

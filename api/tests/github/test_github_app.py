@@ -129,7 +129,86 @@ def test_an_expired_token_keeps_the_old_data_and_its_age(filled, github, refresh
     assert len(body["pull_requests"]) == 2
     summary = _summary()
     assert summary["metrics"]["open_prs"] == 2
-    assert len(summary["attention"]) == 2
+    assert [a["id"] for a in summary["attention"]] == [
+        "github-token", f"github-review-{TEAM}#3", f"github-ci-{MINE}#1",
+    ]  # fmt: skip
+
+
+BAD_TOKEN = httpx.Response(401, json={"message": "Bad credentials"})
+NO_ACCESS = httpx.Response(403, json={"message": "Resource not accessible"})
+
+
+def _token_items() -> list[str]:
+    return [a["title"] for a in _summary()["attention"] if a["id"] == "github-token"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "title"),
+    [
+        (BAD_TOKEN, "GitHub refused the token"),
+        (NO_ACCESS, "The GitHub token lacks a permission"),
+    ],
+)
+@pytest.mark.parametrize("path", ["/user", "/search/issues"])
+def test_a_refused_token_needs_attention_until_a_refresh_works(
+    github, refresh, path, answer, title
+) -> None:
+    refresh()
+    assert _token_items() == []
+    github.answers[path] = answer
+    refresh(NOW + timedelta(minutes=10))
+    assert _token_items() == [title]
+    [item] = _summary()["attention"]
+    assert (item["action"], item["due"]) == ("open", None)
+    assert "docs/OPERATIONS.md" in item["detail"]
+    # GitHub being away, or asking us to wait, does not make the token good again.
+    github.answers[path] = httpx.ConnectError("no route")
+    refresh(NOW + timedelta(minutes=20))
+    assert _token_items() == [title]
+    github.answers[path] = httpx.Response(429)
+    refresh(NOW + timedelta(minutes=30))
+    assert _token_items() == [title]
+    del github.answers[path]
+    refresh(NOW + timedelta(minutes=31))
+    assert _token_items() == []
+
+
+def test_the_newest_reason_the_token_is_refused_counts(github, refresh) -> None:
+    for answer, title in (
+        (NO_ACCESS, "The GitHub token lacks a permission"),
+        (BAD_TOKEN, "GitHub refused the token"),
+    ):
+        github.answers["/user"] = answer
+        refresh()
+        assert _token_items() == [title]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.ConnectError("no route"),
+        httpx.ReadTimeout("slow"),
+        httpx.Response(503),
+        httpx.Response(429),
+        httpx.Response(403, headers={"retry-after": "60"}),
+        httpx.Response(200, text="not json"),
+    ],
+)
+def test_a_passing_problem_needs_no_attention(github, refresh, answer) -> None:
+    github.answers["/user"] = answer
+    refresh()
+    assert _summary()["metrics"]["status"] == "error"
+    assert _summary()["attention"] == []
+
+
+def test_a_refused_token_that_was_taken_away_needs_no_attention(
+    github, refresh, monkeypatch
+) -> None:
+    github.answers["/user"] = BAD_TOKEN
+    refresh()
+    assert _token_items() == ["GitHub refused the token"]
+    _no_token(monkeypatch)
+    assert _summary()["attention"] == []
 
 
 def test_an_unknown_ci_state_is_not_a_failure(github, refresh) -> None:
@@ -159,6 +238,7 @@ def test_counts_are_unknown_when_no_owner_could_be_read(filled, github, refresh)
     metrics = _summary()["metrics"]
     assert (metrics["status"], metrics["unreadable_owners"]) == ("ok", ["mechworrior"])
     assert metrics["open_prs"] == 2
+    assert _token_items() == []  # the refresh worked for the other owner
     github.refused = {"user:"}
     refresh(NOW + timedelta(minutes=20))
     metrics = _summary()["metrics"]
@@ -166,7 +246,8 @@ def test_counts_are_unknown_when_no_owner_could_be_read(filled, github, refresh)
     assert metrics["unreadable_owners"] == ["mechworrior", ME]
     counts = ("open_prs", "failing_prs", "review_requests", "assigned_issues")
     assert [metrics[c] for c in counts] == [None] * 4
-    assert len(_summary()["attention"]) == 2  # what was known before is still shown
+    assert _token_items() == ["The GitHub token lacks a permission"]
+    assert len(_summary()["attention"]) == 3  # what was known before is still shown
 
 
 def test_the_app_starts_and_answers_with_a_hopeless_token(github_session, monkeypatch) -> None:
