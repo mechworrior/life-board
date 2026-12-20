@@ -81,6 +81,40 @@ Every call writes one line to the app log. It has the names of the arguments, ne
 Outcomes: `ok`, `input_error` (the agent's mistake, and it was told), `unknown_tool`, `busy`,
 `timeout`, `cancelled`, and `failed` or `invalid` (a bug in the plugin; the lines above say where).
 
+## GitHub token
+
+The GitHub plugin needs `GITHUB_TOKEN`. Without it the plugin says that it is not set up, and everything else works.
+
+Make a fine-grained personal access token on GitHub (Settings, Developer settings, Personal access tokens):
+
+- Resource owner: your personal account. Never a work organisation.
+- Repository access: "All repositories", or the ones you want to see.
+- Repository permissions, all "Read-only": **Pull requests**, **Issues**, **Actions** and **Commit statuses**.
+  GitHub adds **Metadata** (read-only) by itself. No account permissions.
+- Give it an expiry date.
+
+A fine-grained token reaches the private repos of one owner only. The plugin looks at the repos of `mechworrior`
+and of the account the token belongs to. If those are two accounts, make the token in `mechworrior`: the private
+repos of the other one are then missing. A classic token would see both, but its `repo` scope can also write, so
+do not use one.
+
+Put the token in `.env` as `GITHUB_TOKEN=...` and restart the app. Compose hands every line of `.env` to the app,
+so `compose.yml` needs no change. With `make dev`, set it in the shell instead.
+
+The server asks GitHub a few seconds after it starts and then every 10 minutes. It keeps the answer in its own
+database, and pages read only that. What the page can say:
+
+- **GitHub refused the token**: it is wrong, expired or revoked. Set a new one and restart the app.
+- **The token lacks a permission**: compare it with the list above.
+- **CI unknown**: the token may not read Actions or Commit statuses, or the PR is not among the 30 most recently updated.
+- **GitHub asked us to wait**: a rate limit. The server waits as long as GitHub says.
+
+After any failure the last good data stays, with its age. CI state covers GitHub Actions and commit statuses. Checks
+from other GitHub Apps are missing, because fine-grained tokens cannot read them.
+
+The log has one line per refresh (`github refresh stored 12 items` or `github refresh failed: token_rejected`),
+never the token.
+
 ## Local development on Windows
 
 Run `make` from Git Bash. cmd.exe and PowerShell break the recipes, which use POSIX shell
