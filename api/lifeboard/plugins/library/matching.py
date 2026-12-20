@@ -17,7 +17,6 @@ from lifeboard.plugins.library.models import (
 )
 from lifeboard.plugins.library.ndl import parse_opensearch
 from lifeboard.plugins.library.normalize import (
-    MAX_VOLUME,
     normalize_isbn,
     normalize_name,
     normalize_text,
@@ -27,6 +26,7 @@ from lifeboard.plugins.library.normalize import (
 
 Verdict = Literal["owned", "different_edition", "lent", "wishlist", "not_found"]
 
+_AFTER_VOLUME = r"(?=$|[ (\[「『【]|:(?!\d))"
 # A number in a title is a volume only when marked (第3巻, 3巻, (3), vol.3, #3), after a space,
 # or glued to a non-Latin name (進撃の巨人3, but not 1Q84), and only as a whole digit run.
 _TITLE_VOLUME = re.compile(
@@ -36,7 +36,19 @@ _TITLE_VOLUME = re.compile(
     r"| ?(?:(?<![a-z])vol(?:ume)?\.? ?|\#)(\d{1,4}) ?巻?"
     r"| (\d{1,4})"
     r"|(?P<glued>(?<![\da-z .])\d{1,4}))"
-    r"(?=$|[ (\[「『【]|:(?!\d))"
+    rf"{_AFTER_VOLUME}"
+)
+# 上, 中, 下 and BOOK 1 are volumes under the same conditions.
+_WORD_VOLUME = re.compile(
+    r"(?: ?\( ?([上中下])巻? ?\)| ([上中下])巻?| ?([上中下])巻| ?(?<![a-z])(book ?\d{1,4}))"
+    rf"{_AFTER_VOLUME}"
+)
+# What may follow the volume in a typed title. Only publishers' labels in brackets, and editions
+# that number their volumes like the regular one (a 完全版 or manga 文庫 has other contents).
+_EDITION_NOTE = re.compile(
+    r" ?(?:[(\[【](?![上中下] )[^()\[\]【】\d巻]*"
+    r"(?:コミックス?|comics|(?<!漫画)(?<!コミック)文庫|新書|ノベルス|ブックス)(?: ?digital)?[)\]】]"
+    r"|[(\[【]?(?:(?:初回|数量|期間)?限定|特装|通常|特別)版[)\]】]?)$"
 )
 _VOLUME_MARK = re.compile(r"^(?:vol(?:ume)?\.?|#)\s*")
 _DIGIT_GAP = re.compile(r"(?<=\d)[\s・·‧]+(?=\d)")
@@ -88,24 +100,43 @@ def _volume(raw: int | str | None) -> Volume | None:
     """A given volume or series index as a comparable value; None when blank."""
     text = unicodedata.normalize("NFKC", str(raw if raw is not None else "")).casefold().strip()
     number = parse_volume(_VOLUME_MARK.sub("", text))
-    return number if number is not None else normalize_text(text) or None
+    if number is not None:
+        return number
+    return normalize_text(re.sub(r"^\(?([上中下])巻?\)?$", r"\1", text)) or None
 
 
 class _TitleVolume(NamedTuple):
     name: str
-    volume: int
-    glued: bool
+    volume: Volume
+    glued: bool = False
+
+
+def _clean(title: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", title).casefold().split())
 
 
 def _title_volumes(title: str, *, at_end: bool = False) -> list[_TitleVolume]:
-    """Every (name, volume) a title can be read as, or only the one that ends it."""
-    text = " ".join(unicodedata.normalize("NFKC", title).casefold().split())
+    """Every (name, volume) a title can be read as, or only those that end it."""
+    text = _clean(title)
     found = []
-    for m in _TITLE_VOLUME.finditer(text):
-        volume = int(next(g for g in m.groups() if g))
-        if volume <= MAX_VOLUME and (not at_end or m.end() == len(text)):
-            found.append(_TitleVolume(text[: m.start()], volume, m["glued"] is not None))
+    for pattern in (_TITLE_VOLUME, _WORD_VOLUME):
+        for m in pattern.finditer(text):
+            volume = _volume(next(g for g in m.groups() if g))
+            # A str from _TITLE_VOLUME is a number past MAX_VOLUME: a year, not a volume.
+            if volume is None or isinstance(volume, str) == (pattern is _TITLE_VOLUME):
+                continue
+            if not at_end or m.end() == len(text):
+                glued = m.groupdict().get("glued") is not None
+                found.append(_TitleVolume(text[: m.start()], volume, glued))
     return found
+
+
+def _without_edition_notes(title: str) -> list[str]:
+    """The title with its last one, two and three edition notes dropped."""
+    shorter = [_clean(title)]
+    while len(shorter) <= 3 and (cut := _EDITION_NOTE.sub("", shorter[-1])) != shorter[-1]:
+        shorter.append(cut)
+    return [t for t in shorter[1:] if _key(t)]
 
 
 def _key(s: str) -> str:
@@ -133,7 +164,7 @@ class _Names:
             for texts, key in ((titles, _key), ([yomi] if yomi else [], _yomi_key))
             for text in texts
             for v in _title_volumes(text)
-            if not isinstance(self.volume, int) or v.volume == self.volume
+            if type(v.volume) is not type(self.volume) or v.volume == self.volume
         ]
         self._names = {_key(t) for t in (*titles, self.series) if t}
         self._names |= {name for name, _ in self._read}
@@ -144,12 +175,12 @@ class _Names:
     def is_named(self, name: str) -> bool:
         return _key(name) in self._names or _yomi_key(name) in self._names
 
-    def is_volume(self, names: list[str], volume: Volume) -> bool:
-        """Is this that volume of something called exactly one of names (or of anything)?"""
-        if self.volume == volume and (not names or any(self.is_named(n) for n in names)):
+    def is_volume(self, name: str | None, volume: Volume) -> bool:
+        """Is this that volume of something called exactly name (or of anything, if None)?"""
+        if self.volume == volume and (name is None or self.is_named(name)):
             return True
-        keys = {k for n in names for k in (_key(n), _yomi_key(n))}
-        return any(v == volume and (not names or name in keys) for name, v in self._read)
+        keys = None if name is None else (_key(name), _yomi_key(name))
+        return any(v == volume and (keys is None or n in keys) for n, v in self._read)
 
     def in_series(self, series: str) -> bool:
         """False only when the item is known to belong to another series."""
@@ -195,6 +226,51 @@ def _matches_creator(item: LibraryItem, creator: str) -> bool:
     return False
 
 
+def _find(
+    named: list[_Names], title: str | None, series: str | None, vol: Volume | None
+) -> tuple[list[LibraryItem], bool]:
+    """Items that are the title, series and volume asked for; and whether a volume was given."""
+    in_title = []
+    for read in _title_volumes(title or "", at_end=True):
+        if not _key(read.name):  # title "第3巻": the series says of what
+            if series:
+                in_title.append(read._replace(name=series))
+        # 進撃の巨人3 is a volume only of a series we know.
+        elif not read.glued or any(n.is_named(read.name) for n in named):
+            in_title.append(read)
+
+    if vol is not None:
+        names = [n for n in (series, title) if n] or [None]
+        names += [r.name for r in in_title if r.volume == vol]
+        found = [n.item for n in named if any(n.is_volume(name, vol) for name in names)]
+    elif title and in_title:
+        found = [n.item for n in named if any(n.is_volume(r.name, r.volume) for r in in_title)]
+        # The whole title may itself be a name that ends in a number (エリア 88).
+        found = found or [n.item for n in named if n.is_named(title)]
+    elif title:
+        found = [n.item for n in named if _matches_title(n.item, title)]
+    else:
+        found = [n.item for n in named if not series or n.is_named(series)]
+    if series:
+        in_series = {n.item.id for n in named if n.in_series(series)}
+        found = [i for i in found if i.id in in_series]
+    return found, vol is not None or bool(in_title)
+
+
+def _edition_verdict(found: list[LibraryItem]) -> CheckOwnedResult:
+    """The verdict when found is the book asked for by ISBN, under another ISBN."""
+    if any(i.status != "wishlist" for i in found):
+        return CheckOwnedResult(verdict="different_edition", matches=[i.id for i in found])
+    return _status_verdict(found)
+
+
+_NOT_FOUND = CheckOwnedResult(verdict="not_found", matches=[])
+
+
+def _live(items: list[LibraryItem]) -> list[LibraryItem]:
+    return [i for i in items if i.deleted_at is None and i.status in ("owned", "lent", "wishlist")]
+
+
 def check_owned(
     items: list[LibraryItem],
     *,
@@ -205,49 +281,27 @@ def check_owned(
     volume: int | str | None = None,
 ) -> CheckOwnedResult:
     """Decide whether a book is already owned, lent, wanted or unknown."""
-    live = [i for i in items if i.deleted_at is None and i.status in ("owned", "lent", "wishlist")]
+    live = _live(items)
     title = title if title and normalize_text(title) else None
     creator = creator if creator and normalize_name(creator) else None
+    series = series if series and normalize_text(series) else None
+    vol = _volume(volume)
     isbn13 = normalize_isbn(isbn) if isbn else None
 
     if isbn13:
         found = [i for i in live if i.isbn13 and normalize_isbn(i.isbn13) == isbn13]
         if found:
             return _status_verdict(found)
+    # An author never identifies an ISBN.
+    if not (title or series or vol is not None or (creator and not isbn13)):
+        return _NOT_FOUND
 
     named = [_Names(i) for i in live if not creator or _matches_creator(i, creator)]
-    series = series if series and normalize_text(series) else None
-    vol = _volume(volume)
-    names = [n for n in (series, title) if n]
-    in_title = next(iter(_title_volumes(title or "", at_end=True)), None)
-    if in_title and not _key(in_title.name):  # title "第3巻": the series says of what
-        in_title = in_title if series else None
-    elif in_title and in_title.glued and not any(n.is_named(in_title.name) for n in named):
-        in_title = None  # 進撃の巨人3 is a volume only of a series we know
-
-    if vol is not None:
-        if in_title and in_title.volume == vol and _key(in_title.name):
-            names.append(in_title.name)
-        found = [n.item for n in named if n.is_volume(names, vol)]
-    elif in_title:
-        names = [in_title.name if _key(in_title.name) else cast(str, series)]
-        found = [n.item for n in named if n.is_volume(names, in_title.volume)]
-        # The whole title may itself be a name that ends in a number (ゴルゴ13).
-        found = found or [n.item for n in named if n.is_named(cast(str, title))]
-    elif title or (creator and not isbn13):  # an author never identifies an ISBN
-        found = [n.item for n in named if not title or _matches_title(n.item, title)]
-    else:
-        found = [n.item for n in named if series and n.is_named(series)]
-    if series:
-        in_series = {n.item.id for n in named if n.in_series(series)}
-        found = [i for i in found if i.id in in_series]
-
-    if found:
-        another_edition = isbn13 and (vol is not None or in_title)
-        if another_edition and any(i.status != "wishlist" for i in found):
-            return CheckOwnedResult(verdict="different_edition", matches=[i.id for i in found])
-        return _status_verdict(found)
-    return CheckOwnedResult(verdict="not_found", matches=[])
+    for asked in [title, *_without_edition_notes(title or "")]:
+        found, by_volume = _find(named, asked, series, vol)
+        if found:
+            return _edition_verdict(found) if isbn13 and by_volume else _status_verdict(found)
+    return _NOT_FOUND
 
 
 def series_status(items: list[LibraryItem], series: str) -> SeriesStatus:
