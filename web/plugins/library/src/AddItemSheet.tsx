@@ -35,6 +35,8 @@ const EMPTY = {
 };
 
 export default function AddItemSheet() {
+  // One id per form: a retry after a lost response updates the same item.
+  const [id, setId] = useState(() => crypto.randomUUID());
   const [phase, setPhase] = useState<Phase>("isbn");
   const [raw, setRaw] = useState("");
   const [isbnError, setIsbnError] = useState("");
@@ -74,6 +76,7 @@ export default function AddItemSheet() {
   }
 
   function reset() {
+    setId(crypto.randomUUID());
     setPhase("isbn");
     setRaw("");
     setIsbn(null);
@@ -110,7 +113,7 @@ export default function AddItemSheet() {
       updated_at: now,
     };
     save.mutate(
-      { id: crypto.randomUUID(), body },
+      { id, body },
       {
         onSuccess: () => {
           setSavedTitle(body.title ?? hints?.title ?? "");
@@ -273,7 +276,12 @@ export default function AddItemSheet() {
         <button type="submit" className={primaryBtn} disabled={save.isPending}>
           Save
         </button>
-        <button type="button" className={secondaryBtn} onClick={reset}>
+        <button
+          type="button"
+          className={secondaryBtn}
+          disabled={save.isPending}
+          onClick={reset}
+        >
           Start over
         </button>
       </div>

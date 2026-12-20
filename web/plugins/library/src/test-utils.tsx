@@ -9,6 +9,7 @@ export interface Call {
   path: string;
   query: URLSearchParams;
   body?: Record<string, unknown>;
+  signal: AbortSignal;
 }
 
 type Handler = (call: Call) => unknown;
@@ -24,9 +25,10 @@ export function mockApi(handler: Handler) {
       path: url.pathname,
       query: url.searchParams,
       body: req.method === "PUT" ? await req.clone().json() : undefined,
+      signal: req.signal,
     };
     calls.push(call);
-    const out = handler(call);
+    const out = await handler(call);
     return out instanceof Response ? out : Response.json(out ?? {});
   }) as unknown as typeof fetch;
   return calls;
@@ -44,9 +46,62 @@ export function renderWithQuery(ui: ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
   );
+  return { ...view, client };
+}
+
+// A small stand-in for the real server: stored items, last write wins, deleted
+// items left out of the list. `onPut` may answer (or delay) a PUT instead; it
+// runs before the item is stored.
+export function fakeLibrary(items: LibraryItemOut[] = []) {
+  const db = new Map(items.map((i) => [i.id, i]));
+  const server = {
+    db,
+    onPut: undefined as Handler | undefined,
+    calls: [] as Call[],
+    puts: () => server.calls.filter((c) => c.method === "PUT"),
+    // Another device changes an item.
+    edit(id: string, over: Partial<LibraryItemOut>) {
+      const row = db.get(id) as LibraryItemOut;
+      const updated_at = new Date(
+        Date.parse(row.updated_at) + 60_000,
+      ).toISOString();
+      db.set(id, { ...row, updated_at, ...over });
+    },
+  };
+  server.calls = mockApi(async (c) => {
+    if (c.path === "/api/library/collections")
+      return {
+        collections: [
+          { id: "c1", name: "Manga" },
+          { id: "c2", name: "Novels" },
+        ],
+      };
+    if (c.path === "/api/library/items")
+      return { items: [...db.values()].filter((i) => !i.deleted_at) };
+    const id = c.path.split("/").pop() as string;
+    if (c.method === "PUT") {
+      const answer = await server.onPut?.(c);
+      if (answer) return answer;
+      const sent = echoPut(c);
+      const row = db.get(id);
+      if (!row || Date.parse(sent.updated_at) > Date.parse(row.updated_at))
+        db.set(id, { ...row, ...sent });
+    }
+    return db.get(id) ?? Response.json({}, { status: 404 });
+  });
+  return server;
+}
+
+// A promise to settle by hand, for a request kept in flight.
+export function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
 }
 
 export function makeItem(over: Partial<LibraryItemOut> = {}): LibraryItemOut {
