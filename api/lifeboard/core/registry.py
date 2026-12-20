@@ -1,13 +1,14 @@
 """Plugin registry and startup validation."""
 
 import inspect
+import math
 import re
 
 from pydantic import BaseModel
 from pydantic.json_schema import JsonSchemaMode
 from sqlalchemy import MetaData
 
-from lifeboard.core.plugin import HasEntries, ServerPlugin
+from lifeboard.core.plugin import HasEntries, HasJobs, ServerPlugin
 from lifeboard.core.sync import check_sync_handlers
 from lifeboard.plugins import dummy, library
 
@@ -17,7 +18,7 @@ PLUGINS: list[ServerPlugin] = [
 ]
 
 SLUG = re.compile(r"[a-z][a-z0-9]*")
-_TOOL = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")  # the part after "<plugin id>_"
+_SNAKE = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 MAX_TOOL_NAME = 64  # Claude's tool-name limit; its pattern is ^[a-zA-Z0-9_-]{1,64}$
 
 
@@ -74,6 +75,7 @@ def validate_plugins(plugins: list[ServerPlugin]) -> None:
         except ValueError as exc:
             raise PluginRegistryError(str(exc)) from exc
         _validate_tools(plugin)
+        _validate_jobs(plugin)
         if isinstance(plugin, HasEntries) and not inspect.iscoroutinefunction(plugin.entries):
             raise PluginRegistryError(f"plugin {plugin.id!r} entries must be an async def method")
 
@@ -83,7 +85,7 @@ def _validate_tools(plugin: ServerPlugin) -> None:
     seen: set[str] = set()
     for tool in plugin.tools:
         prefix, _, rest = tool.name.partition("_")
-        if prefix != plugin.id or not _TOOL.fullmatch(rest) or len(tool.name) > MAX_TOOL_NAME:
+        if prefix != plugin.id or not _SNAKE.fullmatch(rest) or len(tool.name) > MAX_TOOL_NAME:
             raise PluginRegistryError(
                 f"plugin {plugin.id!r} tool name {tool.name!r} must be '{plugin.id}_<snake_case>',"
                 f" at most {MAX_TOOL_NAME} characters"
@@ -101,6 +103,24 @@ def _validate_tools(plugin: ServerPlugin) -> None:
             _check_schema(tool.name, field, model, mode)
         if not inspect.iscoroutinefunction(tool.handler):
             raise PluginRegistryError(f"tool {tool.name!r} handler must be an async def function")
+
+
+def _validate_jobs(plugin: ServerPlugin) -> None:
+    """Background jobs follow the Job contract (ADR 0019)."""
+    seen: set[str] = set()
+    for job in plugin.jobs if isinstance(plugin, HasJobs) else []:
+        what = f"plugin {plugin.id!r} job {job.name!r}"
+        if not _SNAKE.fullmatch(job.name):
+            raise PluginRegistryError(f"{what} must have a snake_case name")
+        if job.name in seen:
+            raise PluginRegistryError(f"duplicate job {job.name!r} in plugin {plugin.id!r}")
+        seen.add(job.name)
+        if not inspect.iscoroutinefunction(job.run):
+            raise PluginRegistryError(f"{what} run must be an async def function")
+        if not 0 < job.interval < math.inf:
+            raise PluginRegistryError(f"{what} interval must be more than 0 seconds")
+        if not 0 <= job.first_delay < math.inf:
+            raise PluginRegistryError(f"{what} first_delay must be 0 seconds or more")
 
 
 def _check_schema(tool: str, field: str, model: type[BaseModel], mode: JsonSchemaMode) -> None:

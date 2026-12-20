@@ -1,6 +1,7 @@
 """Server-side plugin contract.
 
-Optional parts a plugin class may add, beyond ServerPlugin: `entries` (see HasEntries).
+Optional parts a plugin class may add, beyond ServerPlugin: `entries` (see HasEntries),
+`sync` (HasSync) and `jobs` (HasJobs).
 """
 
 from collections.abc import Awaitable, Callable
@@ -80,6 +81,28 @@ class HasSync(Protocol):
     """Optional: a plugin whose writes may be queued offline."""
 
     sync: list[SyncHandler]
+
+
+@dataclass
+class Job:
+    """Background work the app repeats while it runs (ADR 0019).
+
+    `run` is an `async def` on a thread of its own, never in a request. It opens its own session
+    (`get_engine()`), and bounds its own waiting: a run that hangs only stops this job. A run that
+    raises is logged, and the next one still happens.
+    """
+
+    name: str  # snake_case, unique in the plugin; for the log
+    run: Callable[[], Awaitable[None]]
+    interval: float  # seconds from the end of one run to the start of the next
+    first_delay: float  # seconds from the app's start to the first run
+
+
+@runtime_checkable
+class HasJobs(Protocol):
+    """Optional: a plugin with background work."""
+
+    jobs: list[Job]
 
 
 class AttentionItem(BaseModel):
