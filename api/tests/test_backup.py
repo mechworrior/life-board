@@ -581,6 +581,7 @@ def test_the_loop_prunes_after_a_good_backup_only(
 ) -> None:
     monkeypatch.setenv("BACKUP_KEEP", "1")
     old = _put(store, datetime(2020, 1, 1, tzinfo=UTC))
+    _put(store, datetime(2020, 1, 2, tzinfo=UTC))  # else BACKUP_KEEP alone would protect `old`
     repair = _break_database("missing", db, monkeypatch)
     left: list[bool] = []
 
