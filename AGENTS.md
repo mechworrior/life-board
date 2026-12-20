@@ -40,13 +40,13 @@ Windows: use Git Bash and `UV="python -m uv"` (e.g. `make test UV="python -m uv"
 
 ```
 api/lifeboard/main.py      FastAPI app
-api/lifeboard/core/        settings, db, auth, json_body, writes, days, plugin (contract), registry, mcp_server (/mcp), ...
+api/lifeboard/core/        settings, db, auth, json_body, writes, days, entries, plugin (contract), registry, mcp_server (/mcp), ...
 api/lifeboard/plugins/     one package per plugin (router, tables, summary(), tools)
 api/migrations/            Alembic; released.txt lists every migration
 api/tests/                 pytest, incl. test_architecture.py
 web/shell/                 Vite + React app, plugin.ts contract, registry.ts
 web/plugins/<id>/          one folder per plugin
-web/api-client/            generated API client (never hand-edited), plus offline.ts (queue, copies), rows.ts (edits), answers.ts and days.ts
+web/api-client/            generated API client (never hand-edited), plus offline.ts (queue, copies), rows.ts (edits), answers.ts, days.ts, goals.ts, ui.tsx and row-form.tsx
 web/e2e/                   Playwright
 deploy/docker/             Dockerfile, compose.yml, Caddyfile, backup.Dockerfile (opt-in `backup` service, ADR 0020)
 docs/                      ROADMAP, OPERATIONS, WORKFLOW, plugins/, adr/
