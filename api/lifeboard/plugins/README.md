@@ -69,14 +69,16 @@ Datetimes go out in UTC; naive ones are taken to be UTC already.
 
 - The handler is `async def handler(ctx: Ctx, args: <input_model>) -> <output_model>`; both models are
   pydantic models.
-- The name is `<id>_<snake_case>`, for example `library_check_owned`. The description tells the agent
+- The name is `<id>_<snake_case>`, at most 64 characters (Claude's clients refuse a `.`), for example `library_check_owned`. The description tells the agent
   when to call it.
 - Tools are read-only: `ctx.session` is the same kind of write-refusing session `summary()` gets.
 - Raise `ToolInputError("...")` when the caller can fix the call; that message is shown. Any other
   exception is logged and reported without its message.
 
 Startup refuses a tool with a bad or duplicate name, no description, a model that is not a pydantic
-model, or a handler that is not `async def`.
+model or has no JSON schema with `type: object` at its root (MCP requires it; the input schema is
+built in validation mode, the output schema in serialization mode), or a handler that is not
+`async def`.
 
 Design note: `/api/summaries` gathers every plugin into one response, so one slow plugin
 delays every tile by up to the deadline (5s). If that hurts, the options are a summary

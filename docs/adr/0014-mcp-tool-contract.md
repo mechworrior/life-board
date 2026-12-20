@@ -14,7 +14,7 @@ This changes the plugin contract (`api/lifeboard/core/plugin.py`). Tony's handof
 ## Decision
 - A handler is `async def handler(ctx: Ctx, args: In) -> Out`. `McpTool` carries both models (`input_model`, `output_model`), so the server can publish both schemas and check both sides.
 - A tool is named `<plugin id>_<snake_case>`, at most 64 characters, for example `library_check_owned`. Claude's clients accept only `^[a-zA-Z0-9_-]{1,64}$` as a tool name ([tool use docs](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)). Plugin ids have no underscore, so names never clash between plugins.
-- Startup refuses a tool with a bad or duplicate name, an empty description, a model that is not a pydantic model, or a handler that is not `async def`.
+- Startup refuses a tool with a bad or duplicate name, an empty description, a model that is not a pydantic model or has no JSON schema whose root is an object (MCP requires one; input is checked in validation mode, output in serialization mode), or a handler that is not `async def`.
 - Tools are read-only. `Ctx.session` is the same kind of write-refusing session `summary()` gets ([0006](0006-read-only-summary-engine.md)).
 - A handler raises `ToolInputError` when the caller can fix the call; its message is shown to the caller. Any other exception is logged and reported without its message. It subclasses `ValueError`.
 

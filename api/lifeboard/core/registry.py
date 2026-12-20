@@ -4,6 +4,7 @@ import inspect
 import re
 
 from pydantic import BaseModel
+from pydantic.json_schema import JsonSchemaMode
 from sqlalchemy import MetaData
 
 from lifeboard.core.plugin import ServerPlugin
@@ -89,8 +90,26 @@ def _validate_tools(plugin: ServerPlugin) -> None:
             model = getattr(tool, field)
             if not (inspect.isclass(model) and issubclass(model, BaseModel)):
                 raise PluginRegistryError(f"tool {tool.name!r} {field} must be a pydantic model")
+            mode: JsonSchemaMode = "validation" if field == "input_model" else "serialization"
+            _check_schema(tool.name, field, model, mode)
         if not inspect.iscoroutinefunction(tool.handler):
             raise PluginRegistryError(f"tool {tool.name!r} handler must be an async def function")
+
+
+def _check_schema(tool: str, field: str, model: type[BaseModel], mode: JsonSchemaMode) -> None:
+    """The model has a JSON schema, and its root is an object (MCP requires that)."""
+    try:
+        schema = model.model_json_schema(mode=mode)
+    except Exception as exc:
+        raise PluginRegistryError(
+            f"tool {tool!r} {field} has no JSON schema ({type(exc).__name__}: {exc})"
+        ) from exc
+    if "$ref" in schema:  # a self-referencing model keeps its root in $defs
+        schema = schema.get("$defs", {}).get(schema["$ref"].rpartition("/")[2], {})
+    if schema.get("type") != "object":
+        raise PluginRegistryError(
+            f"tool {tool!r} {field} schema must have type 'object' at its root"
+        )
 
 
 def validate_metadata(metadata: MetaData, plugins: list[ServerPlugin]) -> None:
