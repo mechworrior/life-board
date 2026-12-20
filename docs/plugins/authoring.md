@@ -20,7 +20,7 @@ Put the tables and the API models in `models.py` (Library: `LibraryItem`, `Libra
 
 - Every `__tablename__` starts with `<id>_`, and every table is listed in the plugin's `tables`.
 - Prefix model names with the plugin's name too. Two models with one name get renamed in the generated client.
-- Annotate time columns with plain `datetime`, as `core/auth_models.py` does. SQLModel then stores them as its own `UTCDateTime`, which refuses naive values, and the generated migration runs as written. Do not copy Library's `sa_column=Column(UTCDateTime)`: the generated migration names `lifeboard.plugins.library.models.UTCDateTime()` without importing it, so it crashes, and a plugin may not import Library anyway.
+- Annotate time columns with plain `datetime`, as `api/lifeboard/core/auth_models.py` does. SQLModel then stores them as its own `UTCDateTime`, which refuses naive values, and the generated migration runs as written. Do not copy Library's `sa_column=Column(UTCDateTime)`: the generated migration names `lifeboard.plugins.library.models.UTCDateTime()` without importing it, so it crashes, and a plugin may not import Library anyway.
 - Library bounds its inputs to what SQLite can hold with `UtcDatetime` and `SqliteInt` in `models.py`. Plugins never import each other, so copy them for now. They move to `api/lifeboard/core/` together with `write_transaction` when a second plugin needs them.
 - Do not add foreign keys between synced rows: they may arrive in any order (`LibraryItemCollection`).
 
