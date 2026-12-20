@@ -160,6 +160,7 @@ export function useLookup(isbn: string | null) {
   return useQuery({
     queryKey: ["library", "lookup", isbn],
     enabled: isbn !== null,
+    networkMode: "always", // offline: fail now, don't wait silently
     retry: false,
     queryFn: async (): Promise<LookupResult> =>
       unwrap(
@@ -174,6 +175,7 @@ export function useCheckOwned(params: CheckOwnedParams | null) {
   return useQuery({
     queryKey: ["library", "check-owned", params],
     enabled: params !== null,
+    networkMode: "always", // offline: fail now, don't wait silently
     retry: false,
     queryFn: async (): Promise<CheckOwnedResponse> =>
       unwrap(

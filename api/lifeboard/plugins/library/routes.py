@@ -273,22 +273,23 @@ def _upsert_collection(
     return _collection_out(row)
 
 
-async def _cache_lookup(session: Session, client: NdlClient, isbn13: str) -> None:
-    """Try to have the lookup cached for check-owned; on any failure answer without it."""
+async def _cache_lookup(session: Session, client: NdlClient, isbn13: str) -> bool:
+    """Try to have the lookup cached for check-owned; False when NDL gave no answer."""
     has_copy = select(LibraryItem.id).where(
         LibraryItem.isbn13 == isbn13,
         LibraryItem.status != "gone",
         col(LibraryItem.deleted_at).is_(None),
     )
     if session.exec(has_copy).first() is not None:
-        return
+        return True
     try:
         async with asyncio.timeout(CHECK_OWNED_LOOKUP_S):
-            await lookup(session, client, isbn13)
+            return (await lookup(session, client, isbn13)).status != "unavailable"
     except TimeoutError:
         logger.info("check-owned lookup timed out")
     except Exception:
         logger.exception("check-owned lookup failed")
+    return False
 
 
 @router.get("/check-owned", response_model=CheckOwnedResponse)
@@ -305,9 +306,12 @@ async def get_check_owned(
     creator = creator if creator and normalize_name(creator) else None
     if not (isbn13 or title or creator):
         raise HTTPException(status_code=422, detail="give an isbn, title or creator")
+    looked_up = True
     if isbn13:  # series and volume of a special edition come from its cached lookup
-        await _cache_lookup(session, client, isbn13)
-    return check_owned_response(session, isbn=isbn13, title=title, creator=creator)
+        looked_up = await _cache_lookup(session, client, isbn13)
+    response = check_owned_response(session, isbn=isbn13, title=title, creator=creator)
+    response.lookup_unavailable = not looked_up
+    return response
 
 
 @router.get("/series-status", response_model=SeriesStatus)

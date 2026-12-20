@@ -10,6 +10,7 @@ from lifeboard.plugins.library.matching import (
     CheckOwnedArgs,
     SeriesStatusArgs,
     check_owned,
+    check_owned_for_session,
     check_owned_tool,
     series_status,
     series_status_tool,
@@ -384,7 +385,14 @@ def test_title_with_an_empty_reading_matches_nothing() -> None:
 
 def test_long_titles_are_matched_in_linear_time() -> None:
     started = time.monotonic()
-    for title in ("a" + " " * 200_000 + "b", "1 " * 100_000 + "x", "(" * 200_000):
+    for title in (
+        "a" + " " * 200_000 + "b",
+        "1 " * 100_000 + "x",
+        "(" * 200_000,
+        "(あ" + "文庫" * 100_000,
+        "特装版" * 70_000,
+        " 上" * 100_000 + "x",
+    ):
         assert check_owned(TITANS, title=title).verdict == "not_found"
     assert time.monotonic() - started < 10
 
@@ -403,3 +411,152 @@ def test_an_unknown_isbn_is_not_owned_through_another_book_by_the_same_creator()
     assert check_owned(items, isbn=EXPANSION, creator="山田浩子").verdict == "not_found"
     assert check_owned(items, isbn=REGULAR, creator="山田浩子").verdict == "owned"
     assert check_owned(items, creator="山田浩子").verdict == "owned"
+
+
+def _held(name: str, index: str | None = None, **kw) -> list[LibraryItem]:
+    return [_item("h", title=name, series=name if index else None, series_index=index, **kw)]
+
+
+@pytest.mark.parametrize(
+    ("items", "title", "verdict"),
+    [
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 上", "owned"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森(上)", "owned"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森（上）", "owned"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 上巻", "owned"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森上巻", "owned"),
+        (_held("ノルウェイの森", "上巻"), "ノルウェイの森 上", "owned"),
+        (_held("ノルウェイの森", "(上)"), "ノルウェイの森 上", "owned"),
+        (_held("ノルウェイの森", "中"), "ノルウェイの森 中", "owned"),
+        (_held("ノルウェイの森 上"), "ノルウェイの森(上)", "owned"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 下", "not_found"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森(下)", "not_found"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 下巻", "not_found"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 中", "not_found"),
+        (_held("ノルウェイの森", "上"), "森 上", "not_found"),
+        (_held("ノルウェイの森 上"), "ノルウェイの森 下", "not_found"),
+        (_held("海", "上"), "海上", "not_found"),
+        (_held("1Q84", "BOOK1"), "1Q84 BOOK 1", "owned"),
+        (_held("1Q84", "BOOK1"), "1Q84 BOOK1", "owned"),
+        (_held("1Q84", "BOOK 1"), "1Q84 BOOK1", "owned"),
+        (_held("1Q84", "BOOK1"), "1Q84 BOOK 2", "not_found"),
+        (_held("1Q84", "BOOK1"), "1Q84 BOOK 11", "not_found"),
+        (_held("1Q84", "BOOK1"), "1Q84 1", "not_found"),
+        (_held("The Jungle Book", "2"), "The Jungle Book 2", "owned"),
+        (_held("The Jungle Book", "2"), "The Jungle Book 1", "not_found"),
+    ],
+)
+def test_volumes_that_are_not_numbers(items, title, verdict) -> None:
+    assert check_owned(items, title=title).verdict == verdict
+
+
+def test_word_volume_given_apart_from_the_title() -> None:
+    items = _held("ノルウェイの森 上")
+    assert check_owned(items, series="ノルウェイの森", volume="上巻").verdict == "owned"
+    assert check_owned(items, series="ノルウェイの森", volume="下").verdict == "not_found"
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "進撃の巨人({}) (講談社コミックス)",
+        "進撃の巨人 {} 特装版",
+        "進撃の巨人（{}）【特装版】",
+        "進撃の巨人 {}巻 初回限定版 (講談社コミックス)",
+        "進撃の巨人 {} [通常版]",
+        "進撃の巨人 {} (ジャンプコミックスDIGITAL)",
+    ],
+)
+def test_edition_notes_after_a_volume_are_not_part_of_the_title(template) -> None:
+    result = check_owned(TITANS, title=template.format(3))
+    assert (result.verdict, result.matches) == ("owned", ["t3"])
+    for unowned in (4, 33, "四", "上"):
+        assert check_owned(TITANS, title=template.format(unowned)).verdict == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("items", "title", "verdict"),
+    [
+        (_held("容疑者Xの献身"), "容疑者Xの献身 (文春文庫)", "owned"),
+        (_held("容疑者Xの献身"), "容疑者Xの献身（中公文庫）", "owned"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 (上) (講談社文庫)", "owned"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 (下) (講談社文庫)", "not_found"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 (下 講談社文庫)", "not_found"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 (下巻 講談社文庫)", "not_found"),
+        (_held("ノルウェイの森", "上"), "ノルウェイの森 (後編)", "not_found"),
+        (_held("進撃の巨人", "3"), "進撃の巨人 (外伝)", "not_found"),
+        (_held("進撃の巨人", "3"), "進撃の巨人 (ジャンプコミックス 4)", "not_found"),
+        (_held("進撃の巨人", "3"), "進撃の巨人 (4 ジャンプコミックス)", "not_found"),
+        # These renumber the volumes: their 3 is another book.
+        (_held("進撃の巨人", "3"), "進撃の巨人 3 完全版", "not_found"),
+        (_held("進撃の巨人", "3"), "進撃の巨人 3 (講談社漫画文庫)", "not_found"),
+        (_held("別の本"), "(文春文庫)", "not_found"),
+    ],
+)
+def test_only_known_labels_are_dropped_from_a_title(items, title, verdict) -> None:
+    assert check_owned(items, title=title).verdict == verdict
+
+
+def test_number_glued_to_an_unknown_name_is_part_of_the_title() -> None:
+    assert check_owned(_held("ゴルゴ13外伝"), title="ゴルゴ13").verdict == "owned"
+
+
+def test_whole_title_can_be_a_series_name_that_ends_in_a_number() -> None:
+    items = [_item("a", title="撃墜", series="エリア88", series_index="5")]
+    assert check_owned(items, title="エリア 88").verdict == "owned"
+
+
+def _record_xml(title: str, creator: str | None = None) -> str:
+    return (
+        '<rss xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" '
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><channel><item>'
+        f"<dc:title>{title}</dc:title>"
+        + (f"<dc:creator>{creator}</dc:creator>" if creator else "")
+        + f'<dc:identifier xsi:type="dcndl:ISBN">{EXPANSION}</dc:identifier>'
+        "</item></channel></rss>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("held", "record", "verdict"),
+    [
+        ({"title": "容疑者Xの献身"}, ("容疑者Xの献身",), "different_edition"),
+        ({"lookup_metadata": {"title": "容疑者Xの献身"}}, ("容疑者Xの献身",), "different_edition"),
+        ({"title": "容疑者Xの献身", "status": "lent"}, ("容疑者Xの献身",), "different_edition"),
+        ({"title": "容疑者Xの献身", "status": "wishlist"}, ("容疑者Xの献身",), "wishlist"),
+        ({"title": "容疑者Xの献身", "status": "gone"}, ("容疑者Xの献身",), "not_found"),
+        ({"title": "容疑者Xの献身 解説"}, ("容疑者Xの献身",), "not_found"),
+        ({"title": "容疑者X"}, ("容疑者Xの献身",), "not_found"),
+        ({"title": "短編集", "author": "東野圭吾"}, ("短編集", "東野, 圭吾"), "different_edition"),
+        ({"title": "短編集", "author": "東野圭吾"}, ("短編集", "別の人"), "not_found"),
+        ({"title": "短編集", "author": "東野圭吾"}, ("短編集",), "different_edition"),
+        ({"title": "短編集"}, ("短編集", "東野, 圭吾"), "different_edition"),
+        ({"title": "短編集", "subtitle": "春"}, ("短編集 : 春",), "different_edition"),
+        ({"title": "短編集", "subtitle": "春"}, ("短編集 : 秋",), "not_found"),
+        # A book named like a series is not one of its volumes.
+        (
+            {"title": "進撃の巨人", "series": "進撃の巨人", "series_index": "3"},
+            ("進撃の巨人",),
+            "not_found",
+        ),
+        ({"title": "進撃の巨人 3"}, ("進撃の巨人",), "not_found"),
+    ],
+)
+def test_another_edition_of_a_book_without_a_volume(library_session, held, record, verdict) -> None:
+    held = dict(held)
+    author = held.pop("author", None)
+    creators = [{"name": author}] if author else []
+    library_session.add(_item("h", **held, creators=creators, isbn13=REGULAR))
+    library_session.add(
+        LibraryLookupCache(
+            isbn13=EXPANSION,
+            source="ndl",
+            status="found",
+            raw=_record_xml(*record),
+            fetched_at=NOW,
+        )
+    )
+    library_session.commit()
+    result = check_owned_for_session(library_session, isbn=EXPANSION)
+    assert (result.verdict, result.matches) == (verdict, [] if verdict == "not_found" else ["h"])

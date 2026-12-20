@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AddItemSheet from "./AddItemSheet";
+import CheckOwnedSheet from "./CheckOwnedSheet";
 import MobilePage from "./MobilePage";
 import Page from "./Page";
 import {
@@ -390,3 +391,60 @@ it("phone: after a save the detail and the list show the saved title", async () 
     await screen.findByRole("button", { name: /Omega/ }),
   ).toBeInTheDocument();
 });
+
+it("add: saving while offline fails instead of waiting for a connection", async () => {
+  renderWithQuery(<AddItemSheet />);
+  await openManualAdd();
+  type("Title", "Alpha");
+  mockApi(() => {
+    throw new TypeError("Failed to fetch");
+  });
+  act(() => onlineManager.setOnline(false));
+  click("Save");
+  expect(await screen.findByRole("alert")).toHaveTextContent(COULD_NOT_SAVE);
+});
+
+it("check owned: pressing Check again asks again, also after a failure", async () => {
+  const answers = [
+    () => Response.json({}, { status: 500 }),
+    () => ({ verdict: "not_found", items: [] }),
+    () => ({ verdict: "owned", items: [] }),
+  ];
+  const calls = mockApi(() => answers.shift()?.());
+  renderWithQuery(<CheckOwnedSheet />);
+  type("ISBN or title", "Alpha");
+  click("Check");
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  click("Check");
+  expect(await screen.findByText("Not in your library")).toBeInTheDocument();
+  click("Check");
+  expect(await screen.findByText("Already owned")).toBeInTheDocument();
+  expect(calls).toHaveLength(3);
+});
+
+it("check owned: checking while offline fails instead of showing nothing", async () => {
+  mockApi(() => {
+    throw new TypeError("Failed to fetch");
+  });
+  renderWithQuery(<CheckOwnedSheet />);
+  act(() => onlineManager.setOnline(false));
+  type("ISBN or title", "Alpha");
+  click("Check");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not check your library.",
+  );
+});
+
+it.each([true, false])(
+  "check owned: says when the ISBN could not be looked up (%s)",
+  async (lookup_unavailable) => {
+    mockApi(() => ({ verdict: "not_found", items: [], lookup_unavailable }));
+    renderWithQuery(<CheckOwnedSheet />);
+    type("ISBN or title", "9784088820002");
+    click("Check");
+    expect(await screen.findByText("Not in your library")).toBeInTheDocument();
+    expect(screen.queryAllByText(/another edition/)).toHaveLength(
+      lookup_unavailable ? 1 : 0,
+    );
+  },
+);

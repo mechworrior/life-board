@@ -445,6 +445,11 @@ export interface components {
             /** Items */
             items: components["schemas"]["LibraryItemOut"][];
             /**
+             * Lookup Unavailable
+             * @default false
+             */
+            lookup_unavailable: boolean;
+            /**
              * Verdict
              * @enum {string}
              */
