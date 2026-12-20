@@ -434,3 +434,17 @@ it("check owned: checking while offline fails instead of showing nothing", async
     "Could not check your library.",
   );
 });
+
+it.each([true, false])(
+  "check owned: says when the ISBN could not be looked up (%s)",
+  async (lookup_unavailable) => {
+    mockApi(() => ({ verdict: "not_found", items: [], lookup_unavailable }));
+    renderWithQuery(<CheckOwnedSheet />);
+    type("ISBN or title", "9784088820002");
+    click("Check");
+    expect(await screen.findByText("Not in your library")).toBeInTheDocument();
+    expect(screen.queryAllByText(/another edition/)).toHaveLength(
+      lookup_unavailable ? 1 : 0,
+    );
+  },
+);

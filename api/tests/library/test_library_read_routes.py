@@ -240,7 +240,7 @@ def test_check_owned_by_title_and_not_found(client) -> None:
     _add(client, title="吾輩は猫である", status="wishlist")
     assert _check(client, title="吾輩").json()["verdict"] == "wishlist"
     body = _check(client, isbn=NONE).json()
-    assert body == {"verdict": "not_found", "items": []}
+    assert body == {"verdict": "not_found", "items": [], "lookup_unavailable": False}
 
 
 def test_check_owned_422(client) -> None:
