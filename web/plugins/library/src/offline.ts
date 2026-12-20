@@ -6,6 +6,7 @@ import {
   createApiClient,
   type LibraryItemOut,
   type LocalRow,
+  NoCopyError,
   readCopy,
   updateCopy,
   withUnsent,
@@ -64,8 +65,6 @@ async function localItems() {
     copiedAt: syncedAt,
   };
 }
-
-export class NoCopyError extends Error {}
 
 export async function checkOwnedOffline(asked: {
   isbn?: string;

@@ -1,6 +1,8 @@
 import type { components, paths } from "./schema";
 
+export * from "./answers";
 export * from "./client";
+export * from "./days";
 export * from "./offline";
 export * from "./rows";
 export type { components, paths };
