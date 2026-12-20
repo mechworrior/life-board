@@ -234,7 +234,7 @@ def check_owned(
         found = [n.item for n in named if n.is_volume(names, in_title.volume)]
         # The whole title may itself be a name that ends in a number (ゴルゴ13).
         found = found or [n.item for n in named if n.is_named(cast(str, title))]
-    elif title or creator:
+    elif title or (creator and not isbn13):  # an author never identifies an ISBN
         found = [n.item for n in named if not title or _matches_title(n.item, title)]
     else:
         found = [n.item for n in named if series and n.is_named(series)]

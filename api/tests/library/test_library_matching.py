@@ -396,3 +396,10 @@ def test_tool_refuses_an_invalid_isbn(library_session) -> None:
             asyncio.run(check_owned_tool(_ctx(library_session), args))
     result = asyncio.run(check_owned_tool(_ctx(library_session), CheckOwnedArgs(isbn=" ")))
     assert result.verdict == "not_found"
+
+
+def test_an_unknown_isbn_is_not_owned_through_another_book_by_the_same_creator() -> None:
+    items = [_item("a", title="手帳", isbn13=REGULAR, creators=[{"name": "山田浩子"}])]
+    assert check_owned(items, isbn=EXPANSION, creator="山田浩子").verdict == "not_found"
+    assert check_owned(items, isbn=REGULAR, creator="山田浩子").verdict == "owned"
+    assert check_owned(items, creator="山田浩子").verdict == "owned"
