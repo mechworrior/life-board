@@ -40,3 +40,42 @@ its read transaction open and pins the WAL until it returns or the app restarts.
 `/api/summaries` answers for every plugin at once, so one slow plugin delays every tile by up
 to the summary deadline (5s); the logs name the plugin. A later version may move to a summary
 endpoint per plugin, or stream each result as it arrives.
+
+## Local development on Windows
+
+Run `make` from Git Bash. cmd.exe and PowerShell break the recipes, which use POSIX shell
+syntax. If the `uv` on your PATH is older than the lockfile needs, run it through Python
+instead: `make test UV="python -m uv"`. A `UV` value of several words is supported.
+
+`make up`, `make down` and `make logs` act on the compose project `lifeboard`, which holds
+the live data in its volumes, even when no containers exist. The guard,
+`scripts/live_guard.py` (stdlib Python, run as each recipe's first line), fails closed: they
+run only from the directory named in the pin file `~/.config/lifeboard/live-dir`, and only
+when no `lifeboard` container's `com.docker.compose.project.working_dir` label names another
+directory. With no pin, a pin naming another directory (a worktree, a `cp -r` copy, a nested
+copy), disagreeing labels, or docker unreachable, they refuse unless you set
+`CONFIRM_LIVE=1`. The guard refuses the same way from Git Bash, PowerShell or cmd.exe, and if
+Python is missing or the script fails, make stops. (`make up` also needs a POSIX `sh` on PATH:
+without one it stops on a syntax error.) It runs `python` on Windows and `python3` elsewhere; set `GUARD_PY=<interpreter>` to change that. After merging this guard, pin the
+main checkout once: `make pin-live CONFIRM_LIVE=1` from it (it refuses while containers run
+from another directory or docker is unreachable, even confirmed). Only `pin-live` writes the
+pin; `up`, `down` and `logs` never do. A `COMPOSE_PROJECT_NAME` that lowercases to
+`lifeboard` once stripped of other characters (`LifeBoard`, `life.board`) is guarded too,
+although compose itself rejects such names rather than normalising them. To run a separate
+stack from a worktree, give it its own project: `make up COMPOSE_PROJECT_NAME=lbtest` (no
+guard; it also gets its own volumes). To move the live stack, `make down` from the old
+directory, then `make pin-live CONFIRM_LIVE=1` and `make up` from the new one. A
+non-default `LIVE_PIN` and `LIVE_LABELS_FROM=<file>` (or `UNREACHABLE`) are test hooks and work only with
+`COMPOSE="echo ..."`: `echo` followed by plain words, with no `&&`, `;`, `$(...)` or quotes.
+With any other `COMPOSE` (`docker compose`, `docker-compose`, `podman compose`; on the
+command line or in the environment) they are refused, and a stub without a scratch
+`LIVE_PIN` is refused too (the real pin path is refused even when given explicitly), so a
+stubbed run never touches the real pin. The stub check covers only what reaches the guard
+script: `$(...)` and backticks in `COMPOSE` are expanded by the shell before the guard runs.
+
+## Repository gates
+
+The repo is private on a personal GitHub plan, so branch protection is unavailable (the API
+returns 403). CODEOWNERS and required checks are therefore advisory, not enforced: the real
+gate is CI passing plus Tony's merge click. CODEOWNERS stays as documentation (decided by
+Tony, 2026-11-07).

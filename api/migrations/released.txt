@@ -1,0 +1,8 @@
+# Released Alembic migrations: <revision> <sha256 of file bytes, CRLF->LF>  <filename>
+# A PR that adds a migration adds its line too (`make release-migrations`). Once a line is on
+# main, never change or delete it: fix a released migration with a new revision.
+25fe0203a888 1168d41cd5fb612ab897ab592e57fbf752bb2bf7272ad6eeec40523d47b67c83  20261103_25fe0203a888_initial.py
+17d9e7cda4f4 2086cc85c8b2eaaa495f2baa94ebf1c6b62949b91d79fdf48b22acd7f0813c1f  20261105_17d9e7cda4f4_setup_token_reset_passkeys.py
+70171a5ce8cc d73639bf53a967a2c5def90be0362333a2852cc85288efe50ffca32cbcef1456  20261105_70171a5ce8cc_auth_tables.py
+9c1e4d7a2b60 40f7203bbba93d4a0b597033dd519d3746e8b2a6157967fba58c707e3b03df20  20261105_9c1e4d7a2b60_session_credential.py
+f33490c21f62 9b1650d7fccd8dd9af680a548d540fc2b00a8538453bc026a9dd6551d7588b22  20261105_f33490c21f62_auth_round_2.py
