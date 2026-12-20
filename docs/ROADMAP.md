@@ -59,7 +59,7 @@ Not goals: a task manager, Notion as a backend, work email, multi-user.
 
 ## 3. Milestones
 
-Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4).
+Status as of 20 Dec 2026: M0, M1, M2 done (PR #1, PR #2 merged 5 Nov 2026); M3 Library done (PR #3), with ISBN barcode scanning (PR #4). M4 offline queue + sync done (PR pending).
 
 The PR that completes a milestone updates its status line here.
 
@@ -106,7 +106,8 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Needs:** M1 for registration and all web work. The backend slice doesn't need it and is in progress on `m3-library-api`.
 - **Done when:** an item added on the phone shows up on the desktop, and search finds it.
 
-### M4 — Offline queue + sync
+### M4 — Offline queue + sync ✅ (done 20 Dec 2026, PR pending)
+- **Delivered:** the queue, `POST /api/sync` and the Library copy (ADR 0017), and an installable app that opens offline (ADR 0018). New books are queued; changing a book the server has still needs a connection.
 - **Goal:** logging works with no signal.
 - **In:**
   - IndexedDB queue, `POST /api/sync`, pending badges, PWA install.

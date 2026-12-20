@@ -1,0 +1,34 @@
+# 0017. Offline queue, POST /api/sync and the plugin sync contract
+
+- Status: accepted
+- Date: 2026-12-20
+- Enforced by: `check_sync_handlers` (`api/lifeboard/core/sync.py`, run by `validate_plugins`); `api/tests/test_sync.py`, `api/tests/library/test_library_sync.py`, `web/shell/src/offline/queue.test.ts`, `web/shell/src/offline/shell.test.tsx`, `web/e2e/tests/offline.spec.ts`. The shared matching cases are `api/tests/library/fixtures/check_owned.json`.
+- Source: `docs/ROADMAP.md`, M4 and the sync invariants (device-made UUIDs, upsert `PUT`, last write wins, soft deletes).
+
+This changes the plugin contract (`api/lifeboard/core/plugin.py`, `web/shell/src/plugin.ts`). Tony's handoff of 2026-12-20 allows contract changes a milestone needs, with an ADR; he can still reverse it on return.
+
+## Context
+- A save without a connection failed at once. Books are added and checked in shops with no signal.
+- Writes were already safe to send twice, so a queue needs no new conflict rules.
+
+## Decision
+- **Server contract.** A plugin may have `sync: list[SyncHandler]` (`HasSync`). A handler names a `kind` of row, the pydantic model of its `PUT` body and `apply(session, id, body) -> bool`: true when the row is now as sent, false when a newer one was kept. Library's handlers call the function its `PUT` route calls. Startup refuses a bad or repeated kind, a model that is not pydantic, or an async `apply`.
+- **Route.** `POST /api/sync` takes up to 100 operations and answers one result each, in order: `applied`, `kept`, `refused` (with a reason) or `failed` (try again). Each operation has its own session, so one bad item changes nothing for the others. Login, CSRF, the 1 MiB limit and the JSON rules are those of every route.
+- **Queue.** One IndexedDB entry per row, holding the whole `PUT` body. A newer version replaces the waiting one; an older one never does. While a row waits, later saves of it join the queue, so they cannot be overtaken. An entry leaves only on `applied`, or when the user discards it; `kept` and `refused` stay on the Sync screen with the reason. A 401 keeps everything.
+- **Sending.** Under a Web Lock, so two tabs take turns. Without Web Locks (no secure context, where passkeys fail too) two tabs may send an entry twice, which the server takes as one.
+- **What is queued.** New rows, and edits or deletes of a row that still waits. Changing a row the server has needs a connection: an edit re-reads the row and changes only the edited fields, and a whole body from an old copy would undo what another device changed.
+- **Offline copy.** A plugin may have `pullOffline()` on the web side. Library pages through `GET /api/library/changes` by `(received_at, id)`, tombstones included. `received_at` is made strictly increasing inside the write lock, so the cursor never passes an unseen row.
+- **Offline answers** say that they are offline and how old the copy is. No match reads "Not in the copy on this device", and without a complete copy it is an error. The matching rules are ported to TypeScript by hand and run against one fixture with the Python ones.
+- **End of a session.** An expired session drops the copies and keeps the queue. Signing out clears both, after a warning when something is unsent.
+
+## Rejected
+- Replaying the stored HTTP requests: no per-item result, and a queue tied to URLs.
+- Background Sync: Chromium only, and it would send from the service worker, where nobody sees a 401.
+- A library (Dexie, idb, TanStack Query persistence): the browser API covers what is needed in about 300 lines.
+- Matching on the server only, or compiling the Python for the browser: the first does not work offline, the second costs megabytes.
+- Queueing offline edits of saved rows as partial changes: a second write format, for a case that can wait.
+
+## Consequences
+- A change to `matching.py` starts in the shared fixture and must be made in `matching.ts` too. The port reads only the digits 0 to 9 and knows no NDL lookup, so offline an ISBN finds that ISBN only, never "a different edition".
+- A device whose clock is ahead still wins over later edits elsewhere, as before.
+- The copy is readable by whoever can open the browser profile until the user signs out.

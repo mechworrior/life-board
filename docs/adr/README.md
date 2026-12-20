@@ -33,3 +33,5 @@ One page each: what was decided, why, what it was weighed against, and where it 
 | [0012](0012-hardening-stop-rule.md) | Hardening stop rule for input and secret validation | accepted |
 | [0013](0013-agent-first-repo-structure.md) | Agent-first repo structure | accepted |
 | [0014](0014-mcp-tool-contract.md) | MCP tool contract: typed, namespaced, read-only | accepted |
+| [0017](0017-offline-queue-and-sync-contract.md) | Offline queue, POST /api/sync and the plugin sync contract | accepted |
+| [0018](0018-hand-written-service-worker.md) | A small hand-written service worker | accepted |

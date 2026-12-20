@@ -64,6 +64,7 @@ Area rules: `api/AGENTS.md` and `web/AGENTS.md`. Claude Code loads them through 
 - `summary()` returns structured data, never HTML, and is read-only.
 - Notifications come only from `Summary.attention`.
 - MCP tools (`McpTool`) are read-only, typed and named `<id>_<snake_case>`; only a `ToolInputError` message reaches the caller (ADR 0014).
+- Optional `sync` handlers apply queued writes sent to `POST /api/sync`, through the same function as the `PUT` route (ADR 0017).
 - Contract files `api/lifeboard/core/plugin.py` and `web/shell/src/plugin.ts` change only with Tony's approval.
 <!-- source: Tony's standing rule (docs/ROADMAP.md escalation) -->
 
