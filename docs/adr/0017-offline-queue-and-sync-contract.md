@@ -24,7 +24,7 @@ This changes the plugin contract (`api/lifeboard/core/plugin.py`, `web/shell/src
 ## Rejected
 - Replaying the stored HTTP requests: no per-item result, and a queue tied to URLs.
 - Background Sync: Chromium only, and it would send from the service worker, where nobody sees a 401.
-- A library (Dexie, idb, TanStack Query persistence): the browser API covers what is needed in about 300 lines.
+- A library (Dexie, idb, TanStack Query persistence): the browser API covers what is needed in under 400 lines.
 - Matching on the server only, or compiling the Python for the browser: the first does not work offline, the second costs megabytes.
 - Queueing offline edits of saved rows as partial changes: a second write format, for a case that can wait.
 
