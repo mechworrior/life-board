@@ -19,8 +19,8 @@ rclone is a new tool in the stack, but not a dependency of the app. Tony can sti
 - The object name holds the time and the SHA-256 of the content: `lifeboard-<UTC time>-<sha256>.db`. There is no second file to lose, and a damaged object cannot match its own name.
 - Restore checks that hash, the integrity and the schema revision before it touches anything. The image carries `api/migrations/released.txt`, so a snapshot from a newer version is refused. An older one is upgraded by the app when it starts.
 - Restore renames the old database, never deletes it. It refuses while the app's name resolves on the compose network, and while SQLite says that any connection is open.
-- Retention deletes a backup only when it is older than `BACKUP_KEEP` days and at least `BACKUP_KEEP` newer ones exist, after a good backup, and only names of the form above in its own folder.
-- The time is fixed at 18:00 UTC (03:00 in Japan). The loop asks the bucket whether a backup exists since then, so a restart does not repeat one and a computer that was off catches up.
+- Retention deletes a backup only when it is older than `BACKUP_KEEP` days and at least `BACKUP_KEEP` newer ones exist, after a good backup, and only names of the form above in its own folder. A delete that is refused counts as a failure until it works.
+- The time is fixed at 18:00 UTC (03:00 in Japan). The loop asks the bucket whether a backup exists since then, so a restart does not repeat one and a computer that was off catches up. Names dated in the future (a clock was wrong) do not count, neither there nor for `restore latest`.
 
 ## Rejected
 - Litestream: decided against in the handoff. It also adds a process that writes next to the app all day.

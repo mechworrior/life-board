@@ -24,7 +24,8 @@ The commands here act on the live stack. They are Tony's, run from the live chec
 
 1. Make a private bucket, and keys that can list, read, write and delete in that bucket only.
    On Amazon S3 that is `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on its objects.
-2. Fill in the `BACKUP_*` lines in `.env` (`.env.example` explains each) and add `COMPOSE_PROFILES=backup`.
+2. Fill in the `BACKUP_*` lines in `.env` and add `COMPOSE_PROFILES=backup`. `.env.example` explains each. If your `.env`
+   is older than these settings, copy the whole backup block from there.
 3. Run `make up`. The first backup starts a minute later if there is none since the last 18:00 UTC.
 
 To back up at once, or to see what is stored:
@@ -54,12 +55,20 @@ After each good backup, old ones are deleted: those that are older than 30 days 
 
 ### When it fails
 
-`docker ps` shows the container as `unhealthy`, and its log has a line with `backup failed:` and the reason. It tries
-again every 10 minutes. A container that keeps restarting has a wrong setting; the log names it. The dashboard does
+Read the log with:
+
+```sh
+docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml logs backup
+```
+
+`docker ps` shows the container as `unhealthy`, and the log has a line with `backup failed:` and the reason. It tries
+again every 10 minutes. A container that keeps restarting has a wrong or missing setting; the log names it. The dashboard does
 not show a failed backup yet, so look now and then.
 
-- `SignatureDoesNotMatch`, `InvalidAccessKeyId` or `AccessDenied`: wrong keys, or keys without a permission from step 1.
+- `the backup is stored, but deleting old ones failed`: tonight's backup is fine. The keys may lack the delete permission.
+- `Forbidden`, `SignatureDoesNotMatch`, `InvalidAccessKeyId` or `AccessDenied`: wrong keys, or keys without a permission from step 1.
 - `NoSuchBucket` or `directory not found`: there is no such bucket. It is never created for you.
+- `the database stayed locked`: another program had it open for writing. It is tried again.
 - `the database is damaged`: nothing was uploaded. The older backups are still there.
 
 ### Restoring
@@ -70,7 +79,8 @@ docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml run --r
 make up
 ```
 
-Instead of `latest`, give a name from `list`. Nothing changes unless the download is complete, healthy and not from a
+Instead of `latest`, give a name from `list`. `latest` leaves out backups dated in the future, made while a clock was
+wrong; the log names them. Nothing changes unless the download is complete, healthy and not from a
 newer version of Life-Board. An older one is fine: the app upgrades it when it starts. Without `--replace` it refuses to
 touch an existing database.
 
@@ -86,7 +96,8 @@ Afterwards:
 - Passkeys and sessions are those of the backup. If you removed a stolen passkey since then, it works again: issue a
   setup token with `--reset-passkeys` at once (command at the end of "Local development on Windows").
 
-On a new machine: put `.env` back first, then run the restore command without `--replace`, then start the stack.
+On a new machine: put `.env` back first, then run the restore command without `--replace`. Then run
+`make pin-live CONFIRM_LIVE=1` once (`make up` refuses without it), and `make up`.
 
 ### By hand
 
@@ -95,7 +106,7 @@ is mid-write. SQLite itself takes a consistent copy while the app runs:
 
     sqlite3 lifeboard.db ".backup copy.db"
 
-To put a copy back by hand, stop the app, move `lifeboard.db`, `-wal` and `-shm` away together, and put the copy in place.
+To put a copy back by hand, stop the app, move `lifeboard.db` and the files `-wal`, `-shm` and `-journal` next to it away together, and put the copy in place.
 
 ## The app on phones
 
