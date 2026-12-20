@@ -1,0 +1,323 @@
+[
+  {
+    "name": "ISBN: exact copies only, owned before lent before wishlist",
+    "items": [
+      {"id": "w", "status": "wishlist", "isbn13": "9784065411100"},
+      {"id": "l", "status": "lent", "isbn13": "9784065411100"},
+      {"id": "o", "isbn13": "9784065411100"},
+      {"id": "g", "status": "gone", "isbn13": "9784065390924"},
+      {"id": "d", "isbn13": "9784065390924", "deleted": true},
+      {"id": "x", "title": "no isbn"}
+    ],
+    "asks": [
+      {"isbn": "978-4-06-541110-0", "verdict": "owned", "matches": ["o", "l", "w"]},
+      {"isbn": "9784065411100", "verdict": "owned", "matches": ["o", "l", "w"]},
+      {"isbn": "9784065390924", "verdict": "not_found", "matches": []},
+      {"isbn": "4065411106", "verdict": "owned", "matches": ["o", "l", "w"]}
+    ]
+  },
+  {
+    "name": "ISBN: lent and wishlist copies",
+    "items": [
+      {"id": "w", "status": "wishlist", "isbn13": "9784065411100"},
+      {"id": "l", "status": "lent", "isbn13": "9784065390924"}
+    ],
+    "asks": [
+      {"isbn": "9784065411100", "verdict": "wishlist", "matches": ["w"]},
+      {"isbn": "9784065390924", "verdict": "lent", "matches": ["l"]}
+    ]
+  },
+  {
+    "name": "gone and deleted books are not owned",
+    "items": [
+      {"id": "g", "status": "gone", "title": "砂の本"},
+      {"id": "d", "title": "砂の本", "deleted": true}
+    ],
+    "asks": [
+      {"title": "砂の本", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "a volume in the title",
+    "items": [
+      {"id": "v24", "status": "owned", "title": "シャングリラ・フロンティア", "series": "シャングリラ・フロンティア", "series_index": "24"},
+      {"id": "v25", "status": "wishlist", "title": "シャングリラ・フロンティア", "series": "シャングリラ・フロンティア", "series_index": "25"}
+    ],
+    "asks": [
+      {"title": "シャングリラ・フロンティア 24", "verdict": "owned", "matches": ["v24"]},
+      {"title": "シャングリラフロンティア（24）", "verdict": "owned", "matches": ["v24"]},
+      {"title": "シャングリラ・フロンティア 第24巻", "verdict": "owned", "matches": ["v24"]},
+      {"title": "シャングリラ・フロンティア 25", "verdict": "wishlist", "matches": ["v25"]},
+      {"title": "シャングリラ・フロンティア 26", "verdict": "not_found", "matches": []},
+      {"title": "シャングリラ・フロンティア", "verdict": "owned", "matches": ["v24", "v25"]},
+      {"title": "フロンティア", "verdict": "owned", "matches": ["v24", "v25"]}
+    ]
+  },
+  {
+    "name": "series and volume only looked up",
+    "items": [
+      {"id": "m", "metadata": {"title": "シャングリラ・フロンティア", "series": "シャングリラフロンティア", "series_index": "7", "title_yomi": "シャングリラ フロンティア"}}
+    ],
+    "asks": [
+      {"title": "シャングリラ・フロンティア 7", "verdict": "owned", "matches": ["m"]},
+      {"title": "しゃんぐりら ふろんてぃあ 7", "verdict": "owned", "matches": ["m"]},
+      {"title": "シャングリラ・フロンティア 8", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "my value beats the looked-up one",
+    "items": [
+      {"id": "m", "series": "別名", "series_index": "2", "metadata": {"title": "元の名", "series": "元の名", "series_index": "7"}}
+    ],
+    "asks": [
+      {"title": "別名 2", "verdict": "owned", "matches": ["m"]},
+      {"title": "元の名 2", "verdict": "owned", "matches": ["m"]},
+      {"title": "元の名 7", "verdict": "not_found", "matches": []},
+      {"title": "別名 7", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "any part of a title, subtitle or reading",
+    "items": [
+      {"id": "a", "title": "ほぼ日手帳の秘密", "subtitle": "14万人の使いかた", "title_yomi": "ホボニチ テチョウ ノ ヒミツ"},
+      {"id": "b", "status": "wishlist", "title": "別の本"}
+    ],
+    "asks": [
+      {"title": "手帳の秘密", "verdict": "owned", "matches": ["a"]},
+      {"title": "14万人", "verdict": "owned", "matches": ["a"]},
+      {"title": "4万人", "verdict": "not_found", "matches": []},
+      {"title": "ほぼにち てちょう", "verdict": "owned", "matches": ["a"]},
+      {"title": "ホボニチ", "verdict": "owned", "matches": ["a"]},
+      {"title": "存在しない", "verdict": "not_found", "matches": []},
+      {"title": "本", "verdict": "wishlist", "matches": ["b"]},
+      {"title": "・", "verdict": "not_found", "matches": []},
+      {"title": "、", "verdict": "not_found", "matches": []},
+      {"title": " ", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "titans",
+    "items": [
+      {"id": "t1", "title": "進撃の巨人 1", "series": "進撃の巨人", "series_index": "1", "title_yomi": "シンゲキ ノ キョジン"},
+      {"id": "t3", "title": "進撃の巨人", "series": "進撃の巨人", "series_index": "3", "title_yomi": "シンゲキ ノ キョジン"}
+    ],
+    "asks": [
+      {"title": "進撃の巨人 3", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人3", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人　３", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人(3)", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 第3巻", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 vol.3", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 Vol. 3", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 volume 3", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 #3", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人＃３", "verdict": "owned", "matches": ["t3"]},
+      {"title": "しんげきのきょじん 3", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 2", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人2", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 13", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 1", "verdict": "owned", "matches": ["t1"]},
+      {"title": "進撃の巨人", "verdict": "owned", "matches": ["t1", "t3"]},
+      {"title": "巨人", "verdict": "owned", "matches": ["t1", "t3"]},
+      {"title": "巨人 3", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 3 (講談社コミックス)", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 3 (講談社コミックス)(通常版)", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 3 限定版", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人(3) (週刊少年マガジンコミックス)", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 4 限定版", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 3 完全版", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 3 (講談社漫画文庫)", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 (外伝)", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 (ジャンプコミックス 4)", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 03", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 1000", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 10000", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人（3）【特装版】", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 3巻 初回限定版 (講談社コミックス)", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 3 [通常版]", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 3 (ジャンプコミックスDIGITAL)", "verdict": "owned", "matches": ["t3"]},
+      {"title": "進撃の巨人 四 特装版", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人 33 特装版", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "only a title, no series",
+    "items": [
+      {"id": "h", "title": "呪術廻戦 10"}
+    ],
+    "asks": [
+      {"title": "呪術廻戦 10", "verdict": "owned", "matches": ["h"]},
+      {"title": "呪術廻戦10", "verdict": "owned", "matches": ["h"]},
+      {"title": "呪術廻戦 1", "verdict": "not_found", "matches": []},
+      {"title": "呪術廻戦 100", "verdict": "not_found", "matches": []},
+      {"title": "呪術廻戦", "verdict": "owned", "matches": ["h"]},
+      {"title": "呪術", "verdict": "owned", "matches": ["h"]},
+      {"title": "呪術廻戦 第10巻", "verdict": "owned", "matches": ["h"]},
+      {"title": "10", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "extra words around a volume",
+    "items": [
+      {"id": "h", "title": "呪術廻戦 10 特装版"},
+      {"id": "i", "title": "新進撃の巨人 3"},
+      {"id": "j", "title": "ジョジョ 第3部"},
+      {"id": "k", "title": "ジョジョ 2010年版"}
+    ],
+    "asks": [
+      {"title": "呪術廻戦 10", "verdict": "owned", "matches": ["h"]},
+      {"title": "進撃の巨人3", "verdict": "not_found", "matches": []},
+      {"title": "ジョジョ 3", "verdict": "not_found", "matches": []},
+      {"title": "ジョジョ 20", "verdict": "not_found", "matches": []},
+      {"title": "ジョジョ 2010", "verdict": "owned", "matches": ["k"]}
+    ]
+  },
+  {
+    "name": "digit runs match whole",
+    "items": [
+      {"id": "a", "title": "X2 3"},
+      {"id": "b", "title": "2001年宇宙の旅"},
+      {"id": "c", "title": "ゴルゴ13"},
+      {"id": "d", "title": "C# 3"},
+      {"id": "e", "title": "1984"},
+      {"id": "f", "title": "Re 3"},
+      {"id": "g", "title": "1Q84 BOOK1"},
+      {"id": "h", "title": "謎解き1Q85"}
+    ],
+    "asks": [
+      {"title": "X23", "verdict": "not_found", "matches": []},
+      {"title": "X2 3", "verdict": "owned", "matches": ["a"]},
+      {"title": "X2 ・ 3", "verdict": "owned", "matches": ["a"]},
+      {"title": "2001", "verdict": "owned", "matches": ["b"]},
+      {"title": "200", "verdict": "not_found", "matches": []},
+      {"title": "ゴルゴ13", "verdict": "owned", "matches": ["c"]},
+      {"title": "ゴルゴ 13", "verdict": "owned", "matches": ["c"]},
+      {"title": "C# 3", "verdict": "owned", "matches": ["d"]},
+      {"title": "C# 4", "verdict": "not_found", "matches": []},
+      {"title": "1984", "verdict": "owned", "matches": ["e"]},
+      {"title": "Revol 3", "verdict": "not_found", "matches": []},
+      {"title": "Re 3", "verdict": "owned", "matches": ["f"]},
+      {"title": "1Q84", "verdict": "owned", "matches": ["g"]},
+      {"title": "1Q84 BOOK 1", "verdict": "owned", "matches": ["g"]},
+      {"title": "1Q84 BOOK 2", "verdict": "not_found", "matches": []},
+      {"title": "1Q85", "verdict": "not_found", "matches": []},
+      {"title": "1Q84 1", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "a number glued to a Latin name",
+    "items": [
+      {"id": "h", "title": "Other", "series": "1Q", "series_index": "84"}
+    ],
+    "asks": [
+      {"title": "1Q84", "verdict": "not_found", "matches": []},
+      {"title": "1Q 84", "verdict": "owned", "matches": ["h"]},
+      {"title": "1Q第84巻", "verdict": "owned", "matches": ["h"]},
+      {"title": "1Q（84）", "verdict": "owned", "matches": ["h"]}
+    ]
+  },
+  {
+    "name": "a series name ending in a number",
+    "items": [
+      {"id": "h", "title": "俺の列伝", "series": "ゴルゴ13", "series_index": "5"},
+      {"id": "e", "title": "撃墜", "series": "エリア88", "series_index": "5"}
+    ],
+    "asks": [
+      {"title": "ゴルゴ13", "verdict": "owned", "matches": ["h"]},
+      {"title": "ゴルゴ13 5", "verdict": "owned", "matches": ["h"]},
+      {"title": "ゴルゴ13 6", "verdict": "not_found", "matches": []},
+      {"title": "エリア 88", "verdict": "owned", "matches": ["e"]},
+      {"title": "エリア88 5", "verdict": "owned", "matches": ["e"]}
+    ]
+  },
+  {
+    "name": "upper, middle and lower volumes",
+    "items": [
+      {"id": "h", "title": "ノルウェイの森", "series": "ノルウェイの森", "series_index": "上"}
+    ],
+    "asks": [
+      {"title": "ノルウェイの森 上", "verdict": "owned", "matches": ["h"]},
+      {"title": "ノルウェイの森(上)", "verdict": "owned", "matches": ["h"]},
+      {"title": "ノルウェイの森（上）", "verdict": "owned", "matches": ["h"]},
+      {"title": "ノルウェイの森 上巻", "verdict": "owned", "matches": ["h"]},
+      {"title": "ノルウェイの森上巻", "verdict": "owned", "matches": ["h"]},
+      {"title": "ノルウェイの森 下", "verdict": "not_found", "matches": []},
+      {"title": "ノルウェイの森(下)", "verdict": "not_found", "matches": []},
+      {"title": "ノルウェイの森 中", "verdict": "not_found", "matches": []},
+      {"title": "森 上", "verdict": "not_found", "matches": []},
+      {"title": "ノルウェイの森 (上) (講談社文庫)", "verdict": "owned", "matches": ["h"]},
+      {"title": "ノルウェイの森 (下) (講談社文庫)", "verdict": "not_found", "matches": []},
+      {"title": "ノルウェイの森 (下 講談社文庫)", "verdict": "not_found", "matches": []},
+      {"title": "ノルウェイの森 (後編)", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "a volume word inside a title",
+    "items": [
+      {"id": "h", "title": "海", "series": "海", "series_index": "上"},
+      {"id": "m", "series": "1Q84", "series_index": "BOOK 1", "title": "1Q84"},
+      {"id": "n", "title": "The Jungle Book", "series": "The Jungle Book", "series_index": "2"},
+      {"id": "p", "title": "ノルウェイの森 上"}
+    ],
+    "asks": [
+      {"title": "海上", "verdict": "not_found", "matches": []},
+      {"title": "海 上", "verdict": "owned", "matches": ["h"]},
+      {"title": "1Q84 BOOK1", "verdict": "owned", "matches": ["m"]},
+      {"title": "1Q84 book 1", "verdict": "owned", "matches": ["m"]},
+      {"title": "1Q84 BOOK 2", "verdict": "not_found", "matches": []},
+      {"title": "1Q84 BOOK 11", "verdict": "not_found", "matches": []},
+      {"title": "The Jungle Book 2", "verdict": "owned", "matches": ["n"]},
+      {"title": "the jungle book", "verdict": "owned", "matches": ["n"]},
+      {"title": "The Jungle Book 1", "verdict": "not_found", "matches": []},
+      {"title": "ノルウェイの森(上)", "verdict": "owned", "matches": ["p"]},
+      {"title": "ノルウェイの森 下", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "publisher labels in brackets",
+    "items": [
+      {"id": "h", "title": "容疑者Xの献身"}
+    ],
+    "asks": [
+      {"title": "容疑者Xの献身 (文春文庫)", "verdict": "owned", "matches": ["h"]},
+      {"title": "容疑者Xの献身（中公文庫）", "verdict": "owned", "matches": ["h"]},
+      {"title": "容疑者xノ献身", "verdict": "not_found", "matches": []},
+      {"title": "ようぎしゃX", "verdict": "not_found", "matches": []},
+      {"title": "(文春文庫)", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "width, case, spaces and dots",
+    "items": [
+      {"id": "a", "title": "ＤＵＮＥ　砂の惑星"},
+      {"id": "b", "title": "Straße nach Σίσυφος"},
+      {"id": "c", "title": "ﾊﾝﾀｰ×ﾊﾝﾀｰ"}
+    ],
+    "asks": [
+      {"title": "dune 砂の惑星", "verdict": "owned", "matches": ["a"]},
+      {"title": "Dune", "verdict": "owned", "matches": ["a"]},
+      {"title": "STRASSE", "verdict": "owned", "matches": ["b"]},
+      {"title": "σίσυφος", "verdict": "owned", "matches": ["b"]},
+      {"title": "ΣΊΣΥΦΟΣ", "verdict": "owned", "matches": ["b"]},
+      {"title": "ハンター×ハンター", "verdict": "owned", "matches": ["c"]},
+      {"title": "ハンター・×ハンター", "verdict": "owned", "matches": ["c"]}
+    ]
+  },
+  {
+    "name": "titles with regular expression characters",
+    "items": [
+      {"id": "a", "title": "What If? (2)"},
+      {"id": "b", "title": "C++ [入門] 3"}
+    ],
+    "asks": [
+      {"title": "What If?", "verdict": "owned", "matches": ["a"]},
+      {"title": "What If? 2", "verdict": "owned", "matches": ["a"]},
+      {"title": "What If", "verdict": "owned", "matches": ["a"]},
+      {"title": "C++", "verdict": "owned", "matches": ["b"]},
+      {"title": "C++ [入門]", "verdict": "owned", "matches": ["b"]},
+      {"title": "[入門]", "verdict": "owned", "matches": ["b"]},
+      {"title": ".*", "verdict": "not_found", "matches": []},
+      {"title": "W.at", "verdict": "not_found", "matches": []}
+    ]
+  }
+]

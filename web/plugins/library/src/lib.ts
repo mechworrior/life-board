@@ -43,7 +43,7 @@ function names(list: unknown): string[] {
     .filter((n): n is string => typeof n === "string" && n.trim() !== "");
 }
 
-function metaText(item: LibraryItemOut, field: string): string {
+export function metaText(item: LibraryItemOut, field: string): string {
   const v = item.metadata?.[field];
   return typeof v === "string" || typeof v === "number" ? String(v) : "";
 }
