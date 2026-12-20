@@ -25,7 +25,11 @@ export default function CheckOwnedSheet() {
       setParams(null);
       return;
     }
-    setParams(isbn ? { isbn } : { title: value });
+    const next = isbn ? { isbn } : { title: value };
+    // The same question has the same query key, so ask again by hand.
+    if (params?.isbn === next.isbn && params?.title === next.title)
+      void result.refetch();
+    else setParams(next);
   }
 
   return (
