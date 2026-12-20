@@ -238,7 +238,9 @@ def test_check_owned_different_edition(client) -> None:
 
 def test_check_owned_by_title_and_not_found(client) -> None:
     _add(client, title="吾輩は猫である", status="wishlist")
-    assert _check(client, title="吾輩").json()["verdict"] == "wishlist"
+    assert _check(client, title="吾輩は猫である").json()["verdict"] == "wishlist"
+    body = _check(client, title="吾輩").json()
+    assert (body["verdict"], [i["title"] for i in body["items"]]) == ("maybe", ["吾輩は猫である"])
     body = _check(client, isbn=NONE).json()
     assert body == {"verdict": "not_found", "items": [], "lookup_unavailable": False}
 

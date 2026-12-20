@@ -70,6 +70,7 @@ def test_do_i_already_own_this(shelf: None, mode: str) -> None:
         "Do I own volume 24 of the series?": {"series": SERIES, "volume": 24},
         "Do I own volume 25 of the series?": {"series": SERIES, "volume": 25},
         "Do I own Dune?": {"title": "Dune"},
+        "Do I own the series?": {"title": SERIES},
         f"Do I own {SERIES} 25?": {"title": f"{SERIES} 25"},
         "Do I own Neuromancer?": {"title": "Neuromancer"},
     }
@@ -93,6 +94,7 @@ def test_do_i_already_own_this(shelf: None, mode: str) -> None:
             ("owned", ["v24"]),
             ("not_found", []),
             ("wishlist", ["dune"]),
+            ("maybe", ["v24", "v23"]),
             ("not_found", []),
             ("not_found", []),
         ]
@@ -152,7 +154,12 @@ def test_check_owned_agrees_with_the_http_route(client: TestClient, make_ndl_cli
     app = create_app()
     app.dependency_overrides[get_ndl_client] = lambda: make_ndl_client()
     http = auth_client(app)
-    for query in ({"title": f"{SERIES} 24"}, {"isbn": EXPANSION}, {"title": "nope"}):
+    for query in (
+        {"title": f"{SERIES} 24"},
+        {"isbn": EXPANSION},
+        {"title": SERIES},
+        {"title": "nope"},
+    ):
         route = http.get("/api/library/check-owned", params=query).json()
         tool = call(client, "library_check_owned", query)["structuredContent"]
         assert tool["verdict"] == route["verdict"]

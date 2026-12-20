@@ -60,6 +60,7 @@ The server README has the full rules (deadline, `busy`, number limits).
 - Give every client a timeout (`new_http_client`). Pass it in as a FastAPI dependency (`get_ndl_client`), so tests can replace it.
 - Hold no transaction across the call. `lookup` rolls back, fetches, then writes in `write_transaction`.
 - A failed call is an answer, not a 500: `lookup` returns `unavailable`. Saving never waits for it; `retry_job.py` fills the gaps later.
+- Keep "the service does not have it" apart from "no usable answer". Only a complete search result without the book is `not_found`, and ends the retries; a timeout, an error or an unreadable page is `unavailable` and is tried again.
 - Work on a timer is a `Job` in the plugin's `jobs` ([ADR 0019](../adr/0019-background-jobs.md)). It runs on its own thread, so it never holds up a request. Library retries its lookups once a day this way.
 - Cache the raw response, so a better parser can read it again.
 - **Tests never touch the network.** Record real responses in a `fixtures` folder next to the plugin's tests and serve them with `httpx.MockTransport` (`make_ndl_client` in `api/tests/library/conftest.py`). A guard in `api/tests/conftest.py` refuses any other connection.
@@ -70,7 +71,7 @@ A plugin that shows data from a service keeps a copy. The GitHub plugin is the e
 - When a refresh fails, the last good data stays. Store why it failed and when the data is from, and show both.
 - Treat the answer as untrusted: check it with pydantic models, cap its size, and build links yourself (`client.py`).
 - Obey rate limits: after a 429, ask nothing until the time the service gives.
-- A missing or refused key is a state the page explains, not an error. Never log the key, and never log an HTTP library's message about a bad header: it can quote the key.
+- A missing or refused key is a state the page explains, not an error. A refused one is also an attention item until a refresh works; a missing key or a passing network problem is not. Never log the key, and never log an HTTP library's message about a bad header: it can quote the key.
 - Use a fake clock in job tests (`api/tests/test_jobs.py`), never a sleep.
 
 Ask Tony before adding a dependency or a service that needs a key.

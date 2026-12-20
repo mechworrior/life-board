@@ -49,8 +49,8 @@
       {"title": "シャングリラ・フロンティア 第24巻", "verdict": "owned", "matches": ["v24"]},
       {"title": "シャングリラ・フロンティア 25", "verdict": "wishlist", "matches": ["v25"]},
       {"title": "シャングリラ・フロンティア 26", "verdict": "not_found", "matches": []},
-      {"title": "シャングリラ・フロンティア", "verdict": "owned", "matches": ["v24", "v25"]},
-      {"title": "フロンティア", "verdict": "owned", "matches": ["v24", "v25"]}
+      {"title": "シャングリラ・フロンティア", "verdict": "maybe", "matches": ["v24", "v25"]},
+      {"title": "フロンティア", "verdict": "maybe", "matches": ["v24", "v25"]}
     ]
   },
   {
@@ -83,13 +83,13 @@
       {"id": "b", "status": "wishlist", "title": "別の本"}
     ],
     "asks": [
-      {"title": "手帳の秘密", "verdict": "owned", "matches": ["a"]},
-      {"title": "14万人", "verdict": "owned", "matches": ["a"]},
+      {"title": "手帳の秘密", "verdict": "maybe", "matches": ["a"]},
+      {"title": "14万人", "verdict": "maybe", "matches": ["a"]},
       {"title": "4万人", "verdict": "not_found", "matches": []},
-      {"title": "ほぼにち てちょう", "verdict": "owned", "matches": ["a"]},
-      {"title": "ホボニチ", "verdict": "owned", "matches": ["a"]},
+      {"title": "ほぼにち てちょう", "verdict": "maybe", "matches": ["a"]},
+      {"title": "ホボニチ", "verdict": "maybe", "matches": ["a"]},
       {"title": "存在しない", "verdict": "not_found", "matches": []},
-      {"title": "本", "verdict": "wishlist", "matches": ["b"]},
+      {"title": "本", "verdict": "maybe", "matches": ["b"]},
       {"title": "・", "verdict": "not_found", "matches": []},
       {"title": "、", "verdict": "not_found", "matches": []},
       {"title": " ", "verdict": "not_found", "matches": []}
@@ -117,8 +117,8 @@
       {"title": "進撃の巨人2", "verdict": "not_found", "matches": []},
       {"title": "進撃の巨人 13", "verdict": "not_found", "matches": []},
       {"title": "進撃の巨人 1", "verdict": "owned", "matches": ["t1"]},
-      {"title": "進撃の巨人", "verdict": "owned", "matches": ["t1", "t3"]},
-      {"title": "巨人", "verdict": "owned", "matches": ["t1", "t3"]},
+      {"title": "進撃の巨人", "verdict": "maybe", "matches": ["t1", "t3"]},
+      {"title": "巨人", "verdict": "maybe", "matches": ["t1", "t3"]},
       {"title": "巨人 3", "verdict": "not_found", "matches": []},
       {"title": "進撃の巨人 3 (講談社コミックス)", "verdict": "owned", "matches": ["t3"]},
       {"title": "進撃の巨人 3 (講談社コミックス)(通常版)", "verdict": "owned", "matches": ["t3"]},
@@ -150,8 +150,8 @@
       {"title": "呪術廻戦10", "verdict": "owned", "matches": ["h"]},
       {"title": "呪術廻戦 1", "verdict": "not_found", "matches": []},
       {"title": "呪術廻戦 100", "verdict": "not_found", "matches": []},
-      {"title": "呪術廻戦", "verdict": "owned", "matches": ["h"]},
-      {"title": "呪術", "verdict": "owned", "matches": ["h"]},
+      {"title": "呪術廻戦", "verdict": "maybe", "matches": ["h"]},
+      {"title": "呪術", "verdict": "maybe", "matches": ["h"]},
       {"title": "呪術廻戦 第10巻", "verdict": "owned", "matches": ["h"]},
       {"title": "10", "verdict": "not_found", "matches": []}
     ]
@@ -169,7 +169,7 @@
       {"title": "進撃の巨人3", "verdict": "not_found", "matches": []},
       {"title": "ジョジョ 3", "verdict": "not_found", "matches": []},
       {"title": "ジョジョ 20", "verdict": "not_found", "matches": []},
-      {"title": "ジョジョ 2010", "verdict": "owned", "matches": ["k"]}
+      {"title": "ジョジョ 2010", "verdict": "maybe", "matches": ["k"]}
     ]
   },
   {
@@ -188,7 +188,7 @@
       {"title": "X23", "verdict": "not_found", "matches": []},
       {"title": "X2 3", "verdict": "owned", "matches": ["a"]},
       {"title": "X2 ・ 3", "verdict": "owned", "matches": ["a"]},
-      {"title": "2001", "verdict": "owned", "matches": ["b"]},
+      {"title": "2001", "verdict": "maybe", "matches": ["b"]},
       {"title": "200", "verdict": "not_found", "matches": []},
       {"title": "ゴルゴ13", "verdict": "owned", "matches": ["c"]},
       {"title": "ゴルゴ 13", "verdict": "owned", "matches": ["c"]},
@@ -197,7 +197,7 @@
       {"title": "1984", "verdict": "owned", "matches": ["e"]},
       {"title": "Revol 3", "verdict": "not_found", "matches": []},
       {"title": "Re 3", "verdict": "owned", "matches": ["f"]},
-      {"title": "1Q84", "verdict": "owned", "matches": ["g"]},
+      {"title": "1Q84", "verdict": "maybe", "matches": ["g"]},
       {"title": "1Q84 BOOK 1", "verdict": "owned", "matches": ["g"]},
       {"title": "1Q84 BOOK 2", "verdict": "not_found", "matches": []},
       {"title": "1Q85", "verdict": "not_found", "matches": []},
@@ -223,10 +223,10 @@
       {"id": "e", "title": "撃墜", "series": "エリア88", "series_index": "5"}
     ],
     "asks": [
-      {"title": "ゴルゴ13", "verdict": "owned", "matches": ["h"]},
+      {"title": "ゴルゴ13", "verdict": "maybe", "matches": ["h"]},
       {"title": "ゴルゴ13 5", "verdict": "owned", "matches": ["h"]},
       {"title": "ゴルゴ13 6", "verdict": "not_found", "matches": []},
-      {"title": "エリア 88", "verdict": "owned", "matches": ["e"]},
+      {"title": "エリア 88", "verdict": "maybe", "matches": ["e"]},
       {"title": "エリア88 5", "verdict": "owned", "matches": ["e"]}
     ]
   },
@@ -267,7 +267,7 @@
       {"title": "1Q84 BOOK 2", "verdict": "not_found", "matches": []},
       {"title": "1Q84 BOOK 11", "verdict": "not_found", "matches": []},
       {"title": "The Jungle Book 2", "verdict": "owned", "matches": ["n"]},
-      {"title": "the jungle book", "verdict": "owned", "matches": ["n"]},
+      {"title": "the jungle book", "verdict": "maybe", "matches": ["n"]},
       {"title": "The Jungle Book 1", "verdict": "not_found", "matches": []},
       {"title": "ノルウェイの森(上)", "verdict": "owned", "matches": ["p"]},
       {"title": "ノルウェイの森 下", "verdict": "not_found", "matches": []}
@@ -295,10 +295,10 @@
     ],
     "asks": [
       {"title": "dune 砂の惑星", "verdict": "owned", "matches": ["a"]},
-      {"title": "Dune", "verdict": "owned", "matches": ["a"]},
-      {"title": "STRASSE", "verdict": "owned", "matches": ["b"]},
-      {"title": "σίσυφος", "verdict": "owned", "matches": ["b"]},
-      {"title": "ΣΊΣΥΦΟΣ", "verdict": "owned", "matches": ["b"]},
+      {"title": "Dune", "verdict": "maybe", "matches": ["a"]},
+      {"title": "STRASSE", "verdict": "maybe", "matches": ["b"]},
+      {"title": "σίσυφος", "verdict": "maybe", "matches": ["b"]},
+      {"title": "ΣΊΣΥΦΟΣ", "verdict": "maybe", "matches": ["b"]},
       {"title": "ハンター×ハンター", "verdict": "owned", "matches": ["c"]},
       {"title": "ハンター・×ハンター", "verdict": "owned", "matches": ["c"]}
     ]
@@ -310,14 +310,284 @@
       {"id": "b", "title": "C++ [入門] 3"}
     ],
     "asks": [
-      {"title": "What If?", "verdict": "owned", "matches": ["a"]},
+      {"title": "What If?", "verdict": "maybe", "matches": ["a"]},
       {"title": "What If? 2", "verdict": "owned", "matches": ["a"]},
-      {"title": "What If", "verdict": "owned", "matches": ["a"]},
-      {"title": "C++", "verdict": "owned", "matches": ["b"]},
-      {"title": "C++ [入門]", "verdict": "owned", "matches": ["b"]},
-      {"title": "[入門]", "verdict": "owned", "matches": ["b"]},
+      {"title": "What If", "verdict": "maybe", "matches": ["a"]},
+      {"title": "C++", "verdict": "maybe", "matches": ["b"]},
+      {"title": "C++ [入門]", "verdict": "maybe", "matches": ["b"]},
+      {"title": "[入門]", "verdict": "maybe", "matches": ["b"]},
       {"title": ".*", "verdict": "not_found", "matches": []},
       {"title": "W.at", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "only an exact title is owned, a similar one is a maybe",
+    "items": [
+      {"id": "messiah", "title": "Dune Messiah", "title_yomi": "デューン メサイア"},
+      {"id": "wish", "status": "wishlist", "title": "Children of Dune"},
+      {"id": "lent", "status": "lent", "title": "The Road to Dune"},
+      {"id": "gone", "status": "gone", "title": "Dune"}
+    ],
+    "asks": [
+      {"title": "Dune", "verdict": "maybe", "matches": ["messiah", "lent", "wish"]},
+      {"title": "dune messiah", "verdict": "owned", "matches": ["messiah"]},
+      {"title": "でゅーん めさいあ", "verdict": "owned", "matches": ["messiah"]},
+      {"title": "でゅーん", "verdict": "maybe", "matches": ["messiah"]},
+      {"title": "children of dune", "verdict": "wishlist", "matches": ["wish"]},
+      {"title": "The Road to Dune", "verdict": "lent", "matches": ["lent"]},
+      {"title": "Dune Messiah 2", "verdict": "not_found", "matches": []},
+      {"title": "Dune Messiah Returns", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "an exact title hides the similar ones",
+    "items": [
+      {"id": "messiah", "title": "Dune Messiah"},
+      {"id": "dune", "status": "wishlist", "title": "Dune"}
+    ],
+    "asks": [
+      {"title": "Dune", "verdict": "wishlist", "matches": ["dune"]}
+    ]
+  },
+  {
+    "name": "a series name without a volume is a maybe",
+    "items": [
+      {"id": "v1", "title": "ワンピース", "series": "ワンピース", "series_index": "1", "title_yomi": "ワンピース"},
+      {"id": "v2", "title": "ワンピース 2", "title_yomi": "ワンピース"},
+      {"id": "v3", "metadata": {"title": "ワンピース", "series": "ワンピース", "series_index": "3"}},
+      {"id": "v4", "title": "ワンピース", "series_index": "4"},
+      {"id": "v5", "title": "冒険の夜明け", "series": "ワンピース", "series_index": "5"}
+    ],
+    "asks": [
+      {"title": "ワンピース", "verdict": "maybe", "matches": ["v1", "v2", "v3", "v4", "v5"]},
+      {"title": "わんぴーす", "verdict": "maybe", "matches": ["v1", "v2", "v3", "v4", "v5"]},
+      {"title": "ワンピース (ジャンプコミックス)", "verdict": "maybe", "matches": ["v1", "v2", "v3", "v4", "v5"]},
+      {"title": "ワンピース 2", "verdict": "owned", "matches": ["v2"]},
+      {"title": "ワンピース 6", "verdict": "not_found", "matches": []},
+      {"title": "冒険の夜明け", "verdict": "owned", "matches": ["v5"]}
+    ]
+  },
+  {
+    "name": "a book with its own title in a series",
+    "items": [
+      {"id": "d1", "title": "Dune", "series": "Dune Chronicles", "series_index": "1"},
+      {"id": "d2", "title": "Dune Messiah", "series": "Dune Chronicles", "series_index": "2"}
+    ],
+    "asks": [
+      {"title": "Dune", "verdict": "owned", "matches": ["d1"]},
+      {"title": "Dune Messiah", "verdict": "owned", "matches": ["d2"]},
+      {"title": "Dune Chronicles", "verdict": "maybe", "matches": ["d1", "d2"]},
+      {"title": "Dune Chronicles 2", "verdict": "owned", "matches": ["d2"]}
+    ]
+  },
+  {
+    "name": "a series named like its first book",
+    "items": [
+      {"id": "d2", "title": "Dune Messiah", "series": "Dune", "series_index": "2"}
+    ],
+    "asks": [
+      {"title": "Dune", "verdict": "maybe", "matches": ["d2"]}
+    ]
+  },
+  {
+    "name": "my own series name beside the looked-up one",
+    "items": [
+      {"id": "m", "series": "別名", "series_index": "2", "metadata": {"title": "元の名", "series": "元の名", "series_index": "2"}}
+    ],
+    "asks": [
+      {"title": "元の名", "verdict": "maybe", "matches": ["m"]},
+      {"title": "別名", "verdict": "maybe", "matches": ["m"]}
+    ]
+  },
+  {
+    "name": "edition notes are not part of a title on either side",
+    "items": [
+      {"id": "x", "title": "容疑者Xの献身 (文春文庫)"},
+      {"id": "y", "title": "聖女の救済 特装版 小冊子付き"}
+    ],
+    "asks": [
+      {"title": "容疑者Xの献身", "verdict": "owned", "matches": ["x"]},
+      {"title": "容疑者Xの献身 (文春文庫)", "verdict": "owned", "matches": ["x"]},
+      {"title": "容疑者Xの献身 (角川文庫)", "verdict": "owned", "matches": ["x"]},
+      {"title": "容疑者X", "verdict": "maybe", "matches": ["x"]},
+      {"title": "聖女の救済", "verdict": "maybe", "matches": ["y"]}
+    ]
+  },
+  {
+    "name": "an exact title without its edition note beats a similar one with it",
+    "items": [
+      {"id": "guide", "title": "砂の本 限定版 解説書"},
+      {"id": "book", "title": "砂の本"}
+    ],
+    "asks": [
+      {"title": "砂の本 限定版", "verdict": "owned", "matches": ["book"]}
+    ]
+  },
+  {
+    "name": "a wish does not hide the volumes already here",
+    "items": [
+      {"id": "w", "status": "wishlist", "title": "ONE PIECE"},
+      {"id": "v1", "title": "ONE PIECE", "series": "ONE PIECE", "series_index": "1", "title_yomi": "ワン ピース"},
+      {"id": "v2", "status": "lent", "title": "ONE PIECE 2"},
+      {"id": "v3", "status": "wishlist", "title": "ONE PIECE", "series": "ONE PIECE", "series_index": "3"}
+    ],
+    "asks": [
+      {"title": "ONE PIECE", "verdict": "maybe", "matches": ["v1", "v2", "w", "v3"]},
+      {"title": "ONE PIECE (ジャンプコミックス)", "verdict": "maybe", "matches": ["v1", "v2", "w", "v3"]},
+      {"title": "ONE PIECE 1", "verdict": "owned", "matches": ["v1"]},
+      {"title": "ONE PIECE 3", "verdict": "wishlist", "matches": ["v3"]}
+    ]
+  },
+  {
+    "name": "a wish with an edition note, and one by reading",
+    "items": [
+      {"id": "w", "status": "wishlist", "title": "ワンピース (ジャンプコミックス)"},
+      {"id": "v1", "title": "ONE PIECE", "series": "ONE PIECE", "series_index": "1", "title_yomi": "ワン ピース"}
+    ],
+    "asks": [
+      {"title": "ワンピース (ジャンプコミックス)", "verdict": "maybe", "matches": ["v1", "w"]},
+      {"title": "ワンピース", "verdict": "maybe", "matches": ["v1", "w"]}
+    ]
+  },
+  {
+    "name": "a wish for another edition of a book already here",
+    "items": [
+      {"id": "w", "status": "wishlist", "title": "砂の本 特装版"},
+      {"id": "o", "title": "砂の本"}
+    ],
+    "asks": [
+      {"title": "砂の本 特装版", "verdict": "maybe", "matches": ["o", "w"]},
+      {"title": "砂の本", "verdict": "owned", "matches": ["o", "w"]}
+    ]
+  },
+  {
+    "name": "a wish for a name that ends in a number",
+    "items": [
+      {"id": "w", "status": "wishlist", "title": "ゴルゴ13"},
+      {"id": "v5", "title": "ゴルゴ13", "series": "ゴルゴ13", "series_index": "5"}
+    ],
+    "asks": [
+      {"title": "ゴルゴ13", "verdict": "maybe", "matches": ["v5", "w"]},
+      {"title": "ゴルゴ13 5", "verdict": "owned", "matches": ["v5"]}
+    ]
+  },
+  {
+    "name": "a wish stays a wish when only wishes or similar titles are here",
+    "items": [
+      {"id": "w", "status": "wishlist", "title": "Dune"},
+      {"id": "m", "title": "Dune Messiah"},
+      {"id": "v", "status": "wishlist", "title": "Dune", "series": "Dune", "series_index": "2"}
+    ],
+    "asks": [
+      {"title": "Dune", "verdict": "wishlist", "matches": ["w"]}
+    ]
+  },
+  {
+    "name": "volumes whose series is written differently",
+    "items": [
+      {"id": "v3", "title": "SPY×FAMILY", "series": "スパイファミリー", "series_index": "3"},
+      {"id": "v4", "status": "lent", "title": "SPY×FAMILY", "series": "スパイファミリー", "series_index": "4"},
+      {"id": "v5", "title": "SPY×FAMILY 5"}
+    ],
+    "asks": [
+      {"title": "SPY×FAMILY", "verdict": "maybe", "matches": ["v3", "v5", "v4"]},
+      {"title": "スパイファミリー", "verdict": "maybe", "matches": ["v3", "v4"]},
+      {"title": "SPY×FAMILY 4", "verdict": "lent", "matches": ["v4"]}
+    ]
+  },
+  {
+    "name": "one volume, also twice, whose series is written differently",
+    "items": [
+      {"id": "a", "title": "SPY×FAMILY", "series": "スパイファミリー", "series_index": "3"},
+      {"id": "b", "title": "SPY×FAMILY", "series": "スパイファミリー", "series_index": "第3巻"}
+    ],
+    "asks": [
+      {"title": "SPY×FAMILY", "verdict": "owned", "matches": ["a", "b"]}
+    ]
+  },
+  {
+    "name": "volumes of which only some have the series written differently",
+    "items": [
+      {"id": "v3", "status": "lent", "title": "SPY×FAMILY", "series": "スパイファミリー", "series_index": "3"},
+      {"id": "v1", "title": "SPY×FAMILY", "series": "SPY×FAMILY", "series_index": "1"},
+      {"id": "v2", "title": "SPY×FAMILY 2"},
+      {"id": "x", "title": "外伝の夜", "series": "SPY×FAMILY", "series_index": "4"}
+    ],
+    "asks": [
+      {"title": "SPY×FAMILY", "verdict": "maybe", "matches": ["v1", "v2", "x", "v3"]},
+      {"title": "外伝の夜", "verdict": "owned", "matches": ["x"]}
+    ]
+  },
+  {
+    "name": "a book without a volume beside volumes of the same name",
+    "items": [
+      {"id": "box", "title": "進撃の巨人"},
+      {"id": "v1", "title": "進撃の巨人", "series": "進撃の巨人", "series_index": "1"},
+      {"id": "v2", "title": "進撃の巨人 2"}
+    ],
+    "asks": [
+      {"title": "進撃の巨人", "verdict": "owned", "matches": ["box"]}
+    ]
+  },
+  {
+    "name": "a first book beside another one of a series named like it",
+    "items": [
+      {"id": "d1", "title": "Dune", "series": "Dune Chronicles", "series_index": "1"},
+      {"id": "d2", "title": "Dune Messiah", "series": "Dune", "series_index": "2"}
+    ],
+    "asks": [
+      {"title": "Dune", "verdict": "owned", "matches": ["d1"]}
+    ]
+  },
+  {
+    "name": "a book without a volume beside one volume",
+    "items": [
+      {"id": "a", "title": "SPY×FAMILY"},
+      {"id": "b", "title": "SPY×FAMILY", "series": "スパイファミリー", "series_index": "3"}
+    ],
+    "asks": [
+      {"title": "SPY×FAMILY", "verdict": "owned", "matches": ["a", "b"]}
+    ]
+  },
+  {
+    "name": "similar with and without the edition note",
+    "items": [
+      {"id": "guide", "title": "砂の本 限定版 解説書"},
+      {"id": "other", "title": "砂の本 外伝"}
+    ],
+    "asks": [
+      {"title": "砂の本 限定版", "verdict": "maybe", "matches": ["guide"]},
+      {"title": "砂の本 限定版 (講談社コミックス)", "verdict": "maybe", "matches": ["guide"]},
+      {"title": "砂の本", "verdict": "maybe", "matches": ["guide", "other"]}
+    ]
+  },
+  {
+    "name": "a number that is part of a longer word is no volume",
+    "items": [
+      {"id": "t", "title": "進撃の巨人3部作"}
+    ],
+    "asks": [
+      {"title": "進撃の巨人 3", "verdict": "not_found", "matches": []},
+      {"title": "進撃の巨人", "verdict": "maybe", "matches": ["t"]}
+    ]
+  },
+  {
+    "name": "title and subtitle together",
+    "items": [
+      {"id": "s", "title": "Sapiens", "subtitle": "A Brief History of Humankind"},
+      {"id": "n", "metadata": {"title": "短編集 (新潮文庫)", "subtitle": "春"}},
+      {"id": "v", "title": "シャンフロ", "series": "シャンフロ", "series_index": "24", "subtitle": "クソゲーハンター"}
+    ],
+    "asks": [
+      {"title": "Sapiens: A Brief History of Humankind", "verdict": "owned", "matches": ["s"]},
+      {"title": "sapiens a brief history of humankind", "verdict": "owned", "matches": ["s"]},
+      {"title": "Sapiens：A Brief History of Humankind", "verdict": "owned", "matches": ["s"]},
+      {"title": "Sapiens", "verdict": "owned", "matches": ["s"]},
+      {"title": "A Brief History of Humankind", "verdict": "maybe", "matches": ["s"]},
+      {"title": "Sapiens: A Graphic History", "verdict": "not_found", "matches": []},
+      {"title": "短編集 : 春", "verdict": "owned", "matches": ["n"]},
+      {"title": "短編集 : 秋", "verdict": "not_found", "matches": []},
+      {"title": "シャンフロ : クソゲーハンター", "verdict": "maybe", "matches": ["v"]}
     ]
   }
 ]

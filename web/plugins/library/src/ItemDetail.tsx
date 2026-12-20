@@ -155,7 +155,12 @@ export function ItemDetail({
       </div>
       {item.metadata_pending && (
         <p className="text-sm text-neutral-500">
-          Details pending (NDL has no record yet)
+          Details pending (NDL has not answered yet)
+        </p>
+      )}
+      {item.metadata_source === "ndl" && !item.metadata && (
+        <p className="text-sm text-neutral-500">
+          Not found, fill in by hand. NDL has no record of this ISBN.
         </p>
       )}
       {item.isbn13 && (

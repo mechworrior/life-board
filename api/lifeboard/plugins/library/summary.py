@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlmodel import col, select
 
 from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
-from lifeboard.plugins.library.models import LibraryItem, effective
+from lifeboard.plugins.library.models import LibraryItem, effective, lookup_missed
 
 PENDING_GRACE = timedelta(days=3)
 LENT_LIMIT = timedelta(days=30)
@@ -18,6 +18,16 @@ def _aware(dt: datetime) -> datetime:
 
 def _name(item: LibraryItem) -> str:
     return effective(item, "title") or "(untitled)"
+
+
+def _to_fill_in(item: LibraryItem) -> bool:
+    """NDL does not have it, its title or author is missing, and I have not saved it since."""
+    return (
+        lookup_missed(item)
+        and not (item.title and item.creators)
+        and item.metadata_fetched_at is not None
+        and item.updated_at < item.metadata_fetched_at
+    )
 
 
 async def summary(ctx: Ctx, range: DateRange) -> Summary:
@@ -47,6 +57,15 @@ async def summary(ctx: Ctx, range: DateRange) -> Summary:
                 AttentionItem(
                     id=f"library-pending-{item.id}",
                     title=f"Lookup still pending: {_name(item)}",
+                    detail=item.isbn13,
+                    action="open",
+                )
+            )
+        if _to_fill_in(item):
+            attention.append(
+                AttentionItem(
+                    id=f"library-not-found-{item.id}",
+                    title=f"Not found, fill in by hand: {_name(item)}",
                     detail=item.isbn13,
                     action="open",
                 )

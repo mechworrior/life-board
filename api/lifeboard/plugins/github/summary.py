@@ -13,6 +13,7 @@ from lifeboard.core.plugin import (
 )
 from lifeboard.core.settings import Settings
 from lifeboard.plugins.github.models import (
+    ErrorKind,
     GithubItem,
     GithubItemOut,
     GithubOverview,
@@ -20,6 +21,18 @@ from lifeboard.plugins.github.models import (
     item_url,
     personal_owners,
 )
+
+# What to do about a token that GitHub refuses (TOKEN_ERRORS).
+_TOKEN_ATTENTION: dict[ErrorKind, tuple[str, str]] = {
+    "token_rejected": (
+        "GitHub refused the token",
+        "It is wrong, expired or revoked. docs/OPERATIONS.md says how to make a new one.",
+    ),
+    "forbidden": (
+        "The GitHub token lacks a permission",
+        "docs/OPERATIONS.md lists the ones it needs.",
+    ),
+}
 
 
 def _out(item: GithubItem) -> GithubItemOut:
@@ -67,10 +80,18 @@ async def summary(ctx: Ctx) -> Summary:
             "assigned_issues": len(now.assigned_issues) if known else None,
         },
         attention=[
+            *_token_attention(now.error),
             *(_attention("review", "Review", pr) for pr in now.review_requests),
             *(_attention("ci", "CI failing on", pr) for pr in failing),
         ],
     )
+
+
+def _token_attention(error: ErrorKind | None) -> list[AttentionItem]:
+    if error not in _TOKEN_ATTENTION:
+        return []
+    title, detail = _TOKEN_ATTENTION[error]
+    return [AttentionItem(id="github-token", title=title, detail=detail, action="open")]
 
 
 def _attention(kind: str, label: str, pr: GithubItemOut) -> AttentionItem:

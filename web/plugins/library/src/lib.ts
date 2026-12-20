@@ -17,6 +17,7 @@ export const VERDICT_LABEL: Record<string, string> = {
   different_edition: "You own a different edition",
   lent: "Lent out",
   wishlist: "On your wishlist",
+  maybe: "Maybe: no exact match",
   not_found: "Not in your library",
 };
 
