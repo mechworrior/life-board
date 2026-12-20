@@ -319,12 +319,14 @@ for (const state of ["waiting", "kept"])
 test("after an outage, a server that takes 3 s to answer is not taken for a dead one", async ({
   browser,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const { context, page } = await visited(browser, proxy.url);
   const title = "Slow Iota";
-  proxy.rules = { "/api": "down" };
+  proxy.rules = { "/api": "hang" };
   await page.goto("/apps/library");
-  await expect(page.getByText(/Offline answer/)).toBeVisible();
+  await expect(page.getByText(/Offline answer/)).toBeVisible({
+    timeout: 20_000,
+  });
   // On the server, but not in this device's copy.
   const response = await context.request.put(
     `${BASE_URL}/api/library/items/${crypto.randomUUID()}`,

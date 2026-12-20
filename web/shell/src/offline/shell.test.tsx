@@ -292,19 +292,18 @@ it("a save still held by its form is not shown as unsent, until its time is over
   await screen.findByText("pings: 3");
   close();
   server.up = false;
-  void sendOrQueue(write(), () => new Promise(() => {}));
-  await waitFor(async () => expect(await listQueue()).toHaveLength(1));
+  await enqueue(write(1));
+  void sendOrQueue(write(2), () => new Promise(() => {}));
+  await waitFor(async () => expect(await listQueue()).toHaveLength(2));
   open("/sync");
-  // Settled once the queue has been read.
-  expect(
-    await screen.findByText("Everything is on the server."),
-  ).toBeInTheDocument();
-  await waitFor(() => expect(syncTab()).toHaveAccessibleName("Sync"));
+  expect(await screen.findByText("Book 1")).toBeInTheDocument();
+  expect(screen.queryByText("Book 2")).not.toBeInTheDocument();
+  expect(syncTab()).toHaveAccessibleName("Sync, 1 unsent");
   const now = Date.now();
   vi.spyOn(Date, "now").mockReturnValue(now + 11_000);
   // Nothing tells the app: it looks again by itself.
   await waitFor(
-    () => expect(syncTab()).toHaveAccessibleName("Sync, 1 unsent"),
+    () => expect(syncTab()).toHaveAccessibleName("Sync, 2 unsent"),
     { timeout: 3_000 },
   );
 });

@@ -35,6 +35,6 @@ This changes the plugin contract (`api/lifeboard/core/plugin.py`, `web/shell/src
 - A device whose clock is ahead still wins over later edits elsewhere, as before.
 - An offline edit that loses is lost as a whole, also where it touched other fields; the Sync screen names the book. Merging would need the queue to keep the changed fields.
 - After 999 offline edits of one waiting row the microseconds reach the next millisecond, and the guarantee ends.
-- A server that stops answering costs one long wait. For the next 15 seconds, or until it answers, requests that this device can answer itself wait 2 seconds. Those short waits do not prolong the 15 seconds, so a slow server is found again. An offline answer on screen is asked again every 20 seconds and when the connection is back.
+- A server that stops answering costs one long wait. For 15 seconds after that timeout, or until it answers, requests that this device can answer itself wait 2 seconds. Those short waits do not prolong the 15 seconds, so a slow server is found again. An offline answer on screen is asked again every 20 seconds and when the connection is back.
 - While a waiting row that another device changed is still unsent, a search can match its old text in the list.
 - The copy is readable by whoever can open the browser profile until the user signs out.

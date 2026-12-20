@@ -66,7 +66,7 @@ const queued = async () => (await listQueue()).map((e) => e.id);
 beforeEach(() => clearOfflineData());
 afterEach(() => vi.restoreAllMocks());
 
-it("after a request without an answer the next ones wait less, for a while", async () => {
+it("after a request that timed out the next ones wait less, for a while", async () => {
   let now = Date.now() + 3_600_000; // long after any failure of an earlier test
   vi.spyOn(Date, "now").mockImplementation(() => now);
   const timeout = vi.spyOn(AbortSignal, "timeout");
@@ -75,8 +75,13 @@ it("after a request without an answer the next ones wait less, for a while", asy
     return timeout.mock.lastCall?.[0];
   };
   await enqueue(write("a"));
-  expect(waits()).toBe(8_000);
+  // Refused at once: waiting costs nothing, so nothing changes.
   server(offline);
+  await sendQueue();
+  expect(waits()).toBe(8_000);
+  server(() => {
+    throw new DOMException("", "TimeoutError");
+  });
   await sendQueue();
   expect(waits()).toBe(2_000);
   // A slow server keeps failing the short wait. That must not prolong it.

@@ -21,7 +21,7 @@ export function isUnreachable(error: unknown): boolean {
   );
 }
 
-// For a while after a request without an answer, the next ones don't wait for one as long.
+// For a while after a request that timed out, the next ones don't wait for an answer as long.
 const GONE_FOR_MS = 15_000;
 const GONE_WAIT_MS = 2_000;
 let goneUntil = 0;
@@ -32,7 +32,7 @@ export const waitForServer = (ms: number) =>
 
 // A request cut off by the short wait proves nothing about a slow server, so it must not prolong
 // it. Such a request ends soon after the short waits do.
-function noAnswer() {
+function timedOut() {
   const now = Date.now();
   if (now > goneUntil + 2 * GONE_WAIT_MS) goneUntil = now + GONE_FOR_MS;
 }
@@ -46,11 +46,10 @@ const middleware: Middleware = {
     return request;
   },
   onError({ error }) {
-    if (isUnreachable(error)) noAnswer();
+    if ((error as Error).name === "TimeoutError") timedOut();
   },
   onResponse({ request, response }) {
-    if (isUnreachable(response)) noAnswer();
-    else goneUntil = 0;
+    goneUntil = 0;
     if (
       response.status === 401 &&
       !new URL(request.url).pathname.startsWith("/api/auth/")

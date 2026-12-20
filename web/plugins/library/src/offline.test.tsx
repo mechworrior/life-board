@@ -394,7 +394,7 @@ it("a waiting book deleted in another tab stays deleted when this one saves", as
 
 // ---- how long a request waits ----
 
-it("the list and a save wait less for a server that just gave no answer; a hold outlasts the wait", async () => {
+it("the list and a save wait less for a server that just timed out; a hold outlasts the wait", async () => {
   // Long after any failure of an earlier test.
   const now = Date.now() + HOURS;
   vi.spyOn(Date, "now").mockReturnValue(now);
@@ -406,17 +406,24 @@ it("the list and a save wait less for a server that just gave no answer; a hold 
     held = ((await listQueue())[0].heldUntil ?? 0) - now;
   };
   await addBook("Alpha");
+  await saveCopy([]);
   const [wait] = waits();
   expect(wait).toBe(8_000);
   expect(held).toBeGreaterThan(wait);
   cleanup();
 
-  goOffline();
+  mockApi(() => {
+    throw new DOMException("", "TimeoutError");
+  });
   renderWithQuery(<MobilePage />);
-  await screen.findByText(/Could not load|Offline answer|No items/);
+  await screen.findByText(/Offline answer/);
   expect(waits()).toEqual([8_000]);
   cleanup();
   await addBook("Beta");
+  expect(waits()).toEqual([2_000]);
+  cleanup();
+  renderWithQuery(<MobilePage />);
+  await screen.findByText(/Offline answer/);
   expect(waits()).toEqual([2_000]);
 });
 
