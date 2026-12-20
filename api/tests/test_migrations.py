@@ -395,5 +395,5 @@ def test_upgraded_database_passes_the_startup_check(data_dir: Path) -> None:
 
 def test_database_behind_head_is_refused(data_dir: Path) -> None:
     command.upgrade(Config(toml_file=str(API_DIR / "pyproject.toml")), "9c1e4d7a2b60")
-    with pytest.raises(ConfigError, match=r"9c1e4d7a2b60.*1bf00b6d6409.*make migrate"):
+    with pytest.raises(ConfigError, match=rf"9c1e4d7a2b60.*{SCHEMA_HEAD}.*make migrate"):
         require_migrated(get_settings())

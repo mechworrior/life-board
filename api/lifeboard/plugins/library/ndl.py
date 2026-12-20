@@ -1,15 +1,18 @@
 """NDL OpenSearch client and parser."""
 
+import logging
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 import httpx
 from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
+from lifeboard.plugins.library.db import write_transaction
 from lifeboard.plugins.library.fts import index_item
 from lifeboard.plugins.library.models import (
     BookAttrs,
@@ -20,6 +23,8 @@ from lifeboard.plugins.library.models import (
     LookupResult,
 )
 from lifeboard.plugins.library.normalize import normalize_isbn, normalize_name
+
+logger = logging.getLogger(__name__)
 
 NDL_OPENSEARCH_URL = "https://ndlsearch.ndl.go.jp/api/opensearch"
 
@@ -66,9 +71,15 @@ class NdlClient:
         return response.text
 
 
+# Loading the CA bundle takes 0.1 s or more, and every check-owned request gets a client.
+_ssl_context = lru_cache(maxsize=1)(httpx.create_ssl_context)
+
+
 def new_http_client() -> httpx.AsyncClient:
     """An HTTP client with a short timeout; the caller closes it."""
-    return httpx.AsyncClient(timeout=10, headers={"User-Agent": "life-board"})
+    return httpx.AsyncClient(
+        timeout=10, headers={"User-Agent": "life-board"}, verify=_ssl_context()
+    )
 
 
 async def get_ndl_client() -> AsyncIterator[NdlClient]:
@@ -204,12 +215,12 @@ async def lookup(session: Session, client: NdlClient, isbn13: str) -> LookupResu
     except (httpx.HTTPError, ET.ParseError):
         return LookupResult(isbn13=isbn13, status="unavailable")
     status = "found" if record else "not_found"
-    session.merge(
-        LibraryLookupCache(
-            isbn13=isbn13, source="ndl", status=status, raw=raw, fetched_at=datetime.now(UTC)
+    with write_transaction(session):
+        session.merge(
+            LibraryLookupCache(
+                isbn13=isbn13, source="ndl", status=status, raw=raw, fetched_at=datetime.now(UTC)
+            )
         )
-    )
-    session.commit()
     if record is None:
         return LookupResult(isbn13=isbn13, status="not_found")
     return _result(isbn13, record)
@@ -226,25 +237,32 @@ async def retry_pending(session: Session, client: NdlClient) -> int:
     session.rollback()
     resolved = 0
     for item_id, isbn13 in pending:
-        result = await lookup(session, client, isbn13)
-        if result.status != "found":
-            continue
-        # Re-read after the await: the item may have changed while we fetched.
-        item = session.get(LibraryItem, item_id, populate_existing=True)
+        try:
+            resolved += await _retry_one(session, client, item_id, isbn13)
+        except Exception:  # one bad record must not stop the others
+            session.rollback()
+            logger.exception("library retry of item %s failed", item_id)
+    return resolved
+
+
+async def _retry_one(session: Session, client: NdlClient, item_id: str, isbn13: str) -> bool:
+    result = await lookup(session, client, isbn13)
+    if result.status != "found":
+        return False
+    with write_transaction(session):
+        # Re-read under the lock: the item may have changed while we fetched.
+        item = session.get(LibraryItem, item_id)
         if (
             item is None
             or item.isbn13 != isbn13
             or not item.metadata_pending
             or item.deleted_at is not None
         ):
-            session.rollback()
-            continue
+            return False
         item.lookup_metadata = result.metadata
         item.metadata_source = "ndl"
         item.metadata_fetched_at = datetime.now(UTC)
         item.metadata_pending = False
         session.add(item)
         index_item(session, item)
-        session.commit()
-        resolved += 1
-    return resolved
+    return True

@@ -1,4 +1,6 @@
+import re
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -6,9 +8,12 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlmodel import Session
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, create_engine
 
 from lifeboard.core.db import get_engine
+from lifeboard.core.settings import get_settings
 
 if TYPE_CHECKING:
     from lifeboard.plugins.library.ndl import NdlClient
@@ -56,3 +61,44 @@ def make_ndl_client(ndl_calls: list[str]) -> Callable[..., "NdlClient"]:
         return NdlClient(httpx.AsyncClient(transport=httpx.MockTransport(handler or serve)))
 
     return make
+
+
+@contextmanager
+def rival_after_read(table: str, rival: Callable[[Session], object], nth: int = 1):
+    """Run `rival` on its own connection right after the main engine's nth SELECT from `table`.
+
+    That is the worst moment for a read-then-write: the read is done, the write is not. If the
+    write lock is already held the rival can't get in, so it runs once the block is over, as a
+    waiting request would. Either way both writes happen, in a fixed order, without sleeping.
+    """
+    rival_engine = create_engine(get_settings().database_url, connect_args={"timeout": 0})
+    seen = 0
+    waiting = False
+
+    def run() -> None:
+        with Session(rival_engine) as session:
+            rival(session)
+
+    def after_execute(conn, cursor, statement, *_) -> None:
+        nonlocal seen, waiting
+        if not (statement.startswith("SELECT") and re.search(rf"FROM {table}\b", statement)):
+            return
+        seen += 1
+        if seen == nth:
+            try:
+                run()
+            except OperationalError as exc:
+                if "locked" not in str(exc):
+                    raise
+                waiting = True
+
+    engine = get_engine()
+    event.listen(engine, "after_cursor_execute", after_execute)
+    try:
+        yield
+    finally:
+        event.remove(engine, "after_cursor_execute", after_execute)
+    assert seen >= nth, f"SELECT number {nth} from {table} never ran"
+    if waiting:
+        run()
+    rival_engine.dispose()

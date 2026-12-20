@@ -15,6 +15,7 @@ import { Tile } from "./Tile";
 import {
   type Call,
   echoPut,
+  fakeLibrary,
   makeItem,
   mockApi,
   renderWithQuery,
@@ -62,7 +63,9 @@ function listHandler(items = [makeItem({ title: "Berserk" })]) {
     if (c.path === "/api/library/collections")
       return { collections: [{ id: "c1", name: "Manga" }] };
     if (c.path === "/api/library/items" && c.method === "GET") return { items };
-    return c.method === "PUT" ? echoPut(c) : makeItem({ title: "Berserk" });
+    return c.method === "PUT"
+      ? echoPut(c)
+      : items.find((i) => c.path.endsWith(i.id));
   };
 }
 
@@ -408,7 +411,7 @@ it("CheckOwnedSheet shows an invalid-ISBN message on a 422", async () => {
 });
 
 async function openDetail(item = makeItem({ title: "Berserk" })) {
-  const calls = mockApi(listHandler([item]));
+  const { calls } = fakeLibrary([item]);
   renderWithQuery(<Page />);
   fireEvent.click(await screen.findByText(item.title ?? "(untitled)"));
   await screen.findByLabelText("Location");

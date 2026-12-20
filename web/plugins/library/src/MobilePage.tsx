@@ -18,12 +18,12 @@ export default function MobilePage() {
 
   if (selected) {
     return (
-      <div className="fixed inset-0 z-40 overflow-y-auto bg-background p-4">
+      // z-50: above the shell's tab bar (z-40), which would cover the buttons
+      <div className="fixed inset-0 z-50 overflow-y-auto bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <ItemDetail
           key={selected.id}
           item={selected}
           onClose={() => setSelected(null)}
-          onSaved={setSelected}
         />
       </div>
     );

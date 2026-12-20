@@ -3,52 +3,7 @@ name: CI
 on: [push, pull_request]
 
 jobs:
-  api:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
-        with:
-          enable-cache: true
-          cache-dependency-glob: api/uv.lock
-      - run: make install-api
-      - run: make lint-api test-api
-
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: web/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: make install-web
-      - run: make lint-web test-web build
-
-  api-client:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
-        with:
-          enable-cache: true
-          cache-dependency-glob: api/uv.lock
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: web/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: make install
-      - run: make api-client-check
-
-  e2e:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -74,13 +29,55 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - working-directory: web
         run: pnpm --filter @lifeboard/e2e exec playwright install --with-deps chromium
-      - run: make e2e
+      - run: make check
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report
           path: web/e2e/playwright-report
           retention-days: 14
+
+  # Two branches that each add a migration are fine alone and broken together: merge main and
+  # fail on more than one Alembic head.
+  migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+      - name: Merge origin/main
+        run: |
+          git config user.name ci
+          git config user.email ci@example.invalid
+          git fetch origin main
+          git merge --no-edit origin/main || { echo "::error::merging origin/main conflicts; rebase this branch"; exit 1; }
+      - run: make install-api
+      # Only rows on main are immutable. A push to main would compare main with itself, so there
+      # check against the pushed range's base.
+      - name: released.txt only gains lines
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          base=origin/main
+          # A new branch has an all-zero before; a force-push may leave it unreachable.
+          if [ "$EVENT $REF" = "push refs/heads/main" ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          fi
+          cd api && uv run python migrations/release.py check "$base"
+      - name: One Alembic head
+        run: |
+          heads="$(cd api && uv run alembic heads)"
+          echo "$heads"
+          if [ "$(echo "$heads" | grep -c .)" -gt 1 ]; then
+            echo "::error::more than one Alembic head after merging origin/main; see Alembic heads in AGENTS.md"
+            exit 1
+          fi
 
   docker:
     runs-on: ubuntu-latest

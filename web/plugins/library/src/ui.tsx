@@ -6,7 +6,8 @@ export const inputCls =
   "w-full rounded-md border bg-background px-3 py-2 text-sm";
 export const primaryBtn =
   "rounded-md bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50";
-export const secondaryBtn = "rounded-md border px-4 py-2 text-sm";
+export const secondaryBtn =
+  "rounded-md border px-4 py-2 text-sm disabled:opacity-50";
 
 export function StatusChip({ status }: { status: string }) {
   return (

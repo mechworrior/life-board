@@ -7,12 +7,18 @@ import httpx
 from sqlmodel import select
 
 from lifeboard.core.settings import get_settings
+from lifeboard.plugins.library.fts import search_item_ids
 from lifeboard.plugins.library.models import (
     Creator,
     LibraryItem,
     LibraryLookupCache,
 )
-from lifeboard.plugins.library.ndl import lookup, parse_opensearch, retry_pending
+from lifeboard.plugins.library.ndl import (
+    lookup,
+    new_http_client,
+    parse_opensearch,
+    retry_pending,
+)
 
 SHANGRILA = "9784065411100"
 VOL22 = "9784065390924"
@@ -180,7 +186,9 @@ def test_retry_pending_fills_metadata_only(library_session, make_ndl_client) -> 
         assert other.metadata_pending is True
 
 
-def _put_via_other_session(item_id: str, isbn: str, minutes: int) -> None:
+def _put_via_other_session(
+    item_id: str, isbn: str, minutes: int, title: str = "My Title", **kw
+) -> None:
     from datetime import timedelta
 
     from sqlmodel import Session
@@ -192,10 +200,11 @@ def _put_via_other_session(item_id: str, isbn: str, minutes: int) -> None:
     t0 = datetime(2026, 1, 1, tzinfo=UTC)
     body = LibraryItemIn(
         status="owned",
-        title="My Title",
+        title=title,
         isbn13=isbn,
         created_at=t0,
         updated_at=t0 + timedelta(minutes=minutes),
+        **kw,
     )
     with Session(get_engine()) as other:
         put_item(uuid.UUID(item_id), body, other)
@@ -247,3 +256,85 @@ def test_retry_pending_holds_no_write_lock_while_fetching(
 
     assert asyncio.run(retry_pending(library_session, make_ndl_client(handler))) == 2
     assert outcomes == ["ok", "ok"]
+
+
+def test_retry_pending_goes_on_after_a_miss_and_indexes_what_it_finds(
+    library_session, make_ndl_client, ndl_calls
+) -> None:
+    library_session.add(_item("a", NONE))
+    library_session.add(_item("b", SHANGRILA))
+    library_session.commit()
+    assert search_item_ids(library_session, "クソゲーハンター") == []
+    assert asyncio.run(retry_pending(library_session, make_ndl_client())) == 1
+    assert ndl_calls == [NONE, SHANGRILA]
+    assert search_item_ids(library_session, "クソゲーハンター") == ["b"]
+
+
+def test_retry_pending_skips_a_deleted_item(library_session, make_ndl_client, ndl_calls) -> None:
+    library_session.add(_item("a", SHANGRILA, deleted_at=datetime(2026, 2, 1, tzinfo=UTC)))
+    library_session.commit()
+    assert asyncio.run(retry_pending(library_session, make_ndl_client())) == 0
+    assert ndl_calls == []
+
+
+def test_retry_pending_keeps_an_edit_made_during_the_fetch(
+    library_session, make_ndl_client, ndl_xml
+) -> None:
+    item_id = str(uuid.uuid4())
+    library_session.add(_item(item_id, SHANGRILA))
+    library_session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        _put_via_other_session(item_id, SHANGRILA, 5, title="Edited meanwhile")
+        return httpx.Response(200, text=ndl_xml(SHANGRILA))
+
+    assert asyncio.run(retry_pending(library_session, make_ndl_client(handler))) == 1
+    row = library_session.get(LibraryItem, item_id, populate_existing=True)
+    assert (row.title, row.updated_at) == (
+        "Edited meanwhile",
+        datetime(2026, 1, 1, 0, 5, tzinfo=UTC),
+    )
+    assert (row.metadata_pending, row.metadata_source) == (False, "ndl")
+    assert search_item_ids(library_session, "Edited meanwhile") == [item_id]
+
+
+def test_retry_pending_skips_an_item_deleted_during_the_fetch(
+    library_session, make_ndl_client, ndl_xml
+) -> None:
+    item_id = str(uuid.uuid4())
+    library_session.add(_item(item_id, SHANGRILA))
+    library_session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        deleted_at = datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
+        _put_via_other_session(item_id, SHANGRILA, 5, deleted_at=deleted_at)
+        return httpx.Response(200, text=ndl_xml(SHANGRILA))
+
+    assert asyncio.run(retry_pending(library_session, make_ndl_client(handler))) == 0
+    assert search_item_ids(library_session, "クソゲーハンター") == []
+
+
+def test_retry_pending_logs_an_unexpected_error_and_goes_on(
+    library_session, make_ndl_client, ndl_xml, caplog
+) -> None:
+    library_session.add(_item("a", VOL22))
+    library_session.add(_item("b", SHANGRILA))
+    library_session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params["isbn"] == VOL22:
+            raise RuntimeError("boom")
+        return httpx.Response(200, text=ndl_xml(SHANGRILA))
+
+    assert asyncio.run(retry_pending(library_session, make_ndl_client(handler))) == 1
+    (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert record.getMessage() == "library retry of item a failed"
+    assert record.exc_info is not None
+    a = library_session.get(LibraryItem, "a")
+    assert a is not None and a.metadata_pending is True
+
+
+def test_http_client_has_a_finite_timeout() -> None:
+    timeout = new_http_client().timeout
+    limits = [timeout.connect, timeout.read, timeout.write, timeout.pool]
+    assert all(limit is not None and 0 < limit <= 30 for limit in limits), limits

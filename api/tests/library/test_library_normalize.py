@@ -40,6 +40,9 @@ def test_normalize_yomi_folds_hiragana() -> None:
         ("12345", None),
         ("", None),
         ("abcdefghij", None),
+        ("\U00010a40" * 13, None),  # isdigit() but not int()
+        ("\U00010a40" * 10, None),
+        ("١" * 10, None),  # int() but not ASCII: would be stored as a second spelling
     ],
 )
 def test_normalize_isbn(raw: str, expected: str | None) -> None:

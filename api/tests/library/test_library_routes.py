@@ -12,8 +12,10 @@ from sqlmodel import Session, select
 from lifeboard.core.db import get_session
 from lifeboard.plugins.library.fts import search_item_ids
 from lifeboard.plugins.library.models import (
+    BookAttrs,
     LibraryItem,
     LibraryItemCollection,
+    LibraryItemIn,
     LibraryLookupCache,
 )
 from lifeboard.plugins.library.ndl import get_ndl_client, retry_pending
@@ -272,33 +274,120 @@ def test_lookup_invalid_isbn_is_422(client) -> None:
     assert client.get("/api/library/lookup").status_code == 422
 
 
-@pytest.mark.parametrize("winner_minutes", [0, 10])
-def test_concurrent_first_put_redoes_upsert(
-    client, library_session, monkeypatch, winner_minutes
-) -> None:
-    from lifeboard.core.db import get_engine
-    from lifeboard.plugins.library import routes
+FULL = {
+    "kind": "book",
+    "status": "owned",
+    "title": "題名",
+    "subtitle": "副題",
+    "title_yomi": "ダイメイ",
+    "series": "叢書",
+    "series_index": "3",
+    "edition": "初版",
+    "creators": [{"name": "硬梨菜", "yomi": "カタリナ", "role": "原作"}],
+    "isbn13": SHANGRILA,
+    "attrs": {
+        "publisher": "講談社",
+        "label": "KC",
+        "issued": "2025.10",
+        "format": "漫画",
+        "list_price": 720,
+        "ndc": "726.1",
+    },
+    "location": "棚A",
+    "lent_to": "Taro",
+    "notes": "memo",
+    "acquired_at": "2025-12-24",
+    "collection_ids": ["c1", "c2"],
+    "created_at": "2026-01-01T12:00:00Z",
+    "updated_at": "2026-01-01T12:00:00Z",
+    "deleted_at": None,
+}
+EDITED = {
+    "kind": "magazine",
+    "status": "lent",
+    "title": "New title",
+    "subtitle": "New subtitle",
+    "title_yomi": "ニュー",
+    "series": "New series",
+    "series_index": "4",
+    "edition": "2nd",
+    "creators": [
+        {"name": "A", "yomi": None, "role": None},
+        {"name": "B", "yomi": "b", "role": "c"},
+    ],
+    "isbn13": NONE,
+    "attrs": {
+        "publisher": "P",
+        "label": "L",
+        "issued": "2026",
+        "format": "F",
+        "list_price": 1,
+        "ndc": "0",
+    },
+    "location": "Box",
+    "lent_to": "Hanako",
+    "notes": "other",
+    "acquired_at": "2025-12-25",
+    "collection_ids": ["c3", "c2"],
+    "created_at": "2025-12-31T12:00:00Z",
+    "updated_at": "2026-01-01T13:00:00Z",
+    "deleted_at": "2026-01-01T12:30:00Z",
+}
 
-    item_id = str(uuid.uuid4())
-    real = routes._fill_lookup
-    raced: list[bool] = []
 
-    def racing(session, row) -> None:
-        if not raced:
-            raced.append(True)
-            body = routes.LibraryItemIn.model_validate(
-                _body(winner_minutes, title="Other") | {"creators": []}
-            )
-            with Session(get_engine()) as other:
-                routes.put_item(uuid.UUID(item_id), body, other)
-        real(session, row)
+def test_every_field_round_trips_and_every_edit_sticks(client) -> None:
+    for body in (FULL, EDITED):
+        assert body.keys() == LibraryItemIn.model_fields.keys()
+        assert body["attrs"].keys() == BookAttrs.model_fields.keys()
+    assert [k for k in FULL if FULL[k] == EDITED[k]] == []
+    url = f"/api/library/items/{uuid.uuid4()}"
+    for body in (FULL, EDITED, FULL | {"updated_at": "2026-01-01T14:00:00Z"}):
+        put = client.put(url, json=body).json()
+        got = client.get(url).json()
+        assert got == put
+        assert {k: got[k] for k in body} == body
 
-    monkeypatch.setattr(routes, "_fill_lookup", racing)
-    r = _put(client, item_id, _body(5, title="Mine"))
-    assert r.status_code == 200
-    stored = library_session.get(LibraryItem, item_id, populate_existing=True)
-    assert stored is not None
-    # Last write wins: the 5-minute PUT beats a 0-minute row and loses to a 10-minute one.
-    assert (stored.title, r.json()["title"]) == (
-        ("Mine", "Mine") if winner_minutes == 0 else ("Other", "Other")
-    )
+
+def _joins(session: Session) -> set[tuple[str, str]]:
+    rows = session.exec(select(LibraryItemCollection)).all()
+    return {(r.item_id, r.collection_id) for r in rows}
+
+
+def test_editing_collections_replaces_the_join_rows(client, library_session) -> None:
+    a, b = str(uuid.uuid4()), str(uuid.uuid4())
+    _put(client, a, _body(collection_ids=["c1", "c2"]))
+    _put(client, b, _body(collection_ids=["c1"]))
+    _put(client, a, _body(1, collection_ids=["c2", "c3"]))
+    assert _joins(library_session) == {(a, "c2"), (a, "c3"), (b, "c1")}
+
+    def listed(collection_id: str) -> set[str]:
+        r = client.get("/api/library/items", params={"collection_id": collection_id})
+        return {i["id"] for i in r.json()["items"]}
+
+    assert (listed("c1"), listed("c2"), listed("c3")) == ({b}, {a}, {a})
+    _put(client, a, _body(2, collection_ids=[]))
+    assert _joins(library_session) == {(b, "c1")}
+
+
+@pytest.mark.parametrize("kind", ["items", "collections"])
+def test_last_write_wins_compares_instants_not_clock_readings(client, kind) -> None:
+    url = f"/api/library/{kind}/{uuid.uuid4()}"
+
+    def put(name: str, updated_at: str) -> dict:
+        body = _body(title=name, name=name) | {"updated_at": updated_at}
+        out = client.put(url, json=body).json()
+        return {"name": out["title" if kind == "items" else "name"], "at": out["updated_at"]}
+
+    first = {"name": "first", "at": "2026-01-01T12:00:00Z"}
+    assert put("first", "2026-01-01T21:00:00+09:00") == first
+    assert put("same instant", "2026-01-01T07:00:00-05:00") == first
+    assert put("later clock, earlier instant", "2026-01-01T20:59:00+09:00") == first
+    second = {"name": "second", "at": "2026-01-01T12:01:00Z"}
+    assert put("second", "2026-01-01T07:01:00-05:00") == second
+
+
+def test_cached_not_found_still_marks_the_item_pending(client) -> None:
+    body = client.get("/api/library/lookup", params={"isbn": NONE}).json()
+    assert body["status"] == "not_found"
+    r = _put(client, str(uuid.uuid4()), _body(isbn13=NONE)).json()
+    assert (r["metadata_pending"], r["metadata"]) == (True, None)

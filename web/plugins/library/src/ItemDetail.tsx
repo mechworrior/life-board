@@ -1,6 +1,6 @@
-import type { LibraryItemOut } from "@lifeboard/api-client";
-import { useState } from "react";
-import { useCollections, useSaveItem } from "./api";
+import type { LibraryItemIn, LibraryItemOut } from "@lifeboard/api-client";
+import { type Ref, useImperativeHandle, useState } from "react";
+import { useCollections, useEditItem, useItem } from "./api";
 import {
   creatorsText,
   type DisplayField,
@@ -11,8 +11,6 @@ import {
   STATUS_LABEL,
   STATUSES,
   type Status,
-  sameInstant,
-  toInput,
 } from "./lib";
 import { inputCls, itemTitle, primaryBtn, secondaryBtn } from "./ui";
 
@@ -26,111 +24,129 @@ const TEXT_FIELDS: { field: DisplayField; label: string }[] = [
   { field: "creators", label: "Creators" },
 ];
 
-function myValue(item: LibraryItemOut, field: DisplayField): string {
-  return field === "creators"
-    ? creatorsText(item.creators)
-    : (item[field] ?? "");
+type Values = Record<
+  DisplayField | "status" | "location" | "lent_to" | "notes",
+  string
+> & { collection_ids: string[] };
+type Edits = Partial<Values>;
+
+// What the form shows for an item nobody is editing.
+function valuesOf(item: LibraryItemOut): Values {
+  return {
+    title: item.title ?? "",
+    subtitle: item.subtitle ?? "",
+    title_yomi: item.title_yomi ?? "",
+    series: item.series ?? "",
+    series_index: item.series_index ?? "",
+    edition: item.edition ?? "",
+    creators: creatorsText(item.creators),
+    status: item.status,
+    location: item.location ?? "",
+    lent_to: item.lent_to ?? "",
+    notes: item.notes ?? "",
+    collection_ids: item.collection_ids,
+  };
 }
 
-function textOf(item: LibraryItemOut): Record<string, string> {
-  return Object.fromEntries(
-    TEXT_FIELDS.map(({ field }) => [field, myValue(item, field)]),
+const sameValue = (a: unknown, b: unknown) =>
+  Array.isArray(a) && Array.isArray(b)
+    ? String([...a].sort()) === String([...b].sort())
+    : a === b;
+
+// The edits that differ from the given values.
+const pickChanged = (edits: Edits, from: Edits): Edits =>
+  Object.fromEntries(
+    Object.entries(edits).filter(
+      ([k, v]) => !sameValue(v, from[k as keyof Values]),
+    ),
   );
+
+// The edited fields, as the API takes them.
+function changesOf(edits: Edits, fresh: LibraryItemOut) {
+  const { creators, status, collection_ids, ...texts } = edits;
+  const changes: Partial<LibraryItemIn> = Object.fromEntries(
+    Object.entries(texts).map(([k, v]) => [k, orNull(v)]),
+  );
+  if (creators !== undefined)
+    changes.creators = parseCreators(creators, fresh.creators);
+  if (status !== undefined) changes.status = status as Status;
+  if (collection_ids) changes.collection_ids = collection_ids;
+  return changes;
+}
+
+export interface DetailHandle {
+  // False while a save is running, or when the user keeps the unsaved edits.
+  canLeave: () => boolean;
 }
 
 // Detail + edit form shared by the desktop drawer and the mobile panel.
 export function ItemDetail({
-  item,
+  item: known,
   onClose,
-  onSaved,
+  ref,
 }: {
   item: LibraryItemOut;
   onClose: () => void;
-  onSaved: (item: LibraryItemOut) => void;
+  ref?: Ref<DetailHandle>;
 }) {
-  const save = useSaveItem();
+  const item = useItem(known);
+  const save = useEditItem(item.id);
   const collections = useCollections();
-  const [text, setText] = useState(() => textOf(item));
-  const [status, setStatus] = useState(item.status);
-  const [location, setLocation] = useState(item.location ?? "");
-  const [lentTo, setLentTo] = useState(item.lent_to ?? "");
-  const [notes, setNotes] = useState(item.notes ?? "");
-  const [collectionIds, setCollectionIds] = useState(item.collection_ids);
-  const [saved, setSaved] = useState(false);
-  const [reverted, setReverted] = useState(false);
+  // Only what the user changed; every other field follows the item.
+  const [edits, setEdits] = useState<Edits>({});
+  const [result, setResult] = useState<"saved" | "kept" | null>(null);
+  const stored = valuesOf(item);
+  const values: Values = { ...stored, ...edits };
+  const dirty = Object.keys(pickChanged(edits, stored)).length > 0;
+  const deleted = item.deleted_at !== null && !save.isPending;
 
-  // Show the server's row (what a save returns), whatever was typed.
-  function load(from: LibraryItemOut) {
-    setText(textOf(from));
-    setStatus(from.status);
-    setLocation(from.location ?? "");
-    setLentTo(from.lent_to ?? "");
-    setNotes(from.notes ?? "");
-    setCollectionIds(from.collection_ids);
+  function edit(change: Edits) {
+    const next = { ...edits, ...change };
+    // While a save runs, a value typed back is still a change to what it sends.
+    setEdits(save.isPending ? next : pickChanged(next, stored));
   }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    setSaved(false);
-    setReverted(false);
-    const mine = (f: DisplayField) => orNull(text[f] ?? "");
-    const creators =
-      text.creators === myValue(item, "creators")
-        ? item.creators // unchanged: keep readings and roles
-        : parseCreators(text.creators ?? "", item.creators);
-    const body = toInput(item, {
-      title: mine("title"),
-      subtitle: mine("subtitle"),
-      title_yomi: mine("title_yomi"),
-      series: mine("series"),
-      series_index: mine("series_index"),
-      edition: mine("edition"),
-      creators,
-      status: status as Status,
-      location: orNull(location),
-      lent_to: orNull(lentTo),
-      notes: orNull(notes),
-      collection_ids: collectionIds,
-    });
-    save.mutate(
-      { id: item.id, body },
-      {
-        onSuccess: (out) => {
-          load(out);
-          onSaved(out);
-          // The server keeps its row when ours is not newer.
-          if (sameInstant(out.updated_at, body.updated_at)) setSaved(true);
-          else setReverted(true);
-        },
+    setResult(null);
+    save.mutate((fresh) => changesOf(edits, fresh), {
+      onSuccess: ({ item: row, outcome }) => {
+        if (outcome === "deleted") return;
+        // Keep only what was typed since, whether ours or a newer row won.
+        setEdits((now) => pickChanged(pickChanged(now, edits), valuesOf(row)));
+        setResult(outcome);
       },
-    );
+    });
   }
 
   function remove() {
     if (!window.confirm(`Delete "${itemTitle(item)}"?`)) return;
-    setSaved(false);
-    setReverted(false);
-    const body = toInput(item, { deleted_at: new Date().toISOString() });
-    save.mutate(
-      { id: item.id, body },
-      {
-        onSuccess: (out) => {
-          if (sameInstant(out.updated_at, body.updated_at)) onClose();
-          else {
-            load(out);
-            onSaved(out);
-            setReverted(true);
-          }
-        },
+    setResult(null);
+    save.mutate(() => ({ deleted_at: new Date().toISOString() }), {
+      onSuccess: ({ outcome }) => {
+        if (outcome === "kept") setResult(outcome);
+        else onClose();
       },
-    );
+    });
   }
+
+  const canLeave = () =>
+    !save.isPending &&
+    (!dirty || deleted || window.confirm("Discard your unsaved changes?"));
+  useImperativeHandle(ref, () => ({ canLeave }));
 
   return (
     <form className="space-y-3" onSubmit={submit}>
       <div className="flex items-start justify-between gap-2">
-        <h3 className="text-lg font-semibold">{itemTitle(item)}</h3>
-        <button type="button" className={secondaryBtn} onClick={onClose}>
+        <h3 className="min-w-0 break-words text-lg font-semibold">
+          {itemTitle(item)}
+        </h3>
+        <button
+          type="button"
+          className={`${secondaryBtn} shrink-0`}
+          disabled={save.isPending}
+          onClick={() => canLeave() && onClose()}
+        >
           Back
         </button>
       </div>
@@ -144,11 +160,11 @@ export function ItemDetail({
       )}
       {TEXT_FIELDS.map(({ field, label }) => {
         const shown = display(item, field);
-        const looked = !text[field] && shown.fromLookup;
+        const looked = !values[field] && shown.fromLookup;
         const cls = `${inputCls} ${looked ? "placeholder:text-neutral-500 placeholder:italic" : ""}`;
         const onChange = (
           e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
-        ) => setText({ ...text, [field]: e.target.value });
+        ) => edit({ [field]: e.target.value });
         return (
           <label
             key={field}
@@ -166,7 +182,7 @@ export function ItemDetail({
                 id="item-creators"
                 className={cls}
                 rows={3}
-                value={text[field] ?? ""}
+                value={values[field]}
                 placeholder={looked ? lookedUpCreators(item).join("\n") : ""}
                 onChange={onChange}
               />
@@ -174,7 +190,7 @@ export function ItemDetail({
               <input
                 id={`item-${field}`}
                 className={cls}
-                value={text[field] ?? ""}
+                value={values[field]}
                 placeholder={looked ? shown.value : ""}
                 onChange={onChange}
               />
@@ -186,8 +202,8 @@ export function ItemDetail({
         <span>Status</span>
         <select
           className={inputCls}
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
+          value={values.status}
+          onChange={(e) => edit({ status: e.target.value })}
         >
           {STATUSES.map((s) => (
             <option key={s} value={s}>
@@ -200,16 +216,16 @@ export function ItemDetail({
         <span>Location</span>
         <input
           className={inputCls}
-          value={location}
-          onChange={(e) => setLocation(e.target.value)}
+          value={values.location}
+          onChange={(e) => edit({ location: e.target.value })}
         />
       </label>
       <label className="block space-y-1 text-sm">
         <span>Lent to</span>
         <input
           className={inputCls}
-          value={lentTo}
-          onChange={(e) => setLentTo(e.target.value)}
+          value={values.lent_to}
+          onChange={(e) => edit({ lent_to: e.target.value })}
         />
       </label>
       <label className="block space-y-1 text-sm">
@@ -217,8 +233,8 @@ export function ItemDetail({
         <textarea
           className={inputCls}
           rows={3}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
+          value={values.notes}
+          onChange={(e) => edit({ notes: e.target.value })}
         />
       </label>
       {(collections.data ?? []).length > 0 && (
@@ -228,13 +244,13 @@ export function ItemDetail({
             <label key={c.id} className="flex items-center gap-2">
               <input
                 type="checkbox"
-                checked={collectionIds.includes(c.id)}
+                checked={values.collection_ids.includes(c.id)}
                 onChange={(e) =>
-                  setCollectionIds(
-                    e.target.checked
-                      ? [...collectionIds, c.id]
-                      : collectionIds.filter((id) => id !== c.id),
-                  )
+                  edit({
+                    collection_ids: e.target.checked
+                      ? [...values.collection_ids, c.id]
+                      : values.collection_ids.filter((id) => id !== c.id),
+                  })
                 }
               />
               {c.name}
@@ -247,20 +263,30 @@ export function ItemDetail({
           Could not save. Try again.
         </p>
       )}
-      {reverted && (
+      {deleted && (
+        <p role="alert" className="text-sm text-red-700">
+          This item has been deleted, so changes can't be saved.
+        </p>
+      )}
+      {result === "kept" && (
         <p role="alert" className="text-sm text-red-700">
           A newer change from another device was kept; your edit was not saved.
         </p>
       )}
-      {saved && <p role="status">Saved</p>}
+      {save.isPending && <p>Saving...</p>}
+      {result === "saved" && !dirty && <p role="status">Saved</p>}
       <div className="flex gap-2">
-        <button type="submit" className={primaryBtn} disabled={save.isPending}>
+        <button
+          type="submit"
+          className={primaryBtn}
+          disabled={save.isPending || deleted}
+        >
           Save
         </button>
         <button
           type="button"
           className={`${secondaryBtn} text-red-700`}
-          disabled={save.isPending}
+          disabled={save.isPending || deleted}
           onClick={remove}
         >
           Delete

@@ -1,14 +1,27 @@
 """Library tables and API schemas."""
 
 from datetime import UTC, date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AfterValidator, AwareDatetime, BaseModel
+from pydantic import Field as Bounds
 from sqlalchemy import JSON, Column, DateTime, Text
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
 Status = Literal["owned", "wishlist", "lent", "gone"]
+
+
+def _to_utc(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:  # year 1 or 9999 with an offset
+        raise ValueError("date out of range") from None
+
+
+# Input types that only accept what SQLite can store; use them for every such input.
+UtcDatetime = Annotated[AwareDatetime, AfterValidator(_to_utc)]
+SqliteInt = Annotated[int, Bounds(ge=-(2**63), le=2**63 - 1)]
 
 
 class UTCDateTime(TypeDecorator):
@@ -144,9 +157,9 @@ class LibraryItemIn(BaseModel):
     notes: str | None = None
     acquired_at: date | None = None
     collection_ids: list[str] = []
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-    deleted_at: AwareDatetime | None = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deleted_at: UtcDatetime | None = None
 
 
 class LibraryItemOut(BaseModel):
@@ -187,10 +200,10 @@ class LibraryCollectionIn(BaseModel):
 
     name: str
     description: str | None = None
-    sort_order: int = 0
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-    deleted_at: AwareDatetime | None = None
+    sort_order: SqliteInt = 0
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deleted_at: UtcDatetime | None = None
 
 
 class LibraryCollectionOut(BaseModel):

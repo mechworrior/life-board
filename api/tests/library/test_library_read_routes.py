@@ -1,13 +1,18 @@
+import asyncio
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from lifeboard.core.db import get_session
+from lifeboard.plugins.library import routes
 from lifeboard.plugins.library.models import LibraryItem
+from lifeboard.plugins.library.ndl import NdlClient, get_ndl_client
 from lifeboard.plugins.library.routes import router
 
 SHANGRILA = "9784065411100"
@@ -27,22 +32,29 @@ def _body(minutes: int = 0, **kw) -> dict:
 
 
 @pytest.fixture
-def client(library_session: Session, make_ndl_client):
-    from lifeboard.plugins.library.ndl import get_ndl_client
+def client_with(library_session: Session):
+    """Build a context-managed client whose routes use the given NDL client."""
 
-    app = FastAPI()
-    app.include_router(router, prefix="/api/library")
-    ndl = make_ndl_client()
+    def make(ndl: NdlClient) -> TestClient:
+        app = FastAPI()
+        app.include_router(router, prefix="/api/library")
 
-    def session_dep():
-        yield library_session
+        def session_dep():
+            yield library_session
 
-    async def ndl_dep():
-        return ndl
+        async def ndl_dep():
+            return ndl
 
-    app.dependency_overrides[get_session] = session_dep
-    app.dependency_overrides[get_ndl_client] = ndl_dep
-    with TestClient(app) as c:
+        app.dependency_overrides[get_session] = session_dep
+        app.dependency_overrides[get_ndl_client] = ndl_dep
+        return TestClient(app)
+
+    return make
+
+
+@pytest.fixture
+def client(client_with, make_ndl_client):
+    with client_with(make_ndl_client()) as c:
         yield c
 
 
@@ -258,3 +270,121 @@ def test_check_owned_empty_after_normalizing_is_422(client) -> None:
     _add(client, title="Dune")
     assert _check(client, title="・").status_code == 422
     assert _check(client, creator="・", title=" ").status_code == 422
+
+
+OWNED_24 = {"title": "mine", "series": "シャングリラフロンティア", "series_index": "24"}
+
+
+def test_check_owned_looks_up_an_isbn_never_seen_before(client, ndl_calls) -> None:
+    _add(client, **OWNED_24, isbn13=OTHER)
+    body = _check(client, isbn=SHANGRILA).json()
+    assert body["verdict"] == "different_edition"
+    assert [i["title"] for i in body["items"]] == ["mine"]
+    assert _check(client, isbn=SHANGRILA).json() == body
+    assert ndl_calls == [SHANGRILA]  # cached after the first time
+
+
+def test_check_owned_exact_isbn_needs_no_lookup(client, ndl_calls) -> None:
+    _add(client, isbn13=SHANGRILA)
+    assert _check(client, isbn=SHANGRILA).json()["verdict"] == "owned"
+    assert _check(client, title="Mine").json()["verdict"] == "owned"
+    assert ndl_calls == []
+
+
+def test_check_owned_deleted_copy_still_needs_the_lookup(client, ndl_calls) -> None:
+    item_id = _add(client, isbn13=SHANGRILA)
+    deleted = _body(5, isbn13=SHANGRILA, deleted_at=_ts(5))
+    client.put(f"/api/library/items/{item_id}", json=deleted)
+    _add(client, **OWNED_24, isbn13=OTHER)
+    assert _check(client, isbn=SHANGRILA).json()["verdict"] == "different_edition"
+    assert ndl_calls == [SHANGRILA]
+
+
+def _raise(exc: Exception):
+    raise exc
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        lambda request: _raise(httpx.ConnectError("down", request=request)),
+        lambda request: _raise(RuntimeError("bug")),
+        lambda request: httpx.Response(503),
+        lambda request: httpx.Response(200, text="<not xml"),
+    ],
+    ids=["unreachable", "unexpected", "503", "bad-xml"],
+)
+def test_check_owned_survives_a_failed_lookup(client_with, make_ndl_client, handler) -> None:
+    with client_with(make_ndl_client(handler)) as client:
+        _add(client, **OWNED_24, isbn13=OTHER)
+        r = _check(client, isbn=SHANGRILA)
+        assert (r.status_code, r.json()) == (200, {"verdict": "not_found", "items": []})
+        assert _check(client, isbn=SHANGRILA, title="mine").json()["verdict"] == "owned"
+
+
+def test_check_owned_does_not_wait_for_a_slow_lookup(client_with, monkeypatch) -> None:
+    class Hanging(NdlClient):
+        async def fetch_isbn(self, isbn13: str) -> str:
+            await asyncio.sleep(30)
+            raise AssertionError("not cancelled")
+
+    monkeypatch.setattr(routes, "CHECK_OWNED_LOOKUP_S", 0.05)
+    started = time.monotonic()
+    with client_with(Hanging(httpx.AsyncClient())) as client:
+        r = _check(client, isbn=SHANGRILA)
+    assert (r.status_code, r.json()["verdict"]) == (200, "not_found")
+    assert time.monotonic() - started < 10
+
+
+def test_check_owned_lookup_wait_is_bounded() -> None:
+    assert 0 < routes.CHECK_OWNED_LOOKUP_S <= 5
+
+
+@pytest.mark.parametrize("date", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"])
+def test_dates_with_no_utc_form_are_422(client, date) -> None:
+    for field in ("created_at", "updated_at", "deleted_at"):
+        for kind, body in (("items", _body()), ("collections", _coll())):
+            r = client.put(f"/api/library/{kind}/{uuid.uuid4()}", json=body | {field: date})
+            assert r.status_code == 422, (kind, field)
+    assert client.get("/api/library/items", params={"updated_since": date}).status_code == 422
+
+
+def test_digits_that_are_not_ascii_are_not_an_isbn(client) -> None:
+    for digit in ("\U00010a40", "١"):
+        for isbn in (digit * 10, digit * 13):
+            r = client.put(f"/api/library/items/{uuid.uuid4()}", json=_body(isbn13=isbn))
+            assert r.status_code == 422
+            assert client.get("/api/library/lookup", params={"isbn": isbn}).status_code == 422
+            assert _check(client, isbn=isbn).status_code == 422
+
+
+def test_sort_order_is_64_bit(client) -> None:
+    def put(n: int):
+        url = f"/api/library/collections/{uuid.uuid4()}"
+        return client.put(url, json=_coll(sort_order=n)).status_code
+
+    assert [put(2**63 - 1), put(-(2**63))] == [200, 200]
+    assert [put(2**63), put(-(2**63) - 1)] == [422, 422]
+
+
+def test_nul_in_a_query_is_422(client) -> None:
+    for path, param in (
+        ("items", "q"),
+        ("items", "series"),
+        ("items", "collection_id"),
+        ("check-owned", "title"),
+        ("check-owned", "creator"),
+        ("series-status", "series"),
+    ):
+        r = client.get(f"/api/library/{path}", params={param: "ab\0cd"})
+        assert r.status_code == 422, (path, param)
+
+
+def test_check_owned_honours_creator(client) -> None:
+    ours = _add(client, title="短編集", creators=[{"name": "山田, 浩子", "yomi": "ヤマダ ヒロコ"}])
+    _add(client, title="短編集", creators=[{"name": "別の人"}])
+    for creator in ("山田浩子", "やまだひろこ"):
+        for params in ({"creator": creator}, {"creator": creator, "title": "短編集"}):
+            body = _check(client, **params).json()
+            assert (body["verdict"], [i["id"] for i in body["items"]]) == ("owned", [ours])
+    assert _check(client, title="短編集", creator="知らない人").json()["verdict"] == "not_found"

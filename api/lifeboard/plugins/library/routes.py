@@ -1,15 +1,17 @@
 """Library HTTP routes; mounted by the registry under /api/library."""
 
+import asyncio
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import AwareDatetime
-from sqlalchemy.exc import IntegrityError
+from pydantic import AfterValidator
 from sqlmodel import Session, col, delete, select
 
 from lifeboard.core.db import get_session
+from lifeboard.plugins.library.db import write_transaction
 from lifeboard.plugins.library.fts import index_item, search_item_ids
 from lifeboard.plugins.library.matching import (
     CheckOwnedResponse,
@@ -30,6 +32,7 @@ from lifeboard.plugins.library.models import (
     LibraryLookupCache,
     LookupResult,
     Status,
+    UtcDatetime,
     effective,
     to_out,
 )
@@ -44,6 +47,20 @@ from lifeboard.plugins.library.retry_job import lifespan
 
 router = APIRouter(lifespan=lifespan)
 
+logger = logging.getLogger(__name__)
+
+# How long check-owned (asked in a bookshop) waits for NDL before answering without it.
+CHECK_OWNED_LOOKUP_S = 4.0
+
+
+def _no_nul(value: str) -> str:
+    if "\0" in value:  # ends the query string inside SQLite's FTS5
+        raise ValueError("NUL is not allowed")
+    return value
+
+
+# Every text query parameter.
+QueryText = Annotated[str, AfterValidator(_no_nul)]
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
@@ -80,11 +97,7 @@ def _fill_lookup(session: Session, row: LibraryItem) -> None:
 def put_item(item_id: uuid.UUID, body: LibraryItemIn, session: SessionDep) -> LibraryItemOut:
     """Idempotent last-write-wins upsert of one item."""
     isbn = _clean_isbn(body.isbn13)
-    try:
-        return _upsert_item(item_id, body, isbn, session)
-    except IntegrityError:
-        # A concurrent first PUT of the same id won; redo against its row.
-        session.rollback()
+    with write_transaction(session):
         return _upsert_item(item_id, body, isbn, session)
 
 
@@ -145,14 +158,13 @@ def _upsert_item(
         )
     session.flush()
     index_item(session, row)
-    session.commit()
     session.refresh(row)
     return to_out(row)
 
 
 @router.get("/lookup", response_model=LookupResult)
 async def get_lookup(
-    isbn: Annotated[str, Query()],
+    isbn: QueryText,
     session: SessionDep,
     client: Annotated[NdlClient, Depends(get_ndl_client)],
 ) -> LookupResult:
@@ -174,11 +186,11 @@ def _sort_key(item: LibraryItem) -> tuple[str, bool, int, str]:
 @router.get("/items", response_model=LibraryItemList)
 def list_items(
     session: SessionDep,
-    q: str | None = None,
+    q: QueryText | None = None,
     status: Status | None = None,
-    collection_id: str | None = None,
-    series: str | None = None,
-    updated_since: AwareDatetime | None = None,
+    collection_id: QueryText | None = None,
+    series: QueryText | None = None,
+    updated_since: UtcDatetime | None = None,
     include_deleted: bool = False,
 ) -> LibraryItemList:
     """Items matching the filters, ordered by series, volume and title."""
@@ -233,6 +245,13 @@ def put_collection(
     collection_id: uuid.UUID, body: LibraryCollectionIn, session: SessionDep
 ) -> LibraryCollectionOut:
     """Idempotent last-write-wins upsert of one collection."""
+    with write_transaction(session):
+        return _upsert_collection(collection_id, body, session)
+
+
+def _upsert_collection(
+    collection_id: uuid.UUID, body: LibraryCollectionIn, session: Session
+) -> LibraryCollectionOut:
     key = str(collection_id)
     row = session.get(LibraryCollection, key)
     if row is not None and body.updated_at <= row.updated_at:
@@ -249,17 +268,36 @@ def put_collection(
         setattr(row, name, getattr(body, name))
     row.received_at = datetime.now(UTC)
     session.add(row)
-    session.commit()
+    session.flush()
     session.refresh(row)
     return _collection_out(row)
 
 
+async def _cache_lookup(session: Session, client: NdlClient, isbn13: str) -> None:
+    """Try to have the lookup cached for check-owned; on any failure answer without it."""
+    has_copy = select(LibraryItem.id).where(
+        LibraryItem.isbn13 == isbn13,
+        LibraryItem.status != "gone",
+        col(LibraryItem.deleted_at).is_(None),
+    )
+    if session.exec(has_copy).first() is not None:
+        return
+    try:
+        async with asyncio.timeout(CHECK_OWNED_LOOKUP_S):
+            await lookup(session, client, isbn13)
+    except TimeoutError:
+        logger.info("check-owned lookup timed out")
+    except Exception:
+        logger.exception("check-owned lookup failed")
+
+
 @router.get("/check-owned", response_model=CheckOwnedResponse)
-def get_check_owned(
+async def get_check_owned(
     session: SessionDep,
-    isbn: str | None = None,
-    title: str | None = None,
-    creator: str | None = None,
+    client: Annotated[NdlClient, Depends(get_ndl_client)],
+    isbn: QueryText | None = None,
+    title: QueryText | None = None,
+    creator: QueryText | None = None,
 ) -> CheckOwnedResponse:
     """Is this book already owned, lent or wanted?"""
     isbn13 = _clean_isbn(isbn)
@@ -267,12 +305,14 @@ def get_check_owned(
     creator = creator if creator and normalize_name(creator) else None
     if not (isbn13 or title or creator):
         raise HTTPException(status_code=422, detail="give an isbn, title or creator")
+    if isbn13:  # series and volume of a special edition come from its cached lookup
+        await _cache_lookup(session, client, isbn13)
     return check_owned_response(session, isbn=isbn13, title=title, creator=creator)
 
 
 @router.get("/series-status", response_model=SeriesStatus)
 def get_series_status(
-    session: SessionDep, series: Annotated[str, Query(min_length=1)]
+    session: SessionDep, series: Annotated[QueryText, Query(min_length=1)]
 ) -> SeriesStatus:
     """Owned volumes of a series and the gaps below the highest."""
     return series_status_for_session(session, series)

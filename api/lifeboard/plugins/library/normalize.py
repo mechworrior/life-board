@@ -31,6 +31,8 @@ def _isbn13_check(first12: str) -> str:
 def normalize_isbn(s: str) -> str | None:
     """Return a valid ISBN-13 for an ISBN-10 or ISBN-13 string, else None."""
     t = _HYPHENS.sub("", unicodedata.normalize("NFKC", s)).upper()
+    if not t.isascii():  # isdigit() is also true of digits int() refuses
+        return None
     if len(t) == 10 and t[:9].isdigit() and (t[9].isdigit() or t[9] == "X"):
         total = sum((10 - i) * int(c) for i, c in enumerate(t[:9]))
         total += 10 if t[9] == "X" else int(t[9])
