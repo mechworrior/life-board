@@ -4,7 +4,7 @@ import re
 import unicodedata
 from typing import Literal, NamedTuple, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlmodel import Session, col, select
 
 from lifeboard.core.plugin import Ctx, ToolInputError
@@ -72,6 +72,8 @@ class SeriesStatus(BaseModel):
 
 
 class CheckOwnedArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     isbn: str | None = None
     title: str | None = None
     creator: str | None = None
@@ -80,6 +82,8 @@ class CheckOwnedArgs(BaseModel):
 
 
 class SeriesStatusArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     series: str
 
 
@@ -412,8 +416,17 @@ def check_owned_response(session: Session, **kwargs) -> CheckOwnedResponse:
 
 async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
     """MCP tool: is this book already in the library?"""
+    # Refuse a question nothing can match, instead of answering "not_found".
     if args.isbn and args.isbn.strip() and normalize_isbn(args.isbn) is None:
-        raise ToolInputError("invalid ISBN")  # as the HTTP route's 422, not "not_found"
+        raise ToolInputError("invalid ISBN")
+    usable = (
+        (args.isbn and args.isbn.strip())
+        or (args.title and normalize_text(args.title))
+        or (args.creator and normalize_name(args.creator))
+        or (args.series and normalize_text(args.series))  # the route takes no series
+    )
+    if not usable:
+        raise ToolInputError("give an isbn, title, creator or series")
     return check_owned_for_session(
         ctx.session,
         isbn=args.isbn,
@@ -431,4 +444,6 @@ def series_status_for_session(session: Session, series: str) -> SeriesStatus:
 
 async def series_status_tool(ctx: Ctx, args: SeriesStatusArgs) -> SeriesStatus:
     """MCP tool: which volumes of a series are owned and which are missing?"""
+    if not normalize_text(args.series):
+        raise ToolInputError("give a series")
     return series_status_for_session(ctx.session, args.series)

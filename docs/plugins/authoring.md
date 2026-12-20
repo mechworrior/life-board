@@ -20,7 +20,8 @@ Put the tables and the API models in `models.py` (Library: `LibraryItem`, `Libra
 
 - Every `__tablename__` starts with `<id>_`, and every table is listed in the plugin's `tables`.
 - Prefix model names with the plugin's name too. Two models with one name get renamed in the generated client.
-- Store times with a type that refuses naive ones (`UTCDateTime`), and bound inputs to what SQLite can hold (`UtcDatetime`, `SqliteInt`).
+- Annotate time columns with plain `datetime`, as `api/lifeboard/core/auth_models.py` does. SQLModel then stores them as its own `UTCDateTime`, which refuses naive values, and the generated migration runs as written. Do not copy Library's `sa_column=Column(UTCDateTime)`: the generated migration names `lifeboard.plugins.library.models.UTCDateTime()` without importing it, so it crashes, and a plugin may not import Library anyway.
+- Library bounds its inputs to what SQLite can hold with `UtcDatetime` and `SqliteInt` in `models.py`. Plugins never import each other, so copy them for now. They move to `api/lifeboard/core/` together with `write_transaction` when a second plugin needs them.
 - Do not add foreign keys between synced rows: they may arrive in any order (`LibraryItemCollection`).
 
 Then migrate:
@@ -40,7 +41,7 @@ The phone may send a write again after losing the answer, and two devices may ed
 - **Deletes are soft.** A delete is a `PUT` with `deleted_at` set. The row stays as a tombstone, so an older copy from another device cannot bring it back. Every list, summary and tool filters `deleted_at`.
 - **Read and write under one lock.** Wrap the whole read-then-write in `write_transaction` (`db.py`). It runs `BEGIN IMMEDIATE`, so nobody can write between your read and your write. Never `await` inside it.
 
-`write_transaction` lives in Library, and plugins never import each other. The second plugin that needs it moves it to `api/lifeboard/core/`.
+`write_transaction` lives in Library, and plugins never import each other. The second plugin that needs it moves it to `api/lifeboard/core/`, with `UtcDatetime` and `SqliteInt` from section 2.
 
 ## 4. summary()
 
@@ -69,8 +70,10 @@ Ask Tony before adding a dependency or a service that needs a key.
 
 `check_owned_tool` and `series_status_tool` in `matching.py` are the examples; `__init__.py` declares them. The rules are in the server README and [ADR 0014](../adr/0014-mcp-tool-contract.md).
 
-- Share the logic with the HTTP route (`check_owned_for_session`), so both give one answer.
+- Share the logic with the HTTP route (`check_owned_for_session`), so a tool and its route use one matching. They can still differ: the route looks up an unknown ISBN at NDL and a read-only tool cannot, so a tool may answer `not_found` where the route finds the book.
 - Tools only read. Raise `ToolInputError` for a mistake the agent can fix, such as an invalid ISBN.
+- Refuse what the route refuses. A call with nothing to search for (`check_owned_tool`) or an empty `series` (`series_status_tool`) raises `ToolInputError` with the route's message. An empty answer would read as "you own nothing".
+- Set `model_config = ConfigDict(extra="forbid")` on the args model, so a misspelled field fails instead of being dropped and the call running without it.
 - Write the description for the agent: what it answers, not how.
 
 ## 7. Web
@@ -100,7 +103,7 @@ Run `make api-client` after every change to a route or model. Add short type nam
 | Pages and sheets with a fake API | `web/plugins/library/src/library.test.tsx` |
 | The main flow on phone and desktop | `web/e2e/tests/library.spec.ts` |
 
-The scaffold has no web tests. To add them, copy `vitest.config.ts`, the `test` script and the test dependencies from Library, then run `pnpm install` in `web/`. `api/tests/test_no_5xx.py` fuzzes your routes without any work from you.
+The scaffold has no web tests. To add them, copy `vitest.config.ts`, the `test` script and the test dependencies from Library, and set `types` and `include` in `tsconfig.json` as Library does (`types` names the vitest and jest-dom globals, `include` adds `vitest.config.ts`), then run `pnpm install` in `web/`. `api/tests/test_no_5xx.py` fuzzes your routes without any work from you.
 
 ## Plugin definition of done
 

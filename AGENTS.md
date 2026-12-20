@@ -63,7 +63,7 @@ Area rules: `api/AGENTS.md` and `web/AGENTS.md`. Claude Code loads them through 
 - The server owns `name` and `description` (`GET /api/plugins`); the web side owns icon and UI.
 - `summary()` returns structured data, never HTML, and is read-only.
 - Notifications come only from `Summary.attention`.
-- MCP tools (`McpTool`) are read-only, typed and named `<id>.<snake_case>`; only a `ToolInputError` message reaches the caller (ADR 0014).
+- MCP tools (`McpTool`) are read-only, typed and named `<id>_<snake_case>`; only a `ToolInputError` message reaches the caller (ADR 0014).
 - Contract files `api/lifeboard/core/plugin.py` and `web/shell/src/plugin.ts` change only with Tony's approval.
 <!-- source: Tony's standing rule (docs/ROADMAP.md escalation) -->
 
