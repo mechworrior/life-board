@@ -17,6 +17,9 @@ services:
       # Interpolated, like caddy's, so both always agree: shell env, then the root .env (make
       # passes --env-file .env when it exists), then the default. Overrides env_file.
       PUBLIC_URL: ${PUBLIC_URL:-https://localhost}
+      # env_file hands the app every line of .env; the bucket keys are for `backup` only.
+      BACKUP_S3_ACCESS_KEY_ID: ""
+      BACKUP_S3_SECRET_ACCESS_KEY: ""
     volumes:
       - app_data:/data
     healthcheck:
@@ -43,15 +46,29 @@ services:
       app:
         condition: service_healthy
 
-  # M6: nightly backup of the SQLite data to S3-compatible storage.
-  # backup:
-  #   image: <backup image, TBD in M6>
-  #   restart: unless-stopped
-  #   environment:
-  #     BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT}
-  #     BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET}
-  #   volumes:
-  #     - app_data:/data:ro
+  # Nightly database snapshots to an S3-compatible bucket (docs/OPERATIONS.md, "Backups"). Opt-in:
+  # it exists only with COMPOSE_PROFILES=backup in the root .env. No depends_on: restoring runs
+  # this service while the app is stopped.
+  backup:
+    profiles: [backup]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/backup.Dockerfile
+    restart: unless-stopped
+    init: true
+    # Only these, not the whole .env: this container needs none of the app's secrets.
+    environment:
+      DATA_DIR: /data
+      BACKUP_APP_ADDR: app:8000  # restore refuses while this name exists
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-}
+      BACKUP_KEEP: ${BACKUP_KEEP:-}
+    volumes:
+      - app_data:/data
 
 volumes:
   app_data:
