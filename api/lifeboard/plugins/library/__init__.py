@@ -2,7 +2,8 @@
 
 from sqlmodel import SQLModel
 
-from lifeboard.core.plugin import Ctx, DateRange, McpTool, Summary
+from lifeboard.core.plugin import Ctx, DateRange, EntriesPage, EntriesQuery, McpTool, Summary
+from lifeboard.plugins.library.entries import entries as list_entries
 from lifeboard.plugins.library.matching import (
     CheckOwnedArgs,
     CheckOwnedResult,
@@ -51,6 +52,9 @@ class LibraryPlugin:
 
     async def summary(self, ctx: Ctx, range: DateRange) -> Summary:
         return await build_summary(ctx, range)
+
+    async def entries(self, ctx: Ctx, query: EntriesQuery) -> EntriesPage:
+        return await list_entries(ctx, query)
 
 
 plugin = LibraryPlugin()

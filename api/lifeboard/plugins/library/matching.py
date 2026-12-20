@@ -4,10 +4,11 @@ import re
 import unicodedata
 from typing import Literal, NamedTuple, cast
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, col, select
 
 from lifeboard.core.plugin import Ctx, ToolInputError
+from lifeboard.plugins.library.entries import BookFacts, facts
 from lifeboard.plugins.library.models import (
     BookFields,
     LibraryItem,
@@ -61,6 +62,12 @@ Volume = int | str
 class CheckOwnedResult(BaseModel):
     verdict: Verdict
     matches: list[str]
+    items: list[BookFacts] = []  # the matches; filled in by the MCP tool only
+    lookup_unavailable: bool = Field(
+        False,
+        description="True: this ISBN was never looked up, so another edition of the same book "
+        "may be owned. Ask again with its title before saying it is not.",
+    )
 
 
 class SeriesStatus(BaseModel):
@@ -363,6 +370,16 @@ def _live_items(session: Session) -> list[LibraryItem]:
     return list(session.exec(select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None))))
 
 
+def has_copy(session: Session, isbn13: str) -> bool:
+    """Whether a live item has exactly this ISBN, so its lookup cannot change the verdict."""
+    copy = select(LibraryItem.id).where(
+        LibraryItem.isbn13 == isbn13,
+        LibraryItem.status != "gone",
+        col(LibraryItem.deleted_at).is_(None),
+    )
+    return session.exec(copy).first() is not None
+
+
 def check_owned_for_session(
     session: Session,
     *,
@@ -415,9 +432,10 @@ def check_owned_response(session: Session, **kwargs) -> CheckOwnedResponse:
 
 
 async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
-    """MCP tool: is this book already in the library?"""
+    """MCP tool: is this book already in the library? Never uses the network."""
+    isbn13 = normalize_isbn(args.isbn) if args.isbn else None
     # Refuse a question nothing can match, instead of answering "not_found".
-    if args.isbn and args.isbn.strip() and normalize_isbn(args.isbn) is None:
+    if args.isbn and args.isbn.strip() and isbn13 is None:
         raise ToolInputError("invalid ISBN")
     usable = (
         (args.isbn and args.isbn.strip())
@@ -427,13 +445,28 @@ async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
     )
     if not usable:
         raise ToolInputError("give an isbn, title, creator or series")
-    return check_owned_for_session(
+    result = check_owned_for_session(
         ctx.session,
         isbn=args.isbn,
         title=args.title,
         creator=args.creator,
         series=args.series,
         volume=args.volume,
+    )
+    found = (ctx.session.get(LibraryItem, i) for i in result.matches)
+    unavailable = (
+        isbn13 is not None
+        and args.series is None
+        and args.volume is None  # else the lookup is not used
+        and not has_copy(ctx.session, isbn13)
+        and ctx.session.get(LibraryLookupCache, isbn13) is None
+    )
+    # A copy: _NOT_FOUND is shared.
+    return result.model_copy(
+        update={
+            "items": [facts(item) for item in found if item is not None],
+            "lookup_unavailable": unavailable,
+        }
     )
 
 
