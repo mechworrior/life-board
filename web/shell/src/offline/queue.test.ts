@@ -373,6 +373,14 @@ it("an entry that replaces another says so: the server may never have had it", a
   expect((await listQueue())[0].edited).toBeUndefined();
   await enqueue(write("a", { body: at(1) }));
   expect((await listQueue())[0].edited).toBe(true);
+  // Also after the server refused it and the user tries again.
+  server(all("refused"));
+  await sendQueue();
+  const [{ seq }] = await listQueue();
+  await retryQueued(seq);
+  const [entry] = await listQueue();
+  expect(entry.error).toBeUndefined();
+  expect(entry.edited).toBe(true);
 });
 
 it("sendOrQueue: a 401 keeps the write for after the sign-in", async () => {
@@ -506,5 +514,27 @@ it("the end of a session forgets the copies, signing out forgets everything", as
   await updateCopy("library/items", page);
   await clearOfflineData();
   expect(await readCopy("library/items")).toEqual({ rows: [] });
+  expect(await listQueue()).toEqual([]);
+});
+
+// Last: the second tab's copy of the module keeps listening.
+it("sendOrQueue: no answer, and signed out in another tab meanwhile: the save failed", async () => {
+  vi.resetModules();
+  const otherTab = await import("@lifeboard/api-client");
+  expect(otherTab.clearOfflineData).not.toBe(clearOfflineData);
+  let events = 0;
+  const count = () => {
+    events++;
+  };
+  window.addEventListener(QUEUE_EVENT, count);
+  await expect(
+    sendOrQueue(write("a"), async () => {
+      await otherTab.clearOfflineData();
+      // Its own, and this tab's on hearing of it.
+      await vi.waitFor(() => expect(events).toBe(2));
+      return offline();
+    }),
+  ).rejects.toThrow("Failed to fetch");
+  window.removeEventListener(QUEUE_EVENT, count);
   expect(await listQueue()).toEqual([]);
 });
