@@ -3,7 +3,8 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
+from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -48,6 +49,34 @@ class McpTool[In: BaseModel, Out: BaseModel]:
     input_model: type[In]
     output_model: type[Out]
     handler: Callable[[Ctx, In], Awaitable[Out]]
+
+
+class SyncRefused(ValueError):
+    """Raised by a sync handler when the same write would be refused again. Its message is shown
+    to the user next to the entry, so write it for them."""
+
+
+@dataclass
+class SyncHandler[In: BaseModel]:
+    """Applies one kind of write that was queued on a device (POST /api/sync, ADR 0017).
+
+    `apply(session, id, body)` is the plugin's own idempotent upsert, the one its PUT route uses:
+    True when the row is now as sent (a repeat included), False when a newer one was kept. It is
+    a plain `def`, gets its own session and commits by itself. It may raise `SyncRefused`, or an
+    `HTTPException` as the PUT route does (4xx: refused). Anything else is logged, and the device
+    keeps the entry and tries again.
+    """
+
+    kind: str  # the route segment: "items" for PUT /api/<id>/items/{id}
+    input_model: type[In]
+    apply: Callable[[Session, UUID, In], bool]
+
+
+@runtime_checkable
+class HasSync(Protocol):
+    """Optional: a plugin whose writes may be queued offline."""
+
+    sync: list[SyncHandler]
 
 
 class AttentionItem(BaseModel):
