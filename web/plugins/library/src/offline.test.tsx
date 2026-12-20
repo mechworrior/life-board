@@ -455,6 +455,64 @@ it("an offline answer is asked again when the connection is back", async () => {
   );
 });
 
+it("check owned: an answer stays while it is asked again in the background, a new question hides it", async () => {
+  await saveCopy([makeItem({ title: "Alpha" })]);
+  goOffline();
+  await check("Alpha");
+  const status = await screen.findByRole("status");
+  await waitFor(() =>
+    expect(screen.queryByText("Checking...")).not.toBeInTheDocument(),
+  );
+  // From here on the server takes its time.
+  const calls = mockApi(() => new Promise(() => {}));
+  const asked = (n: number) =>
+    waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(n));
+  window.dispatchEvent(new Event("offline"));
+  window.dispatchEvent(new Event("online"));
+  await asked(1);
+  await act(async () => {}); // what the fetch changed is on screen
+  // The same element with the same text: nothing to announce again.
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status).toHaveTextContent("Already owned");
+  expect(screen.getByText(/Offline answer/)).toBeInTheDocument();
+  expect(screen.getByText("Alpha")).toBeInTheDocument();
+  expect(screen.queryByText("Checking...")).not.toBeInTheDocument();
+
+  // Another question, then the first one again, whose old answer is still cached.
+  for (const question of ["Beta", "Alpha"]) {
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    type("ISBN or title", question);
+    click("Check");
+    await asked(2); // the second Alpha joins the request under way
+    expect(screen.getByText("Checking...")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+  }
+});
+
+it("only an offline answer is asked again every 20 s", async () => {
+  const set = vi.spyOn(globalThis, "setInterval");
+  const polls = () => set.mock.calls.filter(([, ms]) => ms === 20_000).length;
+  mockApi((c) =>
+    c.path === "/api/library/check-owned"
+      ? { verdict: "not_found", items: [], lookup_unavailable: false }
+      : { items: [], collections: [] },
+  );
+  const show = async () => {
+    renderWithQuery(<MobilePage />);
+    await screen.findByText("No items found.");
+    await check("Alpha");
+    await screen.findByRole("status");
+  };
+  await show();
+  expect(polls()).toBe(0);
+  cleanup();
+  await saveCopy([]);
+  goOffline();
+  await show();
+  expect(polls()).toBeGreaterThanOrEqual(2);
+});
+
 it("the age of an offline answer goes on while the page is open", async () => {
   await saveCopy([makeItem({ title: "Alpha" })], 3);
   goOffline();
@@ -482,7 +540,7 @@ it("a book that another tab is saving is listed without a chip", async () => {
   );
   renderWithQuery(<MobilePage />);
   expect(await screen.findByText("Alpha")).toBeInTheDocument();
-  expect(screen.queryByText("Waiting to send")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Waiting to send|Not saved/)).toBeNull();
   type("Search", "zzz");
   await waitFor(() =>
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument(),
