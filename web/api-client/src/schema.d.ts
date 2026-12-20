@@ -123,6 +123,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Overview
+         * @description What the last refresh stored. Never asks GitHub.
+         */
+        get: operations["get_overview_api_github_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -525,6 +545,72 @@ export interface components {
         DummyHello: {
             /** Message */
             message: string;
+        };
+        /** GithubItemOut */
+        GithubItemOut: {
+            /** Author */
+            author: string;
+            /** Ci */
+            ci: ("passing" | "failing" | "pending" | "none" | "unknown") | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Draft */
+            draft: boolean;
+            /** Number */
+            number: number;
+            /** Repo */
+            repo: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Url */
+            url: string;
+        };
+        /** GithubOverview */
+        GithubOverview: {
+            /**
+             * Assigned Issues
+             * @default []
+             */
+            assigned_issues: components["schemas"]["GithubItemOut"][];
+            /** Error */
+            error?: ("token_rejected" | "forbidden" | "rate_limited" | "unreachable" | "unexpected") | null;
+            /**
+             * Incomplete
+             * @default false
+             */
+            incomplete: boolean;
+            /** Login */
+            login?: string | null;
+            /**
+             * Pull Requests
+             * @default []
+             */
+            pull_requests: components["schemas"]["GithubItemOut"][];
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /**
+             * Review Requests
+             * @default []
+             */
+            review_requests: components["schemas"]["GithubItemOut"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "waiting" | "ok" | "error";
+            /**
+             * Unreadable Owners
+             * @default []
+             */
+            unreadable_owners: string[];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1201,6 +1287,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DummyHello"];
+                };
+            };
+        };
+    };
+    get_overview_api_github_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubOverview"];
                 };
             };
         };

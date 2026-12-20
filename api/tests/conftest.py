@@ -31,6 +31,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("SESSION_SECRET", TEST_SESSION_SECRET)
     monkeypatch.setenv("MCP_TOKEN", TEST_MCP_TOKEN)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)  # never a real one from the shell
     _clear_caches()
     plugin_routes.reset_inflight()
     yield tmp_path

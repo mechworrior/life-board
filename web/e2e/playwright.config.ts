@@ -43,6 +43,7 @@ export default defineConfig({
       PUBLIC_URL: BASE_URL,
       SESSION_SECRET,
       MCP_TOKEN,
+      GITHUB_TOKEN: "", // never a real one from the shell
       E2E_PORT: String(PORT),
     },
   },

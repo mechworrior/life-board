@@ -10,11 +10,12 @@ from sqlalchemy import MetaData
 
 from lifeboard.core.plugin import HasEntries, HasJobs, ServerPlugin
 from lifeboard.core.sync import check_sync_handlers
-from lifeboard.plugins import dummy, library
+from lifeboard.plugins import dummy, github, library
 
 PLUGINS: list[ServerPlugin] = [
     dummy.plugin,
     library.plugin,
+    github.plugin,
 ]
 
 SLUG = re.compile(r"[a-z][a-z0-9]*")
