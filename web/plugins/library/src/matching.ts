@@ -388,6 +388,7 @@ interface Wanted {
   characters: Set<string>;
   goodsType: string;
   edition: string;
+  jan: string; // the JAN asked, when valid: a row with another JAN is another product
 }
 
 // False when both name a maker, or both a line, and they differ.
@@ -400,11 +401,14 @@ function sameProduct(item: LibraryItemOut, w: Wanted): boolean {
   );
 }
 
-// Whether the same title may be another variant: other characters, goods type or edition.
+// Whether the same title may be another variant: other characters, goods type, edition or JAN.
+// A row that records no characters or no type, or has no JAN, says nothing against the question
+// (a bare row is still owned for "Frieren"); what both name and differs does.
 function differs(item: LibraryItemOut, w: Wanted): boolean {
   const characters = charactersOf(item);
   const type = attrKey(item, "type");
   return (
+    Boolean(w.jan && item.jan && w.jan !== item.jan) ||
     (w.characters.size > 0 &&
       characters.size > 0 &&
       !sameSet(w.characters, characters)) ||
@@ -420,7 +424,7 @@ const titleForms = (item: LibraryItemOut) =>
       .map(key),
   );
 
-// Without a JAN: the exact title, then the title rules of books for what is only like it.
+// When no row has the JAN asked (or none was): the exact title, then the title rules of books for what is only like it.
 function collectibleByTitle(pool: LibraryItemOut[], w: Wanted): OfflineMatch {
   const clean: LibraryItemOut[] = [];
   const doubtful: LibraryItemOut[] = [];
@@ -473,6 +477,7 @@ function checkCollectible(items: LibraryItemOut[], asked: Asked): OfflineMatch {
       ),
       goodsType: normalizeText(asked.goods_type ?? ""),
       edition: key(asked.edition ?? ""),
+      jan: jan ?? "",
     },
   );
 }

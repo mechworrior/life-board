@@ -428,6 +428,7 @@ class _Asked(NamedTuple):
     characters: set[str]
     goods_type: str
     edition: str
+    jan: str = ""  # the JAN asked, when it is a valid one: a row with another JAN is another product
 
 
 def _same_product(item: LibraryItem, asked: _Asked) -> bool:
@@ -439,11 +440,14 @@ def _same_product(item: LibraryItem, asked: _Asked) -> bool:
 
 
 def _differs(item: LibraryItem, asked: _Asked) -> bool:
-    """Whether the same title may be another variant: other characters, goods type or edition."""
+    """Whether the same title may be another variant: other characters, goods type, edition or
+    JAN. A row that records no characters or no type, or has no JAN, says nothing against the
+    question (a bare row is still owned for "Frieren"); what both name and differs does."""
     characters = _characters(item)
     kind = _attr_key(item, "type")
     return (
-        bool(asked.characters and characters and asked.characters != characters)
+        bool(asked.jan and item.jan and asked.jan != item.jan)
+        or bool(asked.characters and characters and asked.characters != characters)
         or bool(asked.goods_type and kind and asked.goods_type != kind)
         or asked.edition != _key(item.edition or "")
     )
@@ -454,7 +458,7 @@ def _title_forms(item: LibraryItem) -> set[str]:
 
 
 def _collectible_by_title(pool: list[LibraryItem], asked: _Asked) -> CheckOwnedResult:
-    """Without a JAN: the exact title, then the title rules of books for what is only like it."""
+    """When no row has the JAN asked (or none was): the exact title, then the title rules of books for what is only like it."""
     clean: list[LibraryItem] = []
     doubtful: list[LibraryItem] = []
     wanted = _key(asked.title)
@@ -504,6 +508,7 @@ def _check_collectible(
         {k for c in characters or [] if (k := normalize_text(c))},
         normalize_text(goods_type or ""),
         _key(edition or ""),
+        jan13 or "",
     )
     return _collectible_by_title([i for i in pool if i.kind == kind], asked)
 
