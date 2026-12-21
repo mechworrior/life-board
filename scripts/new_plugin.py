@@ -43,6 +43,32 @@ WINDOWS_DEVICES |= {f"{device}{n}" for device in ("com", "lpt") for n in range(1
 
 Run = Callable[[list[str], Path], None]
 
+# The template reads its route through a local type, because an unregistered plugin has no path in
+# the generated client. A generated plugin is registered, so after `make api-client` it is typed.
+USE_HELLO = """import { createApiClient } from "@lifeboard/api-client";
+import { useEffect, useState } from "react";
+
+export function useHello() {
+  const [message, setMessage] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    createApiClient(window.location.origin)
+      .GET("/api/ID/hello")
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (data) setMessage(data.message);
+        else setFailed(true);
+      })
+      .catch(() => !cancelled && setFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return { message, failed };
+}
+"""
+
 
 class Refused(Exception):
     """Nothing was written."""
@@ -124,7 +150,8 @@ def copies(root: Path, id: str, name: str) -> dict[str, str]:
             for file in sorted(files):
                 path = folder / file
                 rel = path.relative_to(template).as_posix()
-                out[f"{side}/{id}/{rename(rel, id, name)}"] = rename(_read(path), id, name)
+                text = USE_HELLO.replace("ID", id) if rel == "src/useHello.ts" else _read(path)
+                out[f"{side}/{id}/{rename(rel, id, name)}"] = rename(text, id, name)
     return out
 
 

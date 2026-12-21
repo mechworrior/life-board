@@ -249,7 +249,7 @@ it("desktop home shows the badge count and attention list; the quick item opens 
   ).toBeVisible();
 });
 
-it("registering the dummy plugin makes it appear in the launcher", async () => {
+it("a plugin passed to the app appears in the launcher", async () => {
   stubApi();
   renderApp({ desktop: true });
   const launcher = within(await screen.findByRole("region", { name: "Apps" }));

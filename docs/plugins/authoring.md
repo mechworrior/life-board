@@ -14,7 +14,7 @@ It copies the dummy template (`api/lifeboard/plugins/dummy` and `web/plugins/dum
 
 The result works at once: a route, a tile, a page and a quick action, all with example data. Replace them with your own, starting with the plugin's `description`.
 
-The dummy folders themselves are only the template: they stay in the repo, so lint, type checks and the scaffold test cover them, but neither registry lists them and the app shows no Dummy tile. Their web `useHello.ts` reads the route through a local type, because an unregistered plugin has no path in the generated client; in your copy, once `make api-client` has run, call `.GET("/api/<id>/hello")` directly, as the other plugins do.
+The dummy folders themselves are only the template: they stay in the repo, so lint, type checks and the scaffold test cover them, but neither registry lists them and the app shows no Dummy tile. The template's web `useHello.ts` reads the route through a local type, because an unregistered plugin has no path in the generated client; `make new-plugin` writes your copy with the typed call `.GET("/api/<id>/hello")` instead, which type-checks once `make api-client` has run.
 
 ## 2. Tables
 

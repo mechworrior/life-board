@@ -15,7 +15,7 @@ lucide-react, Vitest, Biome, pnpm 12 workspace. Root rules: `../AGENTS.md`.
 - Plugin packages are `@lifeboard/plugin-<id>` in `plugins/<id>`; id = folder = package suffix = server id.
 - Plugins depend on `@lifeboard/api-client`, never on `@lifeboard/shell` or each other. Enforced by the Biome
   `noRestrictedImports` override in `biome.json` and by `architecture.test.ts`.
-- `shell/src/registry.ts` must list every `plugins/*` folder (tested). The shell joins it with `GET /api/plugins`
+- `shell/src/registry.ts` must list every `plugins/*` folder except the `dummy` scaffold template (tested). The shell joins it with `GET /api/plugins`
   by id; a plugin missing on either side is skipped with a console warning.
 - Shared code lives in `web/shell`; what plugins import too lives in `api-client/src`. A new plugin: `make new-plugin`, then `docs/plugins/authoring.md`; rules in `plugins/README.md`.
 <!-- failure: a folder named notes-app with package @lifeboard/plugin-notes fails with TS2307 -->

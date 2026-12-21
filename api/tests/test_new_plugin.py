@@ -164,7 +164,10 @@ def test_scaffold(tree: Path, id: str, name: str, shown: str | None) -> None:
         json.loads((web / "package.json").read_text("utf-8"))["name"] == f"@lifeboard/plugin-{id}"
     )
     assert f'id: "{id}"' in (web / "src/index.ts").read_text("utf-8")
-    assert f'"/api/{id}/hello"' in (web / "src/useHello.ts").read_text("utf-8")
+    hook = (web / "src/useHello.ts").read_text("utf-8")
+    assert f'.GET("/api/{id}/hello")' in hook
+    # The template's local type and its comment do not apply to a registered plugin.
+    assert "as unknown" not in hook and "scaffold template" not in hook
     assert f">{shown}</h2>" in (web / "src/Page.tsx").read_text("utf-8")
     registry = (tree / WEB_REGISTRY).read_text("utf-8")
     assert f'import {id} from "@lifeboard/plugin-{id}";\n' in registry
