@@ -758,5 +758,51 @@
       {"kind": "goods", "title": "フェルン", "edition": "店舗特典", "verdict": "owned", "matches": ["ow"]},
       {"kind": "figure", "title": "フリーレン アクリルスタンド", "verdict": "not_found", "matches": []}
     ]
+  },
+  {
+    "name": "JAN: a wish with the JAN counts when deciding it is shared, but is never owned",
+    "items": [
+      {"id": "o1", "kind": "figure", "jan": "4900000000023", "title": "Pair", "status": "owned", "attrs": {"characters": ["Frieren"]}},
+      {"id": "w1", "kind": "figure", "jan": "4900000000023", "title": "Pair", "status": "wishlist", "attrs": {"characters": ["Fern"]}},
+      {"id": "o2", "kind": "figure", "jan": "4900000000030", "title": "Box", "status": "owned"},
+      {"id": "w2", "kind": "figure", "jan": "4900000000030", "title": "Box", "status": "wishlist", "attrs": {"blind": true}},
+      {"id": "o3", "kind": "figure", "jan": "4900000000047", "title": "Same", "status": "owned", "attrs": {"characters": ["Frieren"]}},
+      {"id": "w3", "kind": "figure", "jan": "4900000000047", "title": "Same", "status": "wishlist", "attrs": {"characters": ["Frieren"]}},
+      {"id": "w4", "kind": "figure", "jan": "4900000000054", "title": "Wishes", "status": "wishlist", "attrs": {"characters": ["Frieren"]}},
+      {"id": "w5", "kind": "figure", "jan": "4900000000054", "title": "Wishes", "status": "wishlist", "attrs": {"characters": ["Fern"]}}
+    ],
+    "asks": [
+      {"jan": "4900000000023", "kind": "figure", "verdict": "maybe", "matches": ["o1", "w1"]},
+      {"jan": "4900000000030", "kind": "figure", "verdict": "maybe", "matches": ["o2", "w2"]},
+      {"jan": "4900000000047", "kind": "figure", "verdict": "owned", "matches": ["o3", "w3"]},
+      {"jan": "4900000000054", "kind": "figure", "verdict": "wishlist", "matches": ["w4", "w5"]}
+    ]
+  },
+  {
+    "name": "title question: a blind box is never owned",
+    "items": [
+      {"id": "b", "kind": "figure", "title": "Frieren Trading Figure", "status": "owned", "attrs": {"blind": true, "characters": ["Frieren"]}},
+      {"id": "bw", "kind": "goods", "title": "Mystery Badge", "status": "wishlist", "attrs": {"blind": true}},
+      {"id": "n", "kind": "figure", "title": "Fern Figure", "status": "owned", "attrs": {"blind": false}}
+    ],
+    "asks": [
+      {"kind": "figure", "title": "Frieren Trading Figure", "verdict": "maybe", "matches": ["b"]},
+      {"kind": "figure", "title": "Frieren Trading Figure", "characters": ["Frieren"], "verdict": "maybe", "matches": ["b"]},
+      {"kind": "goods", "title": "Mystery Badge", "verdict": "maybe", "matches": ["bw"]},
+      {"kind": "figure", "title": "Fern Figure", "verdict": "owned", "matches": ["n"]}
+    ]
+  },
+  {
+    "name": "title question: a set row is maybe (set or single), a single is owned",
+    "items": [
+      {"id": "s", "kind": "figure", "title": "Frieren Set", "status": "owned", "attrs": {"set_of": 6}},
+      {"id": "sw", "kind": "goods", "title": "Wish Set", "status": "wishlist", "attrs": {"set_of": 3}},
+      {"id": "one", "kind": "figure", "title": "Frieren Single", "status": "owned", "attrs": {"set_of": 1}}
+    ],
+    "asks": [
+      {"kind": "figure", "title": "Frieren Set", "verdict": "maybe", "matches": ["s"]},
+      {"kind": "goods", "title": "Wish Set", "verdict": "maybe", "matches": ["sw"]},
+      {"kind": "figure", "title": "Frieren Single", "verdict": "owned", "matches": ["one"]}
+    ]
   }
 ]

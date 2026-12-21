@@ -395,17 +395,26 @@ def _attr_key(item: LibraryItem, name: str) -> str:
     return normalize_text(value) if isinstance(value, str) else ""
 
 
+def _is_set(item: LibraryItem) -> bool:
+    pieces = (item.attrs or {}).get("set_of")
+    return isinstance(pieces, int) and pieces > 1
+
+
+def _is_blind(item: LibraryItem) -> bool:
+    return bool((item.attrs or {}).get("blind"))
+
+
 def _jan_verdict(found: list[LibraryItem]) -> CheckOwnedResult:
     """The verdict for rows that have the JAN asked for. A random package, or one JAN that holds
     different characters or both a set and single pieces, never says "owned": it names a box,
-    not what is in it."""
+    not what is in it. Whether the JAN is shared looks at every row with it, wishes too (a wish
+    for another character says the box holds several); owning counts only the held ones."""
     held = [i for i in found if i.status != "wishlist"]
     if not held:
         return _status_verdict(found)
-    blind = any((i.attrs or {}).get("blind") for i in held)
-    characters = {frozenset(_characters(i)) for i in held}
-    sets = {bool((i.attrs or {}).get("set_of") and i.attrs["set_of"] > 1) for i in held}
-    if blind or len(characters) > 1 or len(sets) > 1:
+    shared = any(_is_blind(i) for i in found) or len({frozenset(_characters(i)) for i in found}) > 1
+    mixed = len({_is_set(i) for i in held}) > 1
+    if shared or mixed:
         return _maybe(found)
     return _status_verdict(found)
 
@@ -455,7 +464,9 @@ def _collectible_by_title(pool: list[LibraryItem], asked: _Asked) -> CheckOwnedR
             continue
         if not _same_product(item, asked):
             continue
-        (clean if exact and not _differs(item, asked) else doubtful).append(item)
+        # A random package or a set is never owned by title: the box could be the other thing.
+        sure = exact and not _differs(item, asked) and not _is_blind(item) and not _is_set(item)
+        (clean if sure else doubtful).append(item)
     # A wish must not hide what I already have under that title.
     wish_only = bool(clean) and all(i.status == "wishlist" for i in clean)
     if clean and not (wish_only and any(i.status != "wishlist" for i in doubtful)):
