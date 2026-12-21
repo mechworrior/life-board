@@ -418,6 +418,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Export
+         * @description Every item and collection as a file; read-only. Deleted rows only with include_deleted.
+         */
+        get: operations["get_export_api_library_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/items": {
         parameters: {
             query?: never;
@@ -495,6 +515,27 @@ export interface paths {
          * @description Owned volumes of a series and the gaps below the highest.
          */
         get: operations["get_series_status_api_library_series_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stats
+         * @description Counts and yen spent by kind, franchise and year: the numbers of the MCP tool
+         *     library_collection_stats, for the Spend view.
+         */
+        get: operations["get_stats_api_library_stats_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -693,6 +734,32 @@ export interface components {
              * @enum {string}
              */
             verdict: "owned" | "different_edition" | "lent" | "preordered" | "wishlist" | "maybe" | "not_found";
+        };
+        /** CollectionStats */
+        CollectionStats: {
+            /**
+             * By Franchise
+             * @description Most yen spent first, then most copies; at most 50. A franchise is a row's franchise as typed, so the same name spelled twice is two groups.
+             */
+            by_franchise: components["schemas"]["StatsGroup"][];
+            /** By Kind */
+            by_kind: components["schemas"]["StatsGroup"][];
+            /**
+             * By Year
+             * @description Oldest first. A row's year is when it was acquired, else ordered, else added to the library.
+             */
+            by_year: components["schemas"]["StatsGroup"][];
+            /**
+             * Franchises Not Shown
+             * @description Franchises left out of by_franchise.
+             */
+            franchises_not_shown: number;
+            total: components["schemas"]["StatsGroup"];
+            /**
+             * Unpriced
+             * @description Rows he has, ordered or paid for with no price_paid. Spent is at least what it says, and more by what they cost.
+             */
+            unpriced: number;
         };
         /** Creator */
         Creator: {
@@ -1290,6 +1357,39 @@ export interface components {
             updated_at: string;
         };
         /**
+         * LibraryExport
+         * @description The whole library. `version` changes only when a field is removed or changes meaning;
+         *     a new field does not change it.
+         */
+        LibraryExport: {
+            /**
+             * Collections
+             * @description The collections an item's collection_ids point at.
+             */
+            collections: components["schemas"]["LibraryCollectionOut"][];
+            /**
+             * Exported At
+             * Format: date-time
+             */
+            exported_at: string;
+            /**
+             * Include Deleted
+             * @description Whether rows marked deleted are in the lists.
+             */
+            include_deleted: boolean;
+            /**
+             * Items
+             * @description Every item with every column, `attrs` and the looked-up `metadata`, ordered by created_at, then id.
+             */
+            items: components["schemas"]["LibraryItemOut"][];
+            /**
+             * Version
+             * @description Format version of this document; 1 is the first.
+             * @default 1
+             */
+            version: number;
+        };
+        /**
          * LibraryItemIn
          * @description Body of PUT /items/{id}; lookup fields are never writable.
          */
@@ -1634,6 +1734,35 @@ export interface components {
             owned_volumes: number[];
             /** Series */
             series: string;
+        };
+        /** StatsGroup */
+        StatsGroup: {
+            /** Name */
+            name: string;
+            /**
+             * Owned
+             * @description Copies owned, lent ones included.
+             * @default 0
+             */
+            owned: number;
+            /**
+             * Preordered
+             * @description Copies on order, not arrived.
+             * @default 0
+             */
+            preordered: number;
+            /**
+             * Spent
+             * @description Yen paid: price_paid of every row he owned, lent, ordered, no longer has or cancelled (a lost deposit). Wishes are not counted. A row's price is its total, whatever its quantity.
+             * @default 0
+             */
+            spent: number;
+            /**
+             * Wishlist
+             * @description Copies wanted.
+             * @default 0
+             */
+            wishlist: number;
         };
         /** Summaries */
         Summaries: {
@@ -2462,6 +2591,40 @@ export interface operations {
             };
         };
     };
+    get_export_api_library_export_get: {
+        parameters: {
+            query?: {
+                format?: "csv" | "json";
+                include_deleted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A download: JSON (the LibraryExport shape) or CSV (one row per item, UTF-8 with a byte order mark; columns are the item's fields, then `attrs.<name>`). */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryExport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_items_api_library_items_get: {
         parameters: {
             query?: {
@@ -2614,6 +2777,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeriesStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stats_api_library_stats_get: {
+        parameters: {
+            query?: {
+                kind?: ("book" | "figure" | "goods") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionStats"];
                 };
             };
             /** @description Validation Error */

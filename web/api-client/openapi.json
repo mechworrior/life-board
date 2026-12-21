@@ -434,6 +434,56 @@
         "title": "CheckOwnedResponse",
         "type": "object"
       },
+      "CollectionStats": {
+        "properties": {
+          "by_franchise": {
+            "description": "Most yen spent first, then most copies; at most 50. A franchise is a row's franchise as typed, so the same name spelled twice is two groups.",
+            "items": {
+              "$ref": "#/components/schemas/StatsGroup"
+            },
+            "title": "By Franchise",
+            "type": "array"
+          },
+          "by_kind": {
+            "items": {
+              "$ref": "#/components/schemas/StatsGroup"
+            },
+            "title": "By Kind",
+            "type": "array"
+          },
+          "by_year": {
+            "description": "Oldest first. A row's year is when it was acquired, else ordered, else added to the library.",
+            "items": {
+              "$ref": "#/components/schemas/StatsGroup"
+            },
+            "title": "By Year",
+            "type": "array"
+          },
+          "franchises_not_shown": {
+            "description": "Franchises left out of by_franchise.",
+            "title": "Franchises Not Shown",
+            "type": "integer"
+          },
+          "total": {
+            "$ref": "#/components/schemas/StatsGroup"
+          },
+          "unpriced": {
+            "description": "Rows he has, ordered or paid for with no price_paid. Spent is at least what it says, and more by what they cost.",
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_kind",
+          "by_franchise",
+          "by_year",
+          "franchises_not_shown",
+          "unpriced"
+        ],
+        "title": "CollectionStats",
+        "type": "object"
+      },
       "Creator": {
         "properties": {
           "name": {
@@ -2054,6 +2104,51 @@
         "title": "LibraryCollectionOut",
         "type": "object"
       },
+      "LibraryExport": {
+        "description": "The whole library. `version` changes only when a field is removed or changes meaning;\na new field does not change it.",
+        "properties": {
+          "collections": {
+            "description": "The collections an item's collection_ids point at.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryCollectionOut"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "exported_at": {
+            "format": "date-time",
+            "title": "Exported At",
+            "type": "string"
+          },
+          "include_deleted": {
+            "description": "Whether rows marked deleted are in the lists.",
+            "title": "Include Deleted",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Every item with every column, `attrs` and the looked-up `metadata`, ordered by created_at, then id.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "version": {
+            "default": 1,
+            "description": "Format version of this document; 1 is the first.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exported_at",
+          "include_deleted",
+          "items",
+          "collections"
+        ],
+        "title": "LibraryExport",
+        "type": "object"
+      },
       "LibraryItemIn": {
         "description": "Body of PUT /items/{id}; lookup fields are never writable.",
         "properties": {
@@ -3153,6 +3248,43 @@
           "other_volumes"
         ],
         "title": "SeriesStatus",
+        "type": "object"
+      },
+      "StatsGroup": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owned": {
+            "default": 0,
+            "description": "Copies owned, lent ones included.",
+            "title": "Owned",
+            "type": "integer"
+          },
+          "preordered": {
+            "default": 0,
+            "description": "Copies on order, not arrived.",
+            "title": "Preordered",
+            "type": "integer"
+          },
+          "spent": {
+            "default": 0,
+            "description": "Yen paid: price_paid of every row he owned, lent, ordered, no longer has or cancelled (a lost deposit). Wishes are not counted. A row's price is its total, whatever its quantity.",
+            "title": "Spent",
+            "type": "integer"
+          },
+          "wishlist": {
+            "default": 0,
+            "description": "Copies wanted.",
+            "title": "Wishlist",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "StatsGroup",
         "type": "object"
       },
       "Summaries": {
@@ -4557,6 +4689,76 @@
         ]
       }
     },
+    "/api/library/export": {
+      "get": {
+        "description": "Every item and collection as a file; read-only. Deleted rows only with include_deleted.",
+        "operationId": "get_export_api_library_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_deleted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Deleted",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryExport"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A download: JSON (the LibraryExport shape) or CSV (one row per item, UTF-8 with a byte order mark; columns are the item's fields, then `attrs.<name>`).",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Export",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/library/items": {
       "get": {
         "description": "Items matching the filters, ordered by series, volume and title. Kind book also takes\nthe rows of an older kind.",
@@ -4889,6 +5091,61 @@
           }
         },
         "summary": "Get Series Status",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/stats": {
+      "get": {
+        "description": "Counts and yen spent by kind, franchise and year: the numbers of the MCP tool\nlibrary_collection_stats, for the Spend view.",
+        "operationId": "get_stats_api_library_stats_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "book",
+                    "figure",
+                    "goods"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionStats"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Stats",
         "tags": [
           "library"
         ]
