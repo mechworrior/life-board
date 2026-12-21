@@ -5,12 +5,12 @@
 - Enforced by: `api/tests/test_backup.py` (photo tests), and CI's `backup` job (`.github/workflows/ci.yml`).
 - Source: the 2026-12-21 trip rules; extends [ADR 0020](0020-nightly-snapshots-with-rclone.md), which stays in force.
 
-The photos plugin work stores each photo in `DATA_DIR/photos/` as `<sha256 of the bytes>.<jpg|png|webp>`, flat, and never changes
+The photos plugin work stores each photo in the `photos` folder of the data directory as `<sha256 of the bytes>.<jpg|png|webp>`, flat, and never changes
 a file once it is written (temp name, then rename). A database backup alone would leave every photo reference dangling after a
 restore on a new machine.
 
 ## Decision
-- After a good database backup, `scripts/backup.py` uploads photos to `<prefix>/photos/` in the same bucket, through the same
+- After a good database backup, `scripts/backup.py` uploads photos to the `photos` folder under the backup prefix in the same bucket, through the same
   rclone call and the same keys. Nothing in the image or the compose file changes.
 - Only names that are 64 lowercase hex digits plus `.jpg`, `.png` or `.webp`, and regular files, count. Temp files and anything else
   in the folder are ignored. A missing folder is fine.
@@ -40,7 +40,7 @@ restore on a new machine.
 
 ## Consequences
 - The bucket also holds your photos, with the same access as the database (see `docs/OPERATIONS.md`). They are not encrypted by us.
-- The bucket grows with the photos and is never shortened by `BACKUP_KEEP`. A lifecycle rule on `photos/` would break restore of
+- The bucket grows with the photos and is never shortened by `BACKUP_KEEP`. A lifecycle rule on the `photos` folder would break restore of
   old snapshots; do not add one.
 - A photo added after the nightly run is stored the next night.
 - Each night reads every photo that is not in the bucket yet, once, and nothing else.

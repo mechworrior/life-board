@@ -55,13 +55,13 @@ After each good backup, old ones are deleted: those that are older than 30 days 
 
 ### Photos
 
-Photos (`DATA_DIR/photos/`, named `<sha256>.<jpg|png|webp>`) are copied as well, to `lifeboard/photos/` in the same bucket, after each good
+Photos (the `photos` folder of the data directory, named `<sha256>.<jpg|png|webp>`) are copied as well, to the `photos` folder under the backup prefix in the same bucket, after each good
 database backup. Only the ones the bucket does not have yet are uploaded, each is downloaded again and compared, and a file whose content
 does not match its name is skipped with an `ERROR photo ... not uploaded` line and makes the run count as failed. Other files in the folder
 (temp files) are ignored. No photos yet is fine. Details: [ADR 0021](adr/0021-photos-in-the-nightly-backup.md).
 
 - **Never deleted.** `BACKUP_KEEP` only prunes the database files: a kept snapshot may refer to a photo that a newer database no longer
-  has. Do not add a lifecycle rule for `photos/`. The bucket grows with your photos.
+  has. Do not add a lifecycle rule for the `photos` folder. The bucket grows with your photos.
 - **Same access.** Whoever can read the bucket can see the photos, as with the database.
 - A photo added after tonight's run is stored tomorrow night. `run --rm backup backup` stores it at once.
 
@@ -94,7 +94,7 @@ docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml run --r
 make up
 ```
 
-After the database, restore copies every photo that the bucket has and the data folder lacks into `photos/`, checking each against
+After the database, restore copies every photo that the bucket has and the data folder lacks into the `photos` folder, checking each against
 the hash in its name. A photo that is already there is never replaced. A damaged one in the bucket (`photo <name> refused`) is
 skipped, the rest still come, and the command exits with an error: the database is restored all the same.
 
