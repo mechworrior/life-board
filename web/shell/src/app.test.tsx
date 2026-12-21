@@ -1,4 +1,5 @@
 import type { PluginInfo, Summaries } from "@lifeboard/api-client";
+import dummyWeb from "@lifeboard/plugin-dummy";
 import { QueryClient, useMutation } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
@@ -110,7 +111,7 @@ function renderApp({
   desktop = false,
   width,
   path = "/",
-  webPlugins,
+  webPlugins = [dummyWeb], // the scaffold template stands in for a registered plugin
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   strict = false,
 }: {
@@ -126,6 +127,7 @@ function renderApp({
   const app = setupApp({
     queryClient: client,
     history: createMemoryHistory({ initialEntries: [path] }),
+    plugins: webPlugins,
   });
   appCleanups.push(app.cleanup);
   const Root = strict ? StrictMode : Fragment;
@@ -282,7 +284,6 @@ it("skips unmatched plugins with a warning and renders the rest", async () => {
       { id: "server-only", name: "Server Only", description: "" },
     ],
   });
-  const dummyWeb = (await import("./registry")).plugins[0];
   renderApp({ desktop: true, webPlugins: [dummyWeb, other] });
 
   const launcher = within(await screen.findByRole("region", { name: "Apps" }));
@@ -303,7 +304,6 @@ it("a summary error shows an error state while other plugins still render", asyn
       other: { status: "error", kind: "failed", error: "Summary failed" },
     },
   });
-  const dummyWeb = (await import("./registry")).plugins[0];
   renderApp({ webPlugins: [dummyWeb, other] });
 
   expect(await screen.findByText("Pings")).toBeInTheDocument();
@@ -483,7 +483,6 @@ it("requests summaries without a start/end window (server default applies)", asy
 
 it("a throwing Tile shows the error state and the other tiles still render (phone)", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const dummyWeb = (await import("./registry")).plugins[0];
   stubApi({
     plugins: [dummyInfo, info("bad")],
     results: { dummy: dummySummary, bad: okSummary(0) },

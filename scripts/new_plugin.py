@@ -1,7 +1,8 @@
 """Scaffold a plugin: `make new-plugin id=<id> [name="<Name>"]`.
 
-The template is the dummy plugin itself, which every check already exercises. Everything is
-checked and computed before the first write; if a later step fails, the output says what was
+The template is the dummy plugin's two folders. Every check still lints and type-checks them,
+but neither registry lists them; the generated plugin is the one that gets registered. Everything
+is checked and computed before the first write; if a later step fails, the output says what was
 written and how to undo it. Standard library only, plus the registry rules from `lifeboard`.
 """
 

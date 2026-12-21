@@ -20,11 +20,11 @@ async function meStatus(page: Page): Promise<number> {
   return (await page.request.get("/api/auth/me")).status();
 }
 
-// Home with the apps loaded: the Dummy launcher is there and nothing offers Retry.
+// Home with the apps loaded: the Library launcher is there and nothing offers Retry.
 async function expectHome(page: Page) {
   await expect(page).toHaveURL("/");
   const apps = page.getByRole("region", { name: "Apps" });
-  await expect(apps.getByRole("link", { name: /Dummy/ })).toBeVisible();
+  await expect(apps.getByRole("link", { name: /Library/ })).toBeVisible();
   await expect(page.getByText("Loading...")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
 }
@@ -56,9 +56,11 @@ test("anonymous requests are refused and pages redirect to login", async ({
   // A protected POST without a session: the session check answers first.
   expect((await request.post("/api/plugins")).status()).toBe(401);
 
-  await page.goto("/apps/dummy");
+  await page.goto("/apps/library");
   await expectLogin(page);
-  expect(new URL(page.url()).searchParams.get("redirect")).toBe("/apps/dummy");
+  expect(new URL(page.url()).searchParams.get("redirect")).toBe(
+    "/apps/library",
+  );
 });
 
 test("register, log out and sign in again with the passkey", async ({

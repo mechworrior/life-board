@@ -1,4 +1,5 @@
 import { UNAUTHORIZED_EVENT } from "@lifeboard/api-client";
+import dummyWeb from "@lifeboard/plugin-dummy";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
@@ -118,6 +119,8 @@ function fakePasskey(): PasskeyClient {
 }
 
 const cleanups: (() => void)[] = [];
+// The scaffold template stands in for a registered plugin.
+const plugins = [dummyWeb];
 
 function renderApp(
   path: string,
@@ -131,12 +134,13 @@ function renderApp(
   const app = setupApp({
     queryClient,
     history: createMemoryHistory({ initialEntries: [path] }),
+    plugins,
   });
   cleanups.push(app.cleanup);
   const Root = strict ? StrictMode : Fragment;
   render(
     <Root>
-      <App app={app} passkey={passkey} />
+      <App app={app} passkey={passkey} plugins={plugins} />
     </Root>,
   );
   return app.router;

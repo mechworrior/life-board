@@ -489,19 +489,6 @@
         "title": "DateRange",
         "type": "object"
       },
-      "DummyHello": {
-        "properties": {
-          "message": {
-            "title": "Message",
-            "type": "string"
-          }
-        },
-        "required": [
-          "message"
-        ],
-        "title": "DummyHello",
-        "type": "object"
-      },
       "FitnessGoalIn": {
         "description": "Body of PUT /goals/{id}.",
         "properties": {
@@ -2984,27 +2971,6 @@
         "summary": "Register Finish",
         "tags": [
           "auth"
-        ]
-      }
-    },
-    "/api/dummy/hello": {
-      "get": {
-        "operationId": "hello_api_dummy_hello_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DummyHello"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Hello",
-        "tags": [
-          "dummy"
         ]
       }
     },
