@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import col, select
 
 from lifeboard.core.plugin import Ctx
-from lifeboard.plugins.library.models import LibraryItem, kind_of
+from lifeboard.plugins.library.models import LibraryItem, kind_of, stored_attrs
 
 MAX_FRANCHISES = 50
 # What counts as having it, and what was paid for. A wish was never paid for, and a gone item
@@ -79,7 +79,7 @@ class _Sum:
 def _year(item: LibraryItem) -> int:
     if item.acquired_at is not None:
         return item.acquired_at.year
-    ordered = (item.attrs or {}).get("ordered_at")
+    ordered = stored_attrs(item).get("ordered_at")
     if isinstance(ordered, str):
         try:
             return date.fromisoformat(ordered).year

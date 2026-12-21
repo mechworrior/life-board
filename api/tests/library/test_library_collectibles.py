@@ -2,7 +2,7 @@
 
 import sqlite3
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -843,3 +843,72 @@ def test_a_new_row_is_bound_on_everything(client) -> None:
         r = client.put(_url(str(uuid.uuid4())), json=FIGURE | make)
         assert r.status_code == 422
         assert "attrs" in r.json()["detail"] or "acquired_at" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("junk", [5, [1, 2], "str"])
+@pytest.mark.parametrize("kind", ["book", "figure"])
+def test_stored_attrs_that_are_not_an_object_are_empty(client, library_session, kind, junk) -> None:
+    import asyncio
+
+    from lifeboard.core.plugin import Ctx, DateRange
+    from lifeboard.core.settings import get_settings
+    from lifeboard.plugins.library.summary import summary
+
+    item_id = str(uuid.uuid4())
+    _store(library_session, item_id, kind=kind, title="x", attrs=junk)
+    listed = client.get("/api/library/items")
+    assert listed.status_code == 200, listed.text
+    assert client.get(_url(item_id)).status_code == 200
+    end = datetime(2027, 1, 1, tzinfo=UTC)
+    result = asyncio.run(
+        summary(
+            Ctx(session=library_session, settings=get_settings()),
+            DateRange(start=end - timedelta(days=7), end=end),
+        )
+    )
+    assert result is not None
+    r = client.put(_url(item_id), json=_resend(client, item_id, notes="n1"))
+    assert r.status_code == 200, r.text
+    status, _ = _sync(
+        client,
+        item_id,
+        _resend(client, item_id, notes="n2") | {"updated_at": "2026-01-01T15:00:00Z"},
+    )
+    assert status == "applied"
+    assert client.get(_url(item_id)).json()["notes"] == "n2"
+
+
+def test_a_stored_odd_release_does_not_lock_the_row(client, library_session) -> None:
+    item_id = str(uuid.uuid4())
+    _store(
+        library_session,
+        item_id,
+        kind="figure",
+        title="x",
+        release="x",
+        attrs={"release_first": "soon"},
+    )
+    r = client.put(_url(item_id), json=_resend(client, item_id, notes="n1"))
+    assert r.status_code == 200, r.text
+    assert r.json()["release"] == "x"
+    assert r.json()["attrs"]["release_first"] == "soon"
+    status, _ = _sync(
+        client,
+        item_id,
+        _resend(client, item_id, notes="n2") | {"updated_at": "2026-01-01T15:00:00Z"},
+    )
+    assert status == "applied"
+    for change in (
+        {"release": "y"},
+        {"attrs": {"release_first": "later"}},
+        {"release": "2027 spring"},
+    ):
+        newer = {"updated_at": "2026-01-01T18:00:00Z"}
+        r = client.put(_url(item_id), json=_resend(client, item_id, **change) | newer)
+        assert r.status_code == 422, change
+        assert _sync(client, item_id, _resend(client, item_id, **change) | newer)[0] == "refused"
+    r = client.put(
+        _url(item_id),
+        json=_resend(client, item_id, release="2027-03") | {"updated_at": "2026-01-01T18:00:00Z"},
+    )
+    assert r.status_code == 200, r.text

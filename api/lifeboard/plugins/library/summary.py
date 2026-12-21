@@ -12,6 +12,7 @@ from lifeboard.plugins.library.models import (
     is_book,
     kind_of,
     lookup_missed,
+    stored_attrs,
 )
 
 PENDING_GRACE = timedelta(days=3)
@@ -89,7 +90,7 @@ def arrival_check(item: LibraryItem, today: date) -> date | None:
         starts = ends[0] + ends[1]
     except OverflowError:
         return None
-    snooze = _day((item.attrs or {}).get("remind_after"))
+    snooze = _day(stored_attrs(item).get("remind_after"))
     if snooze is not None:
         starts = max(starts, snooze)
     return starts if today >= starts else None
@@ -99,7 +100,7 @@ def payment_check(item: LibraryItem, today: date) -> date | None:
     """The payment day, when "Payment due" shows today: from 3 days before it until paid."""
     if item.status not in PAYING or item.kind not in OTHER_KINDS:
         return None
-    attrs = item.attrs or {}
+    attrs = stored_attrs(item)
     due = _day(attrs.get("payment_due"))
     if due is None or _day(attrs.get("paid_at")) is not None:
         return None

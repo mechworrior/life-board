@@ -150,18 +150,23 @@ MIN_YEAR, MAX_YEAR = 1900, 2999  # a date a person can really write; year 1 or 9
 DATE_ATTRS = ("ordered_at", "deposit_paid_at", "payment_due", "paid_at", "remind_after")
 
 
-def _release(value: str | None) -> str | None:
-    """A release as YYYY-MM or YYYY-MM-DD; blank is none."""
-    if value is None or not value.strip():
-        return None
-    value = value.strip()
+def _release_problem(value: str) -> str | None:
+    """Why a release is not YYYY-MM or YYYY-MM-DD, or None."""
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}(-[0-9]{2})?", value):
-        raise ValueError("must be YYYY-MM or YYYY-MM-DD")
+        return "must be YYYY-MM or YYYY-MM-DD"
     try:
         date.fromisoformat(value if len(value) == 10 else f"{value}-01")
     except ValueError:
-        raise ValueError("not a real date") from None
-    return value
+        return "not a real date"
+    return None
+
+
+def _release(value: str | None) -> str | None:
+    """A release trimmed; blank is none. Its format is checked by bad_release, and only on a
+    value that is new or changed: a stored odd release is returned and re-sent as it is."""
+    if value is None or not value.strip():
+        return None
+    return value.strip()
 
 
 def _jan(value: str | None) -> str | None:
@@ -261,7 +266,7 @@ def _attrs_by_kind(data: object, *, strict: bool) -> object:
     raw = data.get("attrs")
     if isinstance(raw, BaseModel):
         raw = raw.model_dump()
-    if raw is None:
+    if raw is None or (not strict and not isinstance(raw, dict)):
         raw = {}
     try:
         attrs = model.model_validate(raw)
@@ -422,11 +427,36 @@ def _year_of(value: object) -> int | None:
     return None
 
 
+def stored_attrs(stored: LibraryItem | None) -> dict[str, Any]:
+    """The stored attrs, or {} when there is none or it is not an object (a direct DB write)."""
+    raw = stored.attrs if stored is not None else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def bad_release(body: LibraryItemIn, stored: LibraryItem | None) -> str | None:
+    """Why a release in this body is malformed, or None. Only a value that is new or differs
+    from the stored row counts, like the year bound."""
+    old_attrs = stored_attrs(stored)
+    pairs = [("release", body.release, stored.release if stored is not None else None)]
+    if body.kind != "book":
+        pairs.append(
+            (
+                "attrs.release_first",
+                body.attrs.model_dump(mode="json").get("release_first"),
+                old_attrs.get("release_first"),
+            )
+        )
+    for where, new, old in pairs:
+        if new is not None and new != old and (why := _release_problem(new)) is not None:
+            return f"{where}: {why}"
+    return None
+
+
 def implausible_year(body: LibraryItemIn, stored: LibraryItem | None) -> str | None:
     """Why a date in this body is outside MIN_YEAR..MAX_YEAR, or None. Only a value that is new
     or differs from the stored row counts: a stored odd date is sent back as it is."""
     attrs = body.attrs.model_dump(mode="json")
-    old_attrs = (stored.attrs if stored is not None else None) or {}
+    old_attrs = stored_attrs(stored)
     new_attrs = (
         [(f"attrs.{n}", attrs.get(n), old_attrs.get(n)) for n in (*DATE_ATTRS, "release_first")]
         if body.kind != "book"

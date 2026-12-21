@@ -17,6 +17,7 @@ from lifeboard.plugins.library.models import (
     LibraryLookupCache,
     effective,
     is_book,
+    stored_attrs,
     to_out,
 )
 from lifeboard.plugins.library.ndl import parse_opensearch
@@ -398,22 +399,22 @@ def is_collectible_question(kind: str | None, jan: str | None, isbn: str | None)
 
 
 def _characters(item: LibraryItem) -> set[str]:
-    names = (item.attrs or {}).get("characters") or []
+    names = stored_attrs(item).get("characters") or []
     return {k for c in names if isinstance(c, str) and (k := normalize_text(c))}
 
 
 def _attr_key(item: LibraryItem, name: str) -> str:
-    value = (item.attrs or {}).get(name)
+    value = stored_attrs(item).get(name)
     return normalize_text(value) if isinstance(value, str) else ""
 
 
 def _is_set(item: LibraryItem) -> bool:
-    pieces = (item.attrs or {}).get("set_of")
+    pieces = stored_attrs(item).get("set_of")
     return isinstance(pieces, int) and pieces > 1
 
 
 def _is_blind(item: LibraryItem) -> bool:
-    return bool((item.attrs or {}).get("blind"))
+    return bool(stored_attrs(item).get("blind"))
 
 
 def _jan_verdict(found: list[LibraryItem]) -> CheckOwnedResult:
