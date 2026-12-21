@@ -531,8 +531,8 @@
           "deposit": {
             "anyOf": [
               {
-                "maximum": 9.223372036854776e+18,
-                "minimum": -9.223372036854776e+18,
+                "maximum": 1000000000.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -589,8 +589,8 @@
           "list_price": {
             "anyOf": [
               {
-                "maximum": 9.223372036854776e+18,
-                "minimum": -9.223372036854776e+18,
+                "maximum": 1000000000.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -705,8 +705,8 @@
           "set_of": {
             "anyOf": [
               {
-                "maximum": 9.223372036854776e+18,
-                "minimum": -9.223372036854776e+18,
+                "maximum": 9999.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -718,8 +718,8 @@
           "size_mm": {
             "anyOf": [
               {
-                "maximum": 9.223372036854776e+18,
-                "minimum": -9.223372036854776e+18,
+                "maximum": 1000000.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -1700,8 +1700,8 @@
           "deposit": {
             "anyOf": [
               {
-                "maximum": 9.223372036854776e+18,
-                "minimum": -9.223372036854776e+18,
+                "maximum": 1000000000.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -1736,8 +1736,8 @@
           "list_price": {
             "anyOf": [
               {
-                "maximum": 9.223372036854776e+18,
-                "minimum": -9.223372036854776e+18,
+                "maximum": 1000000000.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -1830,8 +1830,8 @@
           "set_of": {
             "anyOf": [
               {
-                "maximum": 9.223372036854776e+18,
-                "minimum": -9.223372036854776e+18,
+                "maximum": 9999.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -2202,8 +2202,8 @@
           "price_paid": {
             "anyOf": [
               {
-                "maximum": 9.223372036854776e+18,
-                "minimum": -9.223372036854776e+18,
+                "maximum": 1000000000.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2214,8 +2214,8 @@
           },
           "quantity": {
             "default": 1,
-            "maximum": 9.223372036854776e+18,
-            "minimum": -9.223372036854776e+18,
+            "maximum": 9999.0,
+            "minimum": 1.0,
             "title": "Quantity",
             "type": "integer"
           },

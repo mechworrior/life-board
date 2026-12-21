@@ -2,7 +2,7 @@
 
 import re
 from datetime import UTC, date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -10,6 +10,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic import Field as PField
 from sqlalchemy import JSON, Column, DateTime, Text
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
@@ -180,11 +181,20 @@ GoodsType = Literal[
 ]
 
 
+# Yen and counts a person can really have. quantity is at most 9999 a row, so by_kind (a sum of
+# quantities) stays under 2**53 - 1, the largest integer a browser reads exactly, until there
+# are about 9e11 rows.
+Yen = Annotated[SqliteInt, PField(ge=0, le=1_000_000_000)]
+Quantity = Annotated[SqliteInt, PField(ge=1, le=9999)]
+Pieces = Annotated[SqliteInt, PField(ge=1, le=9999)]
+Millimetres = Annotated[SqliteInt, PField(ge=0, le=1_000_000)]
+
+
 class PreorderAttrs(BaseModel):
     """What a preorder adds, on any kind."""
 
     ordered_at: date | None = None
-    deposit: SqliteInt | None = None
+    deposit: Yen | None = None
     deposit_paid_at: date | None = None
     payment_due: date | None = None
     paid_at: date | None = None
@@ -200,11 +210,11 @@ class CollectibleAttrs(PreorderAttrs):
     maker: str | None = None
     characters: list[str] = []  # the variant; empty for a box still sealed
     blind: bool | None = None  # one package holds a random item
-    set_of: SqliteInt | None = None  # pieces in a set, when the JAN is for the set
+    set_of: Pieces | None = None  # pieces in a set, when the JAN is for the set
     condition: Condition | None = None
     event: str | None = None
     prize: str | None = None
-    list_price: SqliteInt | None = None
+    list_price: Yen | None = None
 
 
 class FigureAttrs(CollectibleAttrs):
@@ -212,7 +222,7 @@ class FigureAttrs(CollectibleAttrs):
     line_number: str | None = None
     scale: str | None = None
     sculptor: str | None = None
-    size_mm: SqliteInt | None = None
+    size_mm: Millimetres | None = None
 
 
 class GoodsAttrs(CollectibleAttrs):
@@ -282,8 +292,8 @@ class LibraryItemIn(BaseModel):
     # A column left out of a body keeps its stored value (put_item reads model_fields_set).
     franchise: str | None = None
     jan: str | None = None
-    quantity: SqliteInt = 1
-    price_paid: SqliteInt | None = None
+    quantity: Quantity = 1
+    price_paid: Yen | None = None
     shop: str | None = None
     release: str | None = None
     # Its model is the one of `kind`.

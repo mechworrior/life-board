@@ -321,8 +321,8 @@ def test_bad_values_are_422_online_and_refused_when_queued(client, field, value)
         ("release", "2028-02-29"),
         ("release", ""),
         ("release", None),
-        ("quantity", 0),
-        ("price_paid", 2**63 - 1),
+        ("quantity", 9999),
+        ("price_paid", 1_000_000_000),
         ("price_paid", None),
     ],
 )
@@ -598,3 +598,68 @@ def test_the_migration_keeps_search_working_both_ways(data_dir) -> None:
         assert hits("fromlookuponly") == ["b"]
         assert hits("尾田栄一") == ["b"]
     command.upgrade(_config(), "head")
+
+
+# ---- ranges ----
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("quantity", 0),
+        ("quantity", -1),
+        ("quantity", 10000),
+        ("quantity", 2**60),
+        ("price_paid", -1),
+        ("price_paid", 1_000_000_001),
+        ("attrs", {"set_of": 0}),
+        ("attrs", {"set_of": 10000}),
+        ("attrs", {"list_price": -1}),
+        ("attrs", {"list_price": 1_000_000_001}),
+        ("attrs", {"deposit": -1}),
+        ("attrs", {"deposit": 2**60}),
+        ("attrs", {"size_mm": -5}),
+        ("attrs", {"size_mm": 10**7}),
+    ],
+)
+def test_out_of_range_numbers_are_422_and_refused_when_queued(client, field, value) -> None:
+    body = FIGURE | {field: value}
+    assert client.put(_url(str(uuid.uuid4())), json=body).status_code == 422
+    assert _sync(client, str(uuid.uuid4()), body)[0] == "refused"
+
+
+def test_the_edges_of_the_ranges_are_accepted(client) -> None:
+    attrs = FIGURE["attrs"] | {"set_of": 1, "deposit": 0, "list_price": 0, "size_mm": 0}
+    for body in (
+        FIGURE | {"quantity": 1, "price_paid": 0, "attrs": attrs},
+        FIGURE | {"quantity": 9999, "price_paid": 1_000_000_000},
+    ):
+        assert client.put(_url(str(uuid.uuid4())), json=body).status_code == 200
+
+
+def test_a_huge_quantity_cannot_reach_the_tile(client, library_session) -> None:
+    # by_kind sums quantity (at most 9999 a row), and the browser reads JSON numbers exactly up
+    # to 2**53 - 1: it takes about 9e11 rows to get there, far more than SQLite is asked to hold.
+    assert 9999 * 10**9 < 2**53 - 1
+    client.put(_url(str(uuid.uuid4())), json=FIGURE | {"quantity": 2**60})  # refused now
+    _fresh(client, FIGURE | {"quantity": 9999})
+    summaries = client.get("/api/summaries").json()
+    library = summaries["results"]["library"]
+    assert library["status"] == "ok", library
+    assert library["summary"]["metrics"]["by_kind"]["figure"]["preordered"] == 9999
+
+
+def test_series_status_ignores_a_figure_in_the_same_series() -> None:
+    from lifeboard.plugins.library.matching import series_status
+    from lifeboard.plugins.library.models import LibraryItem
+
+    now = datetime.now(UTC)
+
+    def row(i: str, kind: str, index: str) -> LibraryItem:
+        return LibraryItem(
+            id=i, kind=kind, status="owned", title=SERIES, series=SERIES, series_index=index,
+            created_at=now, updated_at=now, received_at=now,
+        )  # fmt: skip
+
+    status = series_status([row("b", "book", "1"), row("f", "figure", "2")], SERIES)
+    assert status.owned_volumes == [1]
