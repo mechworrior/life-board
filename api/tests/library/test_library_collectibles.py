@@ -451,18 +451,24 @@ def test_the_tile_counts_books_alone_under_the_old_keys(client, library_session)
     assert m["by_kind"]["goods"]["owned"] == 2
 
 
-def test_entries_list_books_only(client, library_session) -> None:
+def test_entries_list_every_kind_with_its_kind_franchise_and_jan(client, library_session) -> None:
     import asyncio
 
     from lifeboard.core.plugin import Ctx, EntriesQuery
     from lifeboard.plugins.library.entries import entries
 
     book = _book_titled(client, title="本")
-    _fresh(client, FIGURE)
+    figure = _fresh(client, FIGURE)
     page = asyncio.run(
         entries(Ctx(session=library_session, settings=get_settings()), EntriesQuery(limit=10))
     )
-    assert [e.id for e in page.entries] == [book]
+    assert {e.id for e in page.entries} == {book, figure}
+    by_id = {e.id: e.data for e in page.entries}
+    assert by_id[book]["kind"] == "book"
+    assert by_id[book]["jan"] is None
+    assert by_id[figure]["kind"] == "figure"
+    assert by_id[figure]["jan"] == FIGURE["jan"]
+    assert by_id[figure]["franchise"] == FIGURE["franchise"]
 
 
 def test_the_output_model_survives_stored_attrs_that_do_not_fit() -> None:

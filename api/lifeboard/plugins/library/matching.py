@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, col, select
 
 from lifeboard.core.plugin import Ctx, ToolInputError
-from lifeboard.plugins.library.entries import BookFacts, facts
+from lifeboard.plugins.library.entries import ItemFacts, facts
 from lifeboard.plugins.library.models import (
     OTHER_KINDS,
     BookFields,
@@ -67,7 +67,7 @@ Volume = int | str
 class CheckOwnedResult(BaseModel):
     verdict: Verdict
     matches: list[str]
-    items: list[BookFacts] = []  # the matches; filled in by the MCP tool only
+    items: list[ItemFacts] = []  # the matches; filled in by the MCP tool only
     lookup_unavailable: bool = Field(
         False,
         description="True: this ISBN was never looked up, so another edition of the same book "
@@ -106,6 +106,18 @@ class CheckOwnedArgs(BaseModel):
     volume: int | str | None = Field(
         None,
         description="The volume: 3, or 上. Needs a title, series or isbn to say of what.",
+    )
+    jan: str | None = Field(
+        None,
+        description="The JAN barcode (8 or 13 digits) of a figure or goods item. It names one "
+        "product, so alone it looks at figures and goods, never books. With a title it also "
+        "makes the same title on a row with another JAN a 'maybe', not 'owned'.",
+    )
+    kind: Literal["book", "figure", "goods"] | None = Field(
+        None,
+        description="What is asked about. Without it, a title, isbn, series or creator means a "
+        "book, and a jan alone means a figure or goods item. 'figure' or 'goods' with a title "
+        "(and no jan) looks at that kind only; a figure's or goods item's title needs it.",
     )
 
 
@@ -428,7 +440,9 @@ class _Asked(NamedTuple):
     characters: set[str]
     goods_type: str
     edition: str
-    jan: str = ""  # the JAN asked, when it is a valid one: a row with another JAN is another product
+    jan: str = (
+        ""  # the JAN asked, when it is a valid one: a row with another JAN is another product
+    )
 
 
 def _same_product(item: LibraryItem, asked: _Asked) -> bool:
@@ -458,7 +472,8 @@ def _title_forms(item: LibraryItem) -> set[str]:
 
 
 def _collectible_by_title(pool: list[LibraryItem], asked: _Asked) -> CheckOwnedResult:
-    """When no row has the JAN asked (or none was): the exact title, then the title rules of books for what is only like it."""
+    """When no row has the JAN asked (or none was): the exact title, then the title rules of
+    books for what is only like it."""
     clean: list[LibraryItem] = []
     doubtful: list[LibraryItem] = []
     wanted = _key(asked.title)
@@ -763,14 +778,35 @@ def check_owned_response(session: Session, **kwargs) -> CheckOwnedResponse:
     return CheckOwnedResponse(verdict=result.verdict, items=[to_out(i) for i in items])
 
 
+def _filled(*values: str | None) -> bool:
+    return any(v and v.strip() for v in values)
+
+
 async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
-    """MCP tool: is this book already in the library? Never uses the network."""
+    """MCP tool: is this book, figure or goods item already in the library? Never uses the
+    network."""
     isbn13 = normalize_isbn(args.isbn) if args.isbn else None
     # Refuse a question nothing can match, instead of answering "not_found".
     if args.isbn and args.isbn.strip() and isbn13 is None:
         raise ToolInputError("invalid ISBN")
+    jan13 = normalize_jan(args.jan) if args.jan else None
+    if args.jan and args.jan.strip() and jan13 is None:
+        raise ToolInputError("invalid JAN")
     named = any(s and normalize_text(s) for s in (args.title, args.series))
     creator = args.creator and normalize_name(args.creator)
+    if args.kind in OTHER_KINDS or (args.kind is None and jan13 and not isbn13):
+        # Figures and goods: a JAN or a title names one. A creator, series and volume are a
+        # book's, and an empty answer to them would read as "you own nothing".
+        if not (jan13 or (args.title and normalize_text(args.title))):
+            raise ToolInputError("a figure or goods question needs a jan or a title")
+        if isbn13 or _filled(args.creator, args.series) or _volume(args.volume) is not None:
+            raise ToolInputError("isbn, creator, series and volume are a book's: leave them out")
+        result = check_owned_for_session(
+            ctx.session, title=args.title, jan=jan13, kind=args.kind, creator=None
+        )
+        return _described(ctx.session, result, unavailable=False)
+    if jan13:
+        raise ToolInputError("a jan is for figures and goods: leave it out when asking for a book")
     if not (isbn13 or named or creator):  # the route takes no series
         raise ToolInputError("give an isbn, title, creator or series")
     volume = _volume(args.volume)
@@ -786,14 +822,20 @@ async def check_owned_tool(ctx: Ctx, args: CheckOwnedArgs) -> CheckOwnedResult:
         series=args.series,
         volume=args.volume,
     )
-    found = (ctx.session.get(LibraryItem, i) for i in result.matches)
     unavailable = (
         isbn13 is not None
         and not (named and volume is not None)  # else the caller said which book it is
         and not has_copy(ctx.session, isbn13)
         and ctx.session.get(LibraryLookupCache, isbn13) is None
     )
-    # A copy: _NOT_FOUND is shared.
+    return _described(ctx.session, result, unavailable=unavailable)
+
+
+def _described(
+    session: Session, result: CheckOwnedResult, *, unavailable: bool
+) -> CheckOwnedResult:
+    """The result with its matches as facts. A copy: _NOT_FOUND is shared."""
+    found = (session.get(LibraryItem, i) for i in result.matches)
     return result.model_copy(
         update={
             "items": [facts(item) for item in found if item is not None],

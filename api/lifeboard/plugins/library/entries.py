@@ -1,4 +1,4 @@
-"""Library records for the agent: `entries()` (the get_entries MCP tool) and BookFacts."""
+"""Library records for the agent: `entries()` (the get_entries MCP tool) and ItemFacts."""
 
 from typing import Any
 
@@ -8,42 +8,48 @@ from sqlmodel import col, select
 
 from lifeboard.core.plugin import Ctx, EntriesPage, EntriesQuery, Entry, ToolInputError
 from lifeboard.plugins.library.fts import search_item_ids
-from lifeboard.plugins.library.models import OTHER_KINDS, LibraryItem, effective
+from lifeboard.plugins.library.models import LibraryItem, effective, kind_of
 
 
-class BookFacts(BaseModel):
-    """What an agent needs to know about one item."""
+class ItemFacts(BaseModel):
+    """What an agent needs to know about one book, figure or goods item. A figure's `creators` is
+    empty and its `volume` is None: those are a book's."""
 
     id: str
     title: str
+    kind: str  # book, figure or goods; an older kind reads as book
     status: str
+    franchise: str | None
     series: str | None
     volume: str | None
     creators: list[str]
     isbn13: str | None
+    jan: str | None
     lent_to: str | None
 
 
-def facts(item: LibraryItem) -> BookFacts:
+def facts(item: LibraryItem) -> ItemFacts:
     creators: list[dict[str, Any]] = effective(item, "creators") or []
-    return BookFacts(
+    return ItemFacts(
         id=item.id,
         title=effective(item, "title") or "(untitled)",
+        kind=kind_of(item),
         status=item.status,
+        franchise=item.franchise,
         series=effective(item, "series"),
         volume=effective(item, "series_index"),
         creators=[c["name"] for c in creators if c.get("name")],
         isbn13=item.isbn13,
+        jan=item.jan,
         lent_to=item.lent_to,
     )
 
 
 async def entries(ctx: Ctx, query: EntriesQuery) -> EntriesPage:
-    """Books that are not deleted, newest first by when they were added: an edit moves none."""
+    """Books, figures and goods that are not deleted, newest first by when they were added: an
+    edit moves none."""
     key = tuple_(col(LibraryItem.created_at), col(LibraryItem.id))
-    stmt = select(LibraryItem).where(
-        col(LibraryItem.deleted_at).is_(None), col(LibraryItem.kind).notin_(OTHER_KINDS)
-    )
+    stmt = select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None))
     if query.q is not None:
         if "\0" in query.q:  # ends the query string inside SQLite's FTS5
             raise ToolInputError("q: NUL is not allowed")
@@ -62,11 +68,11 @@ async def entries(ctx: Ctx, query: EntriesQuery) -> EntriesPage:
 
 
 def _entry(item: LibraryItem) -> Entry:
-    book = facts(item)
+    found = facts(item)
     return Entry(
-        id=book.id,
-        title=book.title,
+        id=found.id,
+        title=found.title,
         detail=effective(item, "subtitle"),
         timestamp=item.created_at,
-        data=book.model_dump(exclude={"id", "title"}),
+        data=found.model_dump(exclude={"id", "title"}),
     )

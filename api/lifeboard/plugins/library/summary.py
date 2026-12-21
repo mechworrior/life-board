@@ -10,6 +10,7 @@ from lifeboard.plugins.library.models import (
     LibraryItem,
     effective,
     is_book,
+    kind_of,
     lookup_missed,
 )
 
@@ -33,11 +34,6 @@ def _aware(dt: datetime) -> datetime:
 
 def _name(item: LibraryItem) -> str:
     return effective(item, "title") or "(untitled)"
-
-
-def _kind(item: LibraryItem) -> str:
-    """book, figure or goods; a row of an older kind counts as a book."""
-    return item.kind if item.kind in ("figure", "goods") else "book"
 
 
 def _to_fill_in(item: LibraryItem) -> bool:
@@ -126,7 +122,7 @@ async def summary(ctx: Ctx, range: DateRange) -> Summary:
         "added": sum(start <= i.created_at <= end for i in books),
         "by_kind": {
             kind: {
-                status: sum(i.quantity for i in items if _kind(i) == kind and i.status == status)
+                status: sum(i.quantity for i in items if kind_of(i) == kind and i.status == status)
                 for status in ("owned", "wishlist", "lent", "preordered")
             }
             for kind in ("book", "figure", "goods")

@@ -132,10 +132,14 @@ def test_a_book_ndl_does_not_have_is_to_be_filled_in_by_hand(library_session) ->
 def test_plugin_attributes() -> None:
     assert isinstance(plugin, LibraryPlugin)
     assert plugin.id == "library"
-    assert plugin.name == "Library"
-    assert plugin.description == "Books I own, lend and want, with NDL lookups."
+    assert plugin.name == "Ani Colle"
+    assert "figures" in plugin.description and "goods" in plugin.description
     assert isinstance(plugin.router, APIRouter)
-    assert {t.name for t in plugin.tools} == {"library_check_owned", "library_series_status"}
+    assert {t.name for t in plugin.tools} == {
+        "library_check_owned",
+        "library_series_status",
+        "library_collection_stats",
+    }
     assert all(isinstance(t, McpTool) for t in plugin.tools)
     for tool in plugin.tools:  # the declared models are the ones the handler is written for
         hints = get_type_hints(tool.handler)

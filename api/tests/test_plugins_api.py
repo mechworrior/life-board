@@ -17,8 +17,11 @@ def test_list_plugins() -> None:
     listed = response.json()
     assert {
         "id": "library",
-        "name": "Library",
-        "description": "Books I own, lend and want, with NDL lookups.",
+        "name": "Ani Colle",
+        "description": (
+            "Books, figures and goods I own, lend, have on order and want, with NDL lookups "
+            "for books and JAN barcodes for figures and goods."
+        ),
     } in listed
     assert "dummy" not in {p["id"] for p in listed}  # the scaffold template is not registered
 

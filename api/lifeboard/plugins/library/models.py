@@ -30,6 +30,11 @@ def is_book(item: "LibraryItem") -> bool:
     return item.kind not in OTHER_KINDS
 
 
+def kind_of(item: "LibraryItem") -> str:
+    """book, figure or goods; a row of an older kind counts as a book."""
+    return item.kind if item.kind in OTHER_KINDS else "book"
+
+
 class UTCDateTime(TypeDecorator):
     """Stores aware datetimes as naive UTC and returns them as UTC."""
 
