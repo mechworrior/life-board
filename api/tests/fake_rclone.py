@@ -2,6 +2,8 @@
 
 The folder FAKE_S3 is the store, one subfolder per bucket. Exit codes and wording follow rclone:
 3 for a missing bucket or folder. It records each call, so a test can look for leaked secrets.
+FAKE_TRUNCATE cuts every upload short, FAKE_TRUNCATE_PHOTOS only those into photos/; --immutable
+refuses to replace an object.
 """
 
 import json
@@ -50,9 +52,13 @@ def main() -> None:
                     fail(3, "directory not found")
                 shutil.copyfile(stored(source), target)
             else:
-                stored(target).parent.mkdir(exist_ok=True)
+                if "--immutable" in argv and stored(target).exists():
+                    fail(1, f"{target}: source and destination modification times differ")
+                stored(target).parent.mkdir(parents=True, exist_ok=True)
                 data = Path(source).read_bytes()
-                if os.environ.get("FAKE_TRUNCATE"):
+                if os.environ.get("FAKE_TRUNCATE") or (
+                    os.environ.get("FAKE_TRUNCATE_PHOTOS") and "/photos/" in target
+                ):
                     data = data[:-4096]
                 stored(target).write_bytes(data)
         case "deletefile":

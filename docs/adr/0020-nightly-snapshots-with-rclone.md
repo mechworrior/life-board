@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-20
 - Enforced by: `api/tests/test_backup.py`, `api/tests/test_backup_packaging.py`, and CI's `backup` job (`.github/workflows/ci.yml`).
+- Extended by: [ADR 0021](0021-photos-in-the-nightly-backup.md) (photos are stored next to the snapshots).
 - Source: `docs/ROADMAP.md`, M6, and the 2026-12-20 handoff: plain nightly snapshots, not Litestream; any S3-compatible bucket; no cloud SDK in app code.
 
 rclone is a new tool in the stack, but not a dependency of the app. Tony can still reverse the choice on return.

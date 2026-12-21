@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -79,7 +80,7 @@ def db(data_dir: Path) -> Path:
 
 
 def _objects(store: Path) -> list[Path]:
-    return sorted((store / "bucket" / "lifeboard").glob("*"))
+    return sorted(p for p in (store / "bucket" / "lifeboard").glob("*") if p.is_file())
 
 
 def _put(store: Path, taken: datetime, content: bytes = b"x") -> str:
@@ -972,3 +973,343 @@ def test_list_prints_names_oldest_first(
     names = [_put(store, datetime(2026, 1, d, tzinfo=UTC)) for d in (2, 1, 3)]
     assert backup.main(["list"]) == 0
     assert capsys.readouterr().out.split() == sorted(names)
+
+
+# --- Photos (ADR 0021). ---
+
+
+def _photo(
+    data_dir: Path, content: bytes, ext: str = "jpg", as_content: bytes | None = None
+) -> str:
+    """A photo in the app's folder, named for `as_content` (default: its own content)."""
+    name = f"{hashlib.sha256(content if as_content is None else as_content).hexdigest()}.{ext}"
+    (data_dir / "photos").mkdir(exist_ok=True)
+    (data_dir / "photos" / name).write_bytes(content)
+    return name
+
+
+def _bucket_photos(store: Path) -> dict[str, bytes]:
+    folder = store / "bucket" / "lifeboard" / "photos"
+    return {p.name: p.read_bytes() for p in sorted(folder.glob("*"))} if folder.is_dir() else {}
+
+
+def _put_photo(
+    store: Path, content: bytes, ext: str = "png", as_content: bytes | None = None
+) -> str:
+    name = f"{hashlib.sha256(content if as_content is None else as_content).hexdigest()}.{ext}"
+    (store / "bucket" / "lifeboard" / "photos").mkdir(parents=True, exist_ok=True)
+    (store / "bucket" / "lifeboard" / "photos" / name).write_bytes(content)
+    return name
+
+
+def _calls(store: Path) -> list[list[str]]:
+    lines = (store / "calls.jsonl").read_text("utf-8").splitlines()
+    return [json.loads(line)["argv"] for line in lines]
+
+
+def test_a_backup_uploads_new_photos_and_keeps_the_ones_already_there(
+    store: Path, db: Path, data_dir: Path
+) -> None:
+    old, new = _photo(data_dir, b"old photo"), _photo(data_dir, b"new photo", "webp")
+    # The bucket's copy of `old` differs on purpose: an existing name is never touched.
+    (store / "bucket" / "lifeboard" / "photos").mkdir(parents=True)
+    (store / "bucket" / "lifeboard" / "photos" / old).write_bytes(b"as the bucket has it")
+    assert backup.main(["backup"]) == 0
+    assert _bucket_photos(store) == {old: b"as the bucket has it", new: b"new photo"}
+    uploads = [c for c in _calls(store) if c[0] == "copyto" and "/photos/" in c[2]]
+    assert [Path(c[2]).name for c in uploads] == [new]
+    assert "--immutable" in uploads[0]
+    assert len(_objects(store)) == 1  # the snapshot, in its own folder, as before
+    assert backup.main(["backup"]) == 0  # a second night: nothing new, nothing uploaded again
+    assert len([c for c in _calls(store) if c[0] == "copyto" and "/photos/" in c[2]]) == 1
+
+
+def test_names_that_are_not_a_hash_and_an_extension_are_ignored(
+    store: Path, db: Path, data_dir: Path
+) -> None:
+    digest = hashlib.sha256(b"x").hexdigest()
+    folder = data_dir / "photos"
+    folder.mkdir()
+    for name in (
+        f".{digest}.jpg.tmp",
+        f"{digest}.jpg.tmp",
+        f"{digest}.gif",
+        f"{digest.upper()}.jpg",
+        f"{digest[:-1]}.png",
+        "holiday.jpg",
+        f"tmp-{digest}",
+    ):
+        (folder / name).write_bytes(b"x")
+    (folder / f"{hashlib.sha256(b'dir').hexdigest()}.png").mkdir()  # not a file
+    assert backup.main(["backup"]) == 0
+    assert _bucket_photos(store) == {}
+
+
+def test_no_photo_folder_is_fine(store: Path, db: Path, data_dir: Path) -> None:
+    assert not (data_dir / "photos").exists()
+    assert backup.main(["backup"]) == 0
+    assert _bucket_photos(store) == {}
+    assert not (data_dir / "photos").exists()  # and the backup does not make one
+
+
+def test_a_photo_that_does_not_match_its_name_is_not_uploaded_and_fails_the_run(
+    store: Path, db: Path, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    good = _photo(data_dir, b"good photo")
+    bad = _photo(data_dir, b"cut off", as_content=b"the whole photo")
+    assert backup.main(["backup"]) == 1
+    assert _bucket_photos(store) == {good: b"good photo"}  # the others are still stored
+    assert len(_objects(store)) == 1  # the database backup counted
+    assert f"photo {bad} not uploaded" in caplog.text
+    assert "1 photo(s) not backed up" in caplog.text
+
+
+def test_a_nightly_run_with_a_bad_photo_is_unhealthy_until_it_is_gone(
+    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good = _photo(data_dir, b"good photo")
+    bad = _photo(data_dir, b"cut off", as_content=b"the whole photo")
+    marks: list[bool] = []
+
+    def watch() -> None:
+        marks.append(backup.FAILED.exists())
+        if len(marks) == 3:
+            (data_dir / "photos" / bad).unlink()
+
+    Clock(datetime(2026, 1, 1, 20, tzinfo=UTC), 5, watch).run(monkeypatch)
+    assert marks == [False, True, True, False, False]
+    assert len(_objects(store)) == 1  # the retries did not back up the database again
+    assert list(_bucket_photos(store)) == [good]
+
+
+def test_an_existing_bucket_photo_is_never_replaced_even_if_the_list_misses_it(
+    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = _photo(data_dir, b"photo")
+    _put_photo(store, b"other bytes", "jpg", as_content=b"photo")
+    monkeypatch.setattr(backup.Bucket, "photo_names", lambda self: set())
+    assert backup.main(["backup"]) == 1
+    assert _bucket_photos(store) == {name: b"other bytes"}
+
+
+def _list_misses(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """The first listing lacks `name`; later ones are true (the object appeared meanwhile)."""
+    real = backup.Bucket.photo_names
+    seen: list[int] = []
+
+    def names(self: object) -> set[str]:
+        seen.append(1)
+        return real(self) - {name} if len(seen) == 1 else real(self)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(backup.Bucket, "photo_names", names)
+
+
+def test_a_photo_that_appears_after_the_listing_does_not_stop_the_others(
+    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _photo(data_dir, b"appeared meanwhile")
+    others = [_photo(data_dir, bytes([i]) * 10) for i in range(4)]
+    _put_photo(store, b"appeared meanwhile", "jpg", as_content=b"appeared meanwhile")
+    _list_misses(monkeypatch, first)
+    assert backup.main(["backup"]) == 0
+    assert set(_bucket_photos(store)) == {first, *others}
+    assert not [c for c in _calls(store) if c[0] == "deletefile"]
+
+
+def test_a_photo_that_appeared_but_differs_is_an_error_and_is_left_alone(
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    name = _photo(data_dir, b"photo")
+    other = _photo(data_dir, b"another photo")
+    _put_photo(store, b"other bytes", "jpg", as_content=b"photo")
+    _list_misses(monkeypatch, name)
+    assert backup.main(["backup"]) == 1
+    assert _bucket_photos(store) == {name: b"other bytes", other: b"another photo"}
+    assert f"photo {name} is in the bucket but differs" in caplog.text
+    assert not [c for c in _calls(store) if c[0] == "deletefile"]
+
+
+def test_a_photo_upload_that_does_not_read_back_is_removed_and_fails(
+    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_TRUNCATE_PHOTOS", "1")
+    old = _put_photo(store, b"older photo")
+    _photo(data_dir, b"x" * 5000)
+    assert backup.main(["backup"]) == 1
+    assert _bucket_photos(store) == {old: b"older photo"}  # only what this run wrote is removed
+    assert [c for c in _calls(store) if c[0] == "deletefile"] == [
+        c for c in _calls(store) if c[0] == "deletefile" and "/photos/" in c[1]
+    ]
+
+
+def test_nothing_is_deleted_from_the_photos_by_a_good_run_or_by_retention(
+    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BACKUP_KEEP", "1")
+    for day in (1, 2, 3):
+        _put(store, datetime(2020, 1, day, tzinfo=UTC))
+    kept = {_put_photo(store, b"a"), _put_photo(store, b"b", "webp")}
+    _photo(data_dir, b"c")
+    assert backup.main(["backup"]) == 0
+    assert kept < set(_bucket_photos(store))
+    assert [c for c in _calls(store) if c[0] == "deletefile" and "/photos/" in c[1]] == []
+    assert len(_objects(store)) == 1  # retention still did its work on the snapshots
+
+
+def test_a_photo_failure_does_not_hide_a_refused_prune(
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("BACKUP_KEEP", "1")
+    monkeypatch.setenv("FAKE_FAIL", "deletefile")
+    _put(store, datetime(2020, 1, 1, tzinfo=UTC))
+    _photo(data_dir, b"cut off", as_content=b"whole")
+    assert backup.main(["backup"]) == 1
+    assert "deleting old ones failed" in caplog.text
+    assert "photo(s) not backed up" in caplog.text
+
+
+def test_a_failing_bucket_stops_the_photos_and_fails_the_run(
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("FAKE_FAIL", "lsf")
+    _photo(data_dir, b"photo")
+    assert backup.main(["backup"]) == 1
+    assert "AccessDenied" in caplog.text
+    assert _bucket_photos(store) == {}
+
+
+def test_photos_are_not_uploaded_when_the_database_backup_fails(
+    store: Path, db: Path, data_dir: Path
+) -> None:
+    _photo(data_dir, b"photo")
+    _corrupt(db)
+    assert backup.main(["backup"]) == 1
+    assert _bucket_photos(store) == {}
+
+
+def test_list_and_restore_latest_do_not_see_the_photos_folder(
+    store: Path, db: Path, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _photo(data_dir, b"photo")
+    assert backup.main(["backup"]) == 0
+    capsys.readouterr()
+    assert backup.main(["list"]) == 0
+    [only] = capsys.readouterr().out.split()
+    assert backup.is_backup(only)
+
+
+# --- Restoring photos. ---
+
+
+def test_restore_downloads_missing_photos_and_keeps_existing_ones(
+    store: Path, db: Path, data_dir: Path
+) -> None:
+    shared = b"shared"
+    _put_photo(store, shared, "jpg")
+    gone = _put_photo(store, b"only in the bucket", "webp")
+    assert backup.main(["backup"]) == 0
+    # A local file under a bucket name, with other bytes: restore must not replace it.
+    here = _photo(data_dir, b"other bytes", as_content=shared)
+    assert backup.main(["restore", "latest", "--replace"]) == 0
+    photos = data_dir / "photos"
+    assert (photos / gone).read_bytes() == b"only in the bucket"
+    assert (photos / here).read_bytes() == b"other bytes"
+    assert sorted(p.name for p in photos.iterdir()) == sorted([here, gone])
+    assert _leftovers(data_dir) == sorted(p.name for p in data_dir.iterdir() if "before" in p.name)
+
+
+def test_restore_on_an_empty_folder_makes_the_photo_folder(
+    store: Path, db: Path, data_dir: Path
+) -> None:
+    name = _photo(data_dir, b"photo")
+    assert backup.main(["backup"]) == 0
+    shutil.rmtree(data_dir / "photos")
+    for path in data_dir.glob("lifeboard.db*"):
+        path.unlink()
+    assert backup.main(["restore", "latest"]) == 0
+    assert sorted(p.name for p in data_dir.iterdir() if p.name != "s3") == [
+        "lifeboard.db",
+        "photos",
+    ]
+    assert (data_dir / "photos" / name).read_bytes() == b"photo"
+
+
+def test_restore_without_photos_in_the_bucket_makes_no_folder(
+    store: Path, db: Path, data_dir: Path
+) -> None:
+    assert backup.main(["backup"]) == 0
+    assert backup.main(["restore", "latest", "--replace"]) == 0
+    assert not (data_dir / "photos").exists()
+
+
+def test_a_bucket_photo_that_does_not_match_its_name_is_refused(
+    store: Path, db: Path, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    good = _put_photo(store, b"good")
+    bad = _put_photo(store, b"changed in the bucket", "jpg", as_content=b"what it was")
+    _put_photo(store, b"x", "gif", as_content=b"odd")  # not a photo name: ignored
+    (store / "bucket" / "lifeboard" / "photos" / "notes.txt").write_bytes(b"x")
+    assert backup.main(["backup"]) == 0
+    assert backup.main(["restore", "latest", "--replace"]) == 1
+    assert _rows(db) == ["first"]  # the database is restored; the message says so
+    assert sorted(p.name for p in (data_dir / "photos").iterdir()) == [good]
+    assert f"photo {bad} refused" in caplog.text
+    assert "the database is restored" in caplog.text
+    assert _leftovers(data_dir) == sorted(p.name for p in data_dir.iterdir() if "before" in p.name)
+
+
+def test_a_refused_restore_downloads_no_photos(store: Path, db: Path, data_dir: Path) -> None:
+    _put_photo(store, b"photo")
+    assert backup.main(["backup"]) == 0
+    assert backup.main(["restore", "latest"]) == 1  # no --replace
+    assert not (data_dir / "photos").exists()
+    assert [c for c in _calls(store) if c[0] == "copyto" and "/photos/" in c[1]] == []
+
+
+def test_restore_with_the_app_answering_downloads_no_photos(
+    store: Path, db: Path, data_dir: Path, app_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _put_photo(store, b"photo")
+    assert backup.main(["backup"]) == 0
+    monkeypatch.setenv("BACKUP_APP_ADDR", f"127.0.0.1:{app_port}")
+    assert backup.main(["restore", "latest", "--replace"]) == 1
+    assert not (data_dir / "photos").exists()
+
+
+def test_prune_and_photos_are_each_labelled_and_both_run_despite_os_errors(
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    ran: list[str] = []
+
+    def prune(bucket: object) -> None:
+        ran.append("prune")
+        raise backup.BackupError("bucket said no")
+
+    def photos(bucket: object, folder: Path) -> None:
+        ran.append("photos")
+        raise PermissionError("photos folder")
+
+    monkeypatch.setattr(backup, "prune", prune)
+    monkeypatch.setattr(backup, "backup_photos", photos)
+    assert backup.main(["backup"]) == 1
+    assert ran == ["prune", "photos"]
+    assert "deleting old backups: bucket said no" in caplog.text
+    assert "the photos could not be uploaded: photos folder" in caplog.text
+    assert "backup failed" not in caplog.text
+    assert len(_objects(store)) == 1  # the database backup stays

@@ -5,6 +5,10 @@ How to use it: docs/OPERATIONS.md. Exit 0: done. 1: failed, see the last log lin
 
 An object is named lifeboard-<UTC time>-<sha256 of its content>.db, so a damaged or cut-off
 object never matches its own name. It is a plain SQLite file.
+
+Photos (ADR 0021) are copied next to it, as <prefix>/photos/<sha256>.<jpg|png|webp>, the same
+name they have in DATA_DIR/photos. A name that is its own content's hash needs no time and no
+second file: present in the bucket means done. They are never deleted from the bucket.
 """
 
 import argparse
@@ -49,6 +53,7 @@ SETTINGS = (
 )
 _NAME = re.compile(r"lifeboard-(\d{8}T\d{6}Z)-([0-9a-f]{64})\.db")
 _TIME = "%Y%m%dT%H%M%SZ"
+_PHOTO = re.compile(r"([0-9a-f]{64})\.(?:jpg|png|webp)")  # the app's layout; all else is ignored
 
 log = logging.getLogger("backup")
 
@@ -57,8 +62,16 @@ class BackupError(Exception):
     """Something failed or was refused; the message is for the operator."""
 
 
-class PruneError(BackupError):
-    """The backup itself succeeded, but old ones could not be deleted."""
+class AfterError(BackupError):
+    """The database backup itself succeeded, but a step after it did not."""
+
+
+class PruneError(AfterError):
+    """Old backups could not be deleted."""
+
+
+class PhotoError(AfterError):
+    """Some photos are not in the bucket (backup) or not on disk (restore)."""
 
 
 class SetupError(BackupError):
@@ -124,6 +137,11 @@ class Bucket:
         """The backups this tool made, oldest first; any other object is ignored."""
         listed = self.rclone("lsf", self.path(), "--files-only").splitlines()
         return sorted(name for name in listed if is_backup(name))
+
+    def photo_names(self) -> set[str]:
+        """The photos in the bucket. Only names of the right form count."""
+        listed = self.rclone("lsf", self.path("photos"), "--files-only").splitlines()
+        return {name for name in listed if _PHOTO.fullmatch(name)}
 
 
 def load_bucket() -> Bucket:
@@ -261,6 +279,95 @@ def backup(bucket: Bucket, database: Path) -> None:
     log.info("backup stored: %s (%d bytes, schema %s)", name, size, revision)
 
 
+def backup_photos(bucket: Bucket, photos: Path) -> None:
+    """Upload the photos that the bucket does not have yet; never delete or overwrite one.
+
+    A name is the SHA-256 of the content, so a name in the bucket means that photo is done. A
+    file whose content does not match its name is reported and left out. Each upload is
+    downloaded again and compared, like the database. A bad file counts as a failed run, but
+    the others are still stored; a failing bucket stops at once.
+    """
+    if not photos.is_dir():  # no photo was ever added
+        return
+    local = sorted(p for p in photos.iterdir() if _PHOTO.fullmatch(p.name) and p.is_file())
+    if not local:
+        return
+    there = bucket.photo_names()
+    new, bad = 0, 0
+    with tempfile.TemporaryDirectory(prefix="lifeboard-photos-") as folder:
+        returned = Path(folder, "returned")
+        for path in local:
+            if path.name in there:
+                continue
+            digest = path.name.split(".")[0]
+            try:
+                if file_hash(path) != digest:
+                    raise BackupError("its content does not match its name: damaged or changed")
+            except (BackupError, OSError) as exc:
+                log.error("photo %s not uploaded: %s", path.name, exc)
+                bad += 1
+                continue
+            target = bucket.path(f"photos/{path.name}")
+            # --immutable: an object that appeared meanwhile is an error, never replaced.
+            try:
+                bucket.rclone("copyto", str(path), target, "--immutable")
+            except BackupError:
+                # Refused because the object appeared since the listing? Then it is not ours
+                # to touch: read it back, never delete or replace it, and go on with the rest.
+                if path.name not in bucket.photo_names():
+                    raise
+                try:
+                    bucket.rclone("copyto", target, str(returned))
+                    same = file_hash(returned) == digest
+                except OSError:
+                    same = False
+                returned.unlink(missing_ok=True)
+                if not same:
+                    log.error(
+                        "photo %s is in the bucket but differs from the local file", path.name
+                    )
+                    bad += 1
+                continue
+            try:
+                bucket.rclone("copyto", target, str(returned))
+                if file_hash(returned) != digest:
+                    raise BackupError("the uploaded object does not match the photo")
+            except BackupError:
+                # The only delete: this run made that object, and it is provably bad.
+                # Left, it would count as done for ever. A good object is never touched.
+                try:
+                    bucket.rclone("deletefile", target)
+                except BackupError as exc:
+                    log.warning("could not remove %s after the failure: %s", path.name, exc)
+                raise
+            returned.unlink()
+            new += 1
+    log.info("photos stored: %d new, %d already there", new, len(local) - new - bad)
+    if bad:
+        raise PhotoError(f"{bad} photo(s) not backed up: see the lines above")
+
+
+def after_backup(bucket: Bucket, database: Path) -> None:
+    """After a good database backup: delete old ones, upload photos. Both run and are reported."""
+    problems: list[str] = []
+    steps = (
+        ("deleting old backups", lambda: prune(bucket)),
+        (
+            "the photos could not be uploaded",
+            lambda: backup_photos(bucket, database.parent / "photos"),
+        ),
+    )
+    for label, step in steps:
+        try:
+            step()
+        except AfterError as exc:
+            problems.append(str(exc))
+        except (BackupError, OSError) as exc:
+            problems.append(f"{label}: {exc}")
+    if problems:
+        raise AfterError("; ".join(problems))
+
+
 def prune(bucket: Bucket) -> None:
     """Delete backups that are both beyond the newest `keep` and older than `keep` days."""
     if not bucket.keep:
@@ -295,11 +402,12 @@ def run_nightly(bucket: Bucket, database: Path) -> None:
                 unfinished = True
                 backup(bucket, database)
                 unfinished = False
-            prune(bucket)  # also when the backup was there already: the last prune may have failed
+            # Also when the backup was there already: the last try may have failed after it.
+            after_backup(bucket, database)
             done = due
             FAILED.unlink(missing_ok=True)
         except (BackupError, OSError, sqlite3.Error) as exc:
-            what = exc if isinstance(exc, PruneError) else f"backup failed: {exc}"
+            what = exc if isinstance(exc, AfterError) else f"backup failed: {exc}"
             log.error("%s; next try in %d minutes", what, RETRY_S // 60)
             FAILED.touch()
             nap = RETRY_S
@@ -386,6 +494,45 @@ def restore(bucket: Bucket, database: Path, name: str, replace: bool) -> None:
             close_database(database, Path(folder))
         swap(files, download)
     log.info("restored %s (schema %s); the app upgrades the schema when it starts", name, revision)
+    try:
+        restore_photos(bucket, database.parent)
+    except PhotoError:
+        raise
+    except BackupError as exc:
+        raise PhotoError(f"the database is restored, but the photos are not: {exc}") from None
+
+
+def restore_photos(bucket: Bucket, data: Path) -> None:
+    """Download every bucket photo that is missing here; an existing file is never replaced.
+
+    Each one is checked against the hash in its name before it is put in place. The database is
+    restored already, so a bad one is reported and the others still come.
+    """
+    wanted = sorted(bucket.photo_names())
+    photos = data / "photos"
+    missing = [name for name in wanted if not (photos / name).exists()]
+    if not missing:
+        log.info("photos: all %d are here already", len(wanted))
+        return
+    photos.mkdir(exist_ok=True)
+    bad = 0
+    # In the data folder, next to the photos: the final step is a rename. Removed on every exit.
+    with tempfile.TemporaryDirectory(prefix=".restore-photos-", dir=data) as folder:
+        for name in missing:
+            download = Path(folder, name)
+            bucket.rclone("copyto", bucket.path(f"photos/{name}"), str(download))
+            if file_hash(download) != name.split(".")[0]:
+                log.error("photo %s refused: it does not match the hash in its name", name)
+                bad += 1
+                continue
+            if (photos / name).exists():  # something put it there meanwhile
+                continue
+            os.replace(download, photos / name)
+    log.info("photos restored: %d of %d missing", len(missing) - bad, len(missing))
+    if bad:
+        raise PhotoError(
+            f"the database is restored, but {bad} damaged photo(s) in the bucket were not restored"
+        )
 
 
 def swap(files: list[Path], download: Path) -> None:
@@ -434,7 +581,7 @@ def main(argv: list[str]) -> int:
         if args.command == "run":
             run_nightly(bucket, database)
         work: dict[str, Callable[[], object]] = {
-            "backup": lambda: (backup(bucket, database), prune(bucket)),
+            "backup": lambda: (backup(bucket, database), after_backup(bucket, database)),
             "list": lambda: print("\n".join(bucket.names())),
             "restore": lambda: restore(bucket, database, args.name, args.replace),
         }
@@ -442,7 +589,7 @@ def main(argv: list[str]) -> int:
     except SetupError as exc:
         log.error("%s", exc)
         return 2
-    except PruneError as exc:
+    except AfterError as exc:
         log.error("%s", exc)
         return 1
     except (BackupError, OSError, sqlite3.Error) as exc:

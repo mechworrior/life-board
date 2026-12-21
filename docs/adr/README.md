@@ -39,3 +39,4 @@ One page each: what was decided, why, what it was weighed against, and where it 
 | [0018](0018-hand-written-service-worker.md) | A small hand-written service worker | accepted |
 | [0019](0019-background-jobs.md) | Background jobs: an optional list on the plugin, one thread per job | accepted |
 | [0020](0020-nightly-snapshots-with-rclone.md) | Backups: nightly SQLite snapshots to a bucket, in their own container with rclone | accepted |
+| [0021](0021-photos-in-the-nightly-backup.md) | Photos in the nightly backup | accepted |

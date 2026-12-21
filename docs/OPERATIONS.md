@@ -44,7 +44,7 @@ One plain SQLite file, `lifeboard/lifeboard-<UTC time>-<sha256>.db`. It is taken
 downloaded again and compared. Only then the log says `backup stored`.
 
 - **In it:** everything in the database, including passkeys (public keys) and sessions.
-- **Not in it:** `.env`. Keep a copy of that file somewhere safe. A new `SESSION_SECRET` only signs you out.
+- **Not in it:** the photos (they are stored next to it, see below) and `.env`. Keep a copy of that file somewhere safe. A new `SESSION_SECRET` only signs you out.
 - **Encryption:** the way to the bucket is encrypted when the endpoint is `https://`. The file itself is not encrypted
   by Life-Board, so the provider, and anyone with the bucket's keys, can read all of it. Amazon S3 encrypts its disks;
   for another provider, check. Never make the bucket public.
@@ -52,6 +52,18 @@ downloaded again and compared. Only then the log says `backup stored`.
 After each good backup, old ones are deleted: those that are older than 30 days while at least 30 newer ones exist
 (`BACKUP_KEEP`). Other files in the bucket are never touched. A lifecycle rule in the bucket also works, with
 `BACKUP_KEEP=0`; but it goes by age alone, so if backups stop it ends up deleting the last good one.
+
+### Photos
+
+Photos (the `photos` folder of the data directory, named `<sha256>.<jpg|png|webp>`) are copied as well, to the `photos` folder under the backup prefix in the same bucket, after each good
+database backup. Only the ones the bucket does not have yet are uploaded, each is downloaded again and compared, and a file whose content
+does not match its name is skipped with an `ERROR photo ... not uploaded` line and makes the run count as failed. Other files in the folder
+(temp files) are ignored. No photos yet is fine. Details: [ADR 0021](adr/0021-photos-in-the-nightly-backup.md).
+
+- **Never deleted.** `BACKUP_KEEP` only prunes the database files: a kept snapshot may refer to a photo that a newer database no longer
+  has. Do not add a lifecycle rule for the `photos` folder. The bucket grows with your photos.
+- **Same access.** Whoever can read the bucket can see the photos, as with the database.
+- A photo added after tonight's run is stored tomorrow night. `run --rm backup backup` stores it at once.
 
 ### When it fails
 
@@ -70,6 +82,9 @@ not show a failed backup yet, so look now and then.
 - `NoSuchBucket` or `directory not found`: there is no such bucket. It is never created for you.
 - `the database stayed locked`: another program had it open for writing. It is tried again.
 - `the database is damaged`: nothing was uploaded. The older backups are still there.
+- `photo <name> not uploaded`: that file's content does not match its name (a damaged or changed file). Nothing was changed in the
+  bucket. Look at the file; the other photos and the database backup are fine, and the container stays unhealthy until it is
+  fixed or removed.
 
 ### Restoring
 
@@ -78,6 +93,10 @@ docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml stop ap
 docker compose -p lifeboard --env-file .env -f deploy/docker/compose.yml run --rm --build backup restore latest --replace
 make up
 ```
+
+After the database, restore copies every photo that the bucket has and the data folder lacks into the `photos` folder, checking each against
+the hash in its name. A photo that is already there is never replaced. A damaged one in the bucket (`photo <name> refused`) is
+skipped, the rest still come, and the command exits with an error: the database is restored all the same.
 
 Instead of `latest`, give a name from `list`. `latest` leaves out backups dated in the future, made while a clock was
 wrong; the log names them. Nothing changes unless the download is complete, healthy and not from a

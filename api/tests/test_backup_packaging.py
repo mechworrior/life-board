@@ -96,3 +96,10 @@ def test_every_setting_is_in_the_env_example_and_unset(name: str) -> None:
 def test_ci_round_trip_needs_no_repository_secret() -> None:
     assert "\n  backup:\n" in WORKFLOW
     assert "secrets." not in WORKFLOW
+
+
+def test_ci_round_trip_covers_photos() -> None:
+    """The container job is the only place the real image and rclone meet the photo code."""
+    for step in ("photos stored: 2 new", "photos: all 2 are here already", "not uploaded"):
+        assert step in WORKFLOW
+    assert "lifeboard.db photos" in WORKFLOW  # restore onto an empty volume brings them back
