@@ -1,6 +1,6 @@
 # Life-Board
 
-Personal dashboard that hosts small apps as plugins (Library, GitHub, Food, Fitness, later Email),
+Personal dashboard that hosts small apps as plugins (Ani Colle, the books, figures and goods app whose plugin id is `library`; GitHub, Food, Fitness, later Email),
 shows their notifications, and exposes their data to an AI agent over MCP. Single user (Tony).
 Rules below exist because something went wrong once; each comment names the failure.
 

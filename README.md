@@ -2,7 +2,7 @@
 
 A personal dashboard: one web app (a PWA on the phone, a browser tab on the desktop) that hosts small
 apps as plugins, shows their notifications, and lets an AI agent read the same data over MCP.
-Single user, passkey login. The roadmap lists the apps: Library, GitHub, Food, Fitness, later Email.
+Single user, passkey login. The roadmap lists the apps: Ani Colle (books, figures and goods; its plugin id is `library`), GitHub, Food, Fitness, later Email.
 
 ## Quick start
 
