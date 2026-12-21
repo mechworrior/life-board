@@ -33,26 +33,26 @@ Today `library_items` has `kind` (always `book`; a bare string, never checked), 
 - `goods`: everything else, with a `type`: acrylic stand, can badge, keychain, plush, shikishi, clear file, tapestry, Blu-ray/DVD, art book without ISBN, other.
 
 ### One row per variant
-A row is **one variant you own**: one character of a blind-box series, one edition of a figure. `quantity` counts identical copies of that exact variant (two of the same can badge). Books stay one row per copy with `quantity` 1. To lend, sell or move one of several copies, the page splits it into its own row first, so `status`, `location` and `lent_to` stay per row.
+A row is **one variant you own**: one character of a blind-box series, one edition of a figure (the existing `edition` column: 限定版, a shop bonus version). `quantity` counts identical copies of that exact variant (two of the same can badge). Books stay one row per copy with `quantity` 1. To lend, sell or move one of several copies, the page splits it into its own row first, so `status`, `location` and `lent_to` stay per row; `price_paid` is divided evenly. Copies bought at different prices or shops are separate rows; the page never merges rows.
 
 ### New columns (one migration, all optional, so bodies queued before the update still apply)
 | Column | For | Why a column |
 |---|---|---|
 | `franchise` | all kinds (e.g. 葬送のフリーレン) | "everything I have from X" across kinds; grouped, and added to the full-text index |
-| `jan` | figure, goods | "Do I own this?" by barcode. Indexed, **not unique** (variants and blind boxes share one); 8 or 13 digits |
+| `jan` | figure, goods | "Do I own this?" by barcode. Indexed, **not unique** (variants and blind boxes share one); 8 or 13 digits with a valid check digit, else 422 (also on sync) |
 | `quantity` | all, default 1 | identical copies |
 | `price_paid`, `shop` | all | spend totals. `price_paid` is the total paid for the row, tax included, in yen |
-| `release` | all | `2027-03` (month) or `2027-03-15` (day); preorders need it |
+| `release` | all | `2027-03` (month) or `2027-03-15` (day), validated; anything else ("2027 spring", "TBD") stays empty with a note, and no arrival reminder runs |
 
 The full-text index (`fts.py`, an FTS5 table with fixed columns) gets `franchise` and the characters through a hand-written migration that rebuilds it; autogenerate must not touch it (AGENTS.md).
 
 `series` and `series_index` keep their book meaning. A figure's product line (Nendoroid, POP UP PARADE) and number go in `attrs.line` and `attrs.line_number`, so `library_series_status` and the volume rules never mix figures into manga.
 
 ### Fields per kind in `attrs`
-- **Both figure and goods:** `maker`, `characters` (list; the variant), `blind` (true when one package holds a random item), `edition` (限定版, a shop bonus version), `condition` (new, opened, displayed, damaged), `event` and `prize` (一番くじ A賞, an arcade prize, a cafe collab, Comiket), `list_price`.
+- **Both figure and goods:** `maker`, `characters` (list; the variant; empty for a box still sealed), `blind` (true when one package holds a random item), `set_of` (how many pieces a set holds, when the JAN is for a set), `condition` (new, opened, displayed, damaged), `event` and `prize` (一番くじ A賞, an arcade prize, a cafe collab, Comiket), `list_price`.
 - **figure:** `line`, `line_number`, `scale` (`1/7`), `sculptor`, `size_mm`.
 - **goods:** `type` (list above).
-- **Preorders, any kind:** `ordered_at`, `deposit`, `payment_due`, `paid_at`, `release_first` (the first release date given, kept when it slips), `remind_after` (a "still waiting" snooze).
+- **Preorders, any kind:** `ordered_at`, `deposit`, `deposit_paid_at`, `payment_due`, `paid_at`, `release_first` (the first release date given, kept when it slips), `remind_after` (a "still waiting" snooze).
 
 The summary already reads every item in Python, so preorder dates in `attrs` need no column.
 
@@ -60,7 +60,7 @@ This is a small fixed core plus typed fields per kind, like Koillection's templa
 
 ### Statuses: two new values
 - `preordered`: ordered, not arrived. "Arrived" makes it `owned` and fills `acquired_at`.
-- `cancelled`: a preorder that was dropped. Kept for the record, never counted as owned or in spend.
+- `cancelled`: a preorder that was dropped. Kept for the record, never counted as owned. Spend counts only its `price_paid`, so a lost deposit is entered there.
 
 ## 3. Screens
 
@@ -68,25 +68,39 @@ This is a small fixed core plus typed fields per kind, like Koillection's templa
 - **Page:** a kind filter (All, Books, Figures, Goods) above the current list; group by franchise or by line. The book screens stay as they are under "Books".
 - **Add:** the quick action becomes "Add" and the first question is the kind. Book: as now, with the NDL lookup. Figure or goods: scan or type the JAN, then the fields above. Scanner: 978/979 is a book, 45/49 is a JAN, anything else asks which kind. The scanner reads only 13 digits; an 8-digit JAN is typed.
 - **Do I own this?** (shared rules in `api/tests/library/fixtures/check_owned.json`, ported by hand to `matching.ts`, per ADR 0017):
-  - Books: unchanged. A plain question without a kind looks only at books, as today.
-  - A JAN that matches a row that is not `blind`: **owned**, showing the variant.
-  - A JAN that matches a `blind` row: **maybe**, "same box; you have: Frieren, Fern". The answer never says owned for a random package.
-  - No JAN match: the title rules, which for figures and goods also need the same maker or line. A different `edition` is maybe, never owned.
+  - Books: unchanged. A plain question without a kind looks only at books, as today; this filter lands in step 2, before any figure can exist.
+  - Which rows count: `owned`, `lent` and `preordered` (shown as "on order", like lent is shown). `wishlist` stays a separate hint as today; `gone` and `cancelled` never count.
+  - A JAN that matches counting rows, none of them `blind` or a set: **owned**, always showing the matched row with its edition and release, so a re-release with the same JAN is visible.
+  - If any row with that JAN is `blind`: **maybe**, "same box; you have: Frieren, Fern". Never owned for a random package.
+  - If the matched row is a set and the question is not, or the other way round: **maybe**.
+  - No JAN match: the title rules, which for figures and goods also need the same maker or line when both rows have one (goods often have neither). A different `edition` is maybe, never owned.
   - Works offline from the copy, as now.
 - **Photos:** wanted, but a later step (section 5).
 
 ## 4. Attention items and the AI agent
 
 All computed from the `range` that `summary()` is given, never the wall clock (authoring guide §4).
-- **Did it arrive?** For a preorder with a release day: from 3 days after that day. With only a month: from 7 days after the month ends. "Still waiting" snoozes it for 14 days. A new release date (a slip) restarts the rule and keeps `release_first`.
+- **Did it arrive?** For a preorder with a release day: from 3 days after that day. With only a month: from 7 days after the month ends. "Still waiting" snoozes it for 14 days. A new release date (a slip) restarts the rule and keeps `release_first`; clearing the date ("delayed, TBD") stops it. It ends when the status changes.
 - **Payment due:** from 3 days before `payment_due` until `paid_at` is set or the preorder is cancelled. After the date it says "overdue" and stays.
 - **MCP tools:** `library_check_owned` gains optional `jan` and `kind` fields (it forbids unknown fields, so they are declared); a new `library_collection_stats` gives counts and spend by kind, franchise and year. `entries()` facts gain `kind`, `franchise` and `jan`. The descriptions stop saying only "book".
+
+## 4a. Builder checklist (found in review)
+
+- **Every place a field is copied one by one** gets the new columns: `LibraryItemIn`/`LibraryItemOut`, the list in `_upsert_item` (`routes.py`), `fromBody` (`items.ts`) and `toInput` (`lib.ts`, used as `fieldsOf` for every edit; missing it erases the fields on the first edit).
+- **Old clients must not wipe new columns:** on update, assign a new column only if the body sent it (`model_fields_set`). An old app bundle or a body queued before the update then leaves them alone. On the device, rows copied before the update have no `quantity`: read it as 1.
+- **`attrs` per kind:** `kind` becomes `Literal["book","figure","goods"]` on input, and a model validator picks the attrs model by `kind` (a Pydantic discriminator cannot sit on a sibling field). The generated type becomes a union, so book code narrows on `kind`.
+- **Statuses** touch: the `Status` literal (also the `?status=` filter), `STATUSES` and `STATUS_LABEL` in `lib.ts`, `_live` and `_status_verdict` in `matching.py` (its `.index()` must know every status), `HELD` in `matching.ts`, and `has_copy` (a cancelled preorder is not a copy).
+- **Kind filter** in `_live`, `_live_items`, `has_copy`, `series_status`, `entries()` and the TS `checkOwned`: step 2, since sync could create a figure as soon as the server accepts one. The tile's counts become per kind in step 2 too.
+- **FTS migration:** drop, recreate with `franchise` and `characters`, and refill from the rows in SQL inside the migration (never import `index_item`); a working downgrade, as `test_library_migration.py` runs it. Update `_COLUMNS` and the insert in `fts.py`.
+- **Numbers:** `quantity` and `price_paid` use `SqliteInt`, so the fuzzing test (`test_no_5xx.py`) stays green.
+- **Fixtures:** the `check_owned.json` harnesses (Python and `matching.test.ts`) learn `jan`, `kind` and `attrs.blind`. The GET `check-owned` route gets `jan` and `kind` like the tool.
+- **Tests that change on purpose:** the exact `facts` dict in `test_library_mcp.py` (step 4) and `name == "Library"` in `test_library_summary.py` (step 4). Everything else in the book tests stays unchanged.
 
 ## 5. Steps (one PR each, reviewed as before)
 
 1. **These notes.**
-2. **Data:** migration (new columns, FTS rebuild, `SCHEMA_HEAD`, `make release-migrations`), the per-kind `attrs` union, the two statuses, the new fields in `_upsert_item`, `fromBody` in `items.ts`, the offline search list and the status labels, `make api-client`. Done when: a figure and a goods item round-trip with every field online and through the offline queue, and every book test passes unchanged.
-3. **Screens and scanning:** kind filter, the add flow per kind, JAN scanning, row splitting, "Do I own this?" with the JAN rules (fixture first). Done when: a blind-box JAN answers maybe and a normal JAN answers owned, offline, with the server and device giving the same answer for the whole fixture.
+2. **Data:** everything in section 4a except the fixtures' new JAN rules and the two test changes: migration, `attrs` per kind, the statuses, the kind filter, the tile counts per kind, `make api-client`. Done when: a figure and a goods item round-trip with every field online and through the offline queue, and every book test passes unchanged.
+3. **Screens and scanning:** kind filter, the add flow per kind, JAN scanning, row splitting, "Do I own this?" with the JAN rules (fixture first). Done when: the fixture covers blind, set and single, re-release and each status, and gives the same answer on the server and offline.
 4. **Preorders, tile and agent:** attention items, per-kind tile, MCP changes, the name "Ani Colle" (one test asserts the name "Library" and changes with it). Done when: summary tests at fixed times show each reminder starting and stopping on the right day.
 5. **Photos:** made smaller on the phone (canvas, JPEG about 1600 px, no new dependency), stored under `DATA_DIR/photos/` and included in the nightly backup; offline, queued with a size cap.
 6. **Export and spend:** CSV and JSON export (an escape hatch, as in DVinyl) and spend per year, franchise and kind. CSV import with column mapping, as in Koillection, only if Tony wants it.
