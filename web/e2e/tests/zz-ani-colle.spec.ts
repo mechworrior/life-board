@@ -54,8 +54,9 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   await sheet.getByRole("button", { name: "Continue" }).tap();
   await sheet.getByLabel("Title", { exact: true }).fill("Frieren 1/7 scale");
   await sheet.getByLabel("Franchise").fill("Frieren");
-  await sheet.getByLabel("Maker").fill("Good Smile");
   await sheet.getByLabel("Characters").fill("Frieren");
+  await sheet.getByText("More details").tap();
+  await sheet.getByLabel("Maker").fill("Good Smile");
   await sheet.getByLabel("Price paid (yen)").fill("14300");
   await sheet.getByLabel("Quantity").fill("2");
   await shot("add-figure");
@@ -68,9 +69,10 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   await sheet.getByLabel("JAN").fill(BLIND_JAN);
   await sheet.getByRole("button", { name: "Continue" }).tap();
   await sheet.getByLabel("Title", { exact: true }).fill("Can badge");
+  await sheet.getByLabel("Characters").fill("Fern");
+  await sheet.getByText("More details").tap();
   await sheet.getByLabel("Type").selectOption("can badge");
   await sheet.getByLabel("Blind box (a random item)").check();
-  await sheet.getByLabel("Characters").fill("Fern");
   await shot("add-goods");
   await sheet.getByRole("button", { name: "Save" }).tap();
   await expect(sheet.getByText("Saved: Can badge")).toBeVisible();
@@ -126,7 +128,8 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   await check.getByRole("button", { name: "Goods", exact: true }).tap();
   await check.getByLabel("JAN or title").fill(BLIND_JAN);
   await check.getByRole("button", { name: "Check", exact: true }).tap();
-  await expect(check.getByRole("status")).toHaveText("Maybe: no exact match");
+  await expect(check.getByRole("status")).toHaveText("Same box");
+  await expect(check.getByText("You have: Fern.")).toBeVisible();
   await shot("check-blind");
   await check.getByLabel("JAN or title").fill("4500000000018");
   await check.getByRole("button", { name: "Check", exact: true }).tap();
