@@ -285,6 +285,12 @@ FULL = {
     "edition": "初版",
     "creators": [{"name": "硬梨菜", "yomi": "カタリナ", "role": "原作"}],
     "isbn13": SHANGRILA,
+    "franchise": "叢書の世界",
+    "jan": "4901234567894",
+    "quantity": 2,
+    "price_paid": 1440,
+    "shop": "駅前書店",
+    "release": "2025-10-09",
     "attrs": {
         "publisher": "講談社",
         "label": "KC",
@@ -303,7 +309,7 @@ FULL = {
     "deleted_at": None,
 }
 EDITED = {
-    "kind": "magazine",
+    "kind": "book",  # fixed after creation, so it is the same
     "status": "lent",
     "title": "New title",
     "subtitle": "New subtitle",
@@ -316,6 +322,12 @@ EDITED = {
         {"name": "B", "yomi": "b", "role": "c"},
     ],
     "isbn13": NONE,
+    "franchise": "Other franchise",
+    "jan": "12345670",
+    "quantity": 3,
+    "price_paid": 0,
+    "shop": "Online",
+    "release": "2026-02",
     "attrs": {
         "publisher": "P",
         "label": "L",
@@ -339,7 +351,7 @@ def test_every_field_round_trips_and_every_edit_sticks(client) -> None:
     for body in (FULL, EDITED):
         assert body.keys() == LibraryItemIn.model_fields.keys()
         assert body["attrs"].keys() == BookAttrs.model_fields.keys()
-    assert [k for k in FULL if FULL[k] == EDITED[k]] == []
+    assert [k for k in FULL if FULL[k] == EDITED[k]] == ["kind"]
     url = f"/api/library/items/{uuid.uuid4()}"
     for body in (FULL, EDITED, FULL | {"updated_at": "2026-01-01T14:00:00Z"}):
         put = client.put(url, json=body).json()

@@ -706,7 +706,7 @@ export interface components {
              * Verdict
              * @enum {string}
              */
-            verdict: "owned" | "different_edition" | "lent" | "wishlist" | "maybe" | "not_found";
+            verdict: "owned" | "different_edition" | "lent" | "preordered" | "wishlist" | "maybe" | "not_found";
         };
         /** Creator */
         Creator: {
@@ -737,6 +737,52 @@ export interface components {
         DummyHello: {
             /** Message */
             message: string;
+        };
+        /** FigureAttrs */
+        FigureAttrs: {
+            /** Blind */
+            blind?: boolean | null;
+            /**
+             * Characters
+             * @default []
+             */
+            characters: string[];
+            /** Condition */
+            condition?: ("new" | "opened" | "displayed" | "damaged") | null;
+            /** Deposit */
+            deposit?: number | null;
+            /** Deposit Paid At */
+            deposit_paid_at?: string | null;
+            /** Event */
+            event?: string | null;
+            /** Line */
+            line?: string | null;
+            /** Line Number */
+            line_number?: string | null;
+            /** List Price */
+            list_price?: number | null;
+            /** Maker */
+            maker?: string | null;
+            /** Ordered At */
+            ordered_at?: string | null;
+            /** Paid At */
+            paid_at?: string | null;
+            /** Payment Due */
+            payment_due?: string | null;
+            /** Prize */
+            prize?: string | null;
+            /** Release First */
+            release_first?: string | null;
+            /** Remind After */
+            remind_after?: string | null;
+            /** Scale */
+            scale?: string | null;
+            /** Sculptor */
+            sculptor?: string | null;
+            /** Set Of */
+            set_of?: number | null;
+            /** Size Mm */
+            size_mm?: number | null;
         };
         /**
          * FitnessGoalIn
@@ -1141,6 +1187,44 @@ export interface components {
              */
             unreadable_owners: string[];
         };
+        /** GoodsAttrs */
+        GoodsAttrs: {
+            /** Blind */
+            blind?: boolean | null;
+            /**
+             * Characters
+             * @default []
+             */
+            characters: string[];
+            /** Condition */
+            condition?: ("new" | "opened" | "displayed" | "damaged") | null;
+            /** Deposit */
+            deposit?: number | null;
+            /** Deposit Paid At */
+            deposit_paid_at?: string | null;
+            /** Event */
+            event?: string | null;
+            /** List Price */
+            list_price?: number | null;
+            /** Maker */
+            maker?: string | null;
+            /** Ordered At */
+            ordered_at?: string | null;
+            /** Paid At */
+            paid_at?: string | null;
+            /** Payment Due */
+            payment_due?: string | null;
+            /** Prize */
+            prize?: string | null;
+            /** Release First */
+            release_first?: string | null;
+            /** Remind After */
+            remind_after?: string | null;
+            /** Set Of */
+            set_of?: number | null;
+            /** Type */
+            type?: ("acrylic stand" | "can badge" | "keychain" | "plush" | "shikishi" | "clear file" | "tapestry" | "blu-ray/dvd" | "art book" | "other") | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1231,8 +1315,11 @@ export interface components {
         LibraryItemIn: {
             /** Acquired At */
             acquired_at?: string | null;
-            /** @default {} */
-            attrs: components["schemas"]["BookAttrs"];
+            /**
+             * Attrs
+             * @default {}
+             */
+            attrs: components["schemas"]["BookAttrs"] | components["schemas"]["FigureAttrs"] | components["schemas"]["GoodsAttrs"];
             /**
              * Collection Ids
              * @default []
@@ -1252,8 +1339,12 @@ export interface components {
             deleted_at?: string | null;
             /** Edition */
             edition?: string | null;
+            /** Franchise */
+            franchise?: string | null;
             /** Isbn13 */
             isbn13?: string | null;
+            /** Jan */
+            jan?: string | null;
             /**
              * Kind
              * @default book
@@ -1265,15 +1356,26 @@ export interface components {
             location?: string | null;
             /** Notes */
             notes?: string | null;
+            /** Price Paid */
+            price_paid?: number | null;
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+            /** Release */
+            release?: string | null;
             /** Series */
             series?: string | null;
             /** Series Index */
             series_index?: string | null;
+            /** Shop */
+            shop?: string | null;
             /**
              * Status
              * @enum {string}
              */
-            status: "owned" | "wishlist" | "lent" | "gone";
+            status: "owned" | "wishlist" | "lent" | "gone" | "preordered" | "cancelled";
             /** Subtitle */
             subtitle?: string | null;
             /** Title */
@@ -1295,7 +1397,8 @@ export interface components {
         LibraryItemOut: {
             /** Acquired At */
             acquired_at: string | null;
-            attrs: components["schemas"]["BookAttrs"];
+            /** Attrs */
+            attrs: components["schemas"]["BookAttrs"] | components["schemas"]["FigureAttrs"] | components["schemas"]["GoodsAttrs"];
             /** Collection Ids */
             collection_ids: string[];
             /**
@@ -1309,10 +1412,14 @@ export interface components {
             deleted_at: string | null;
             /** Edition */
             edition: string | null;
+            /** Franchise */
+            franchise: string | null;
             /** Id */
             id: string;
             /** Isbn13 */
             isbn13: string | null;
+            /** Jan */
+            jan: string | null;
             /** Kind */
             kind: string;
             /** Lent At */
@@ -1333,15 +1440,23 @@ export interface components {
             metadata_source: string | null;
             /** Notes */
             notes: string | null;
+            /** Price Paid */
+            price_paid: number | null;
+            /** Quantity */
+            quantity: number;
             /**
              * Received At
              * Format: date-time
              */
             received_at: string;
+            /** Release */
+            release: string | null;
             /** Series */
             series: string | null;
             /** Series Index */
             series_index: string | null;
+            /** Shop */
+            shop: string | null;
             /** Status */
             status: string;
             /** Subtitle */
@@ -2383,7 +2498,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string | null;
-                status?: ("owned" | "wishlist" | "lent" | "gone") | null;
+                status?: ("owned" | "wishlist" | "lent" | "gone" | "preordered" | "cancelled") | null;
                 collection_id?: string | null;
                 series?: string | null;
                 updated_since?: string | null;

@@ -1,16 +1,32 @@
 """Library tables and API schemas."""
 
+import re
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import (
+    BaseModel,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import JSON, Column, DateTime, Text
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
 from lifeboard.core.writes import SqliteInt, UtcDatetime
 
-Status = Literal["owned", "wishlist", "lent", "gone"]
+Status = Literal["owned", "wishlist", "lent", "gone", "preordered", "cancelled"]
+
+# What a new row may be. A row made before the kinds existed keeps whatever it was given.
+NEW_KINDS = ("book", "figure", "goods")
+# Kinds that are not books: every book rule (check_owned, series_status, the tile's book counts)
+# ignores them. An older kind such as "magazine" still counts as a book, as it always did.
+OTHER_KINDS = ("figure", "goods")
+
+
+def is_book(item: "LibraryItem") -> bool:
+    return item.kind not in OTHER_KINDS
 
 
 class UTCDateTime(TypeDecorator):
@@ -31,7 +47,7 @@ class UTCDateTime(TypeDecorator):
 
 
 class LibraryItem(SQLModel, table=True):
-    """One physical copy of a book."""
+    """One variant of a book, figure or goods item; a book is one physical copy."""
 
     __tablename__ = "library_items"
 
@@ -48,6 +64,12 @@ class LibraryItem(SQLModel, table=True):
         default_factory=list, sa_column=Column(JSON, nullable=False)
     )
     isbn13: str | None = Field(default=None, index=True)
+    franchise: str | None = None
+    jan: str | None = Field(default=None, index=True)
+    quantity: int = 1
+    price_paid: int | None = None
+    shop: str | None = None
+    release: str | None = None  # YYYY-MM or YYYY-MM-DD
     attrs: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     location: str | None = None
     lent_to: str | None = None
@@ -116,6 +138,122 @@ class BookAttrs(BaseModel):
     ndc: str | None = None
 
 
+def _release(value: str | None) -> str | None:
+    """A release as YYYY-MM or YYYY-MM-DD; blank is none."""
+    if value is None or not value.strip():
+        return None
+    value = value.strip()
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}(-[0-9]{2})?", value):
+        raise ValueError("must be YYYY-MM or YYYY-MM-DD")
+    try:
+        date.fromisoformat(value if len(value) == 10 else f"{value}-01")
+    except ValueError:
+        raise ValueError("not a real date") from None
+    return value
+
+
+def _jan(value: str | None) -> str | None:
+    """A JAN (EAN-8 or EAN-13) with a valid check digit; blank is none."""
+    if value is None or not value.strip():
+        return None
+    value = value.strip()
+    if not re.fullmatch(r"[0-9]{8}|[0-9]{13}", value):
+        raise ValueError("must be 8 or 13 digits")
+    total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(value[:-1])))
+    if (10 - total % 10) % 10 != int(value[-1]):
+        raise ValueError("check digit does not match")
+    return value
+
+
+Condition = Literal["new", "opened", "displayed", "damaged"]
+GoodsType = Literal[
+    "acrylic stand",
+    "can badge",
+    "keychain",
+    "plush",
+    "shikishi",
+    "clear file",
+    "tapestry",
+    "blu-ray/dvd",
+    "art book",
+    "other",
+]
+
+
+class PreorderAttrs(BaseModel):
+    """What a preorder adds, on any kind."""
+
+    ordered_at: date | None = None
+    deposit: SqliteInt | None = None
+    deposit_paid_at: date | None = None
+    payment_due: date | None = None
+    paid_at: date | None = None
+    release_first: str | None = None  # the first release date given, kept when it slips
+    remind_after: date | None = None  # "still waiting" snooze
+
+    _release_first = field_validator("release_first")(_release)
+
+
+class CollectibleAttrs(PreorderAttrs):
+    """What figures and goods share."""
+
+    maker: str | None = None
+    characters: list[str] = []  # the variant; empty for a box still sealed
+    blind: bool | None = None  # one package holds a random item
+    set_of: SqliteInt | None = None  # pieces in a set, when the JAN is for the set
+    condition: Condition | None = None
+    event: str | None = None
+    prize: str | None = None
+    list_price: SqliteInt | None = None
+
+
+class FigureAttrs(CollectibleAttrs):
+    line: str | None = None
+    line_number: str | None = None
+    scale: str | None = None
+    sculptor: str | None = None
+    size_mm: SqliteInt | None = None
+
+
+class GoodsAttrs(CollectibleAttrs):
+    type: GoodsType | None = None
+
+
+ItemAttrs = BookAttrs | FigureAttrs | GoodsAttrs
+
+
+def _attrs_model(kind: object) -> type[BaseModel]:
+    if kind == "figure":
+        return FigureAttrs
+    if kind == "goods":
+        return GoodsAttrs
+    return BookAttrs
+
+
+def _attrs_by_kind(data: object, *, strict: bool) -> object:
+    """Replace data["attrs"] with the attrs model of data["kind"]. A pydantic discriminator
+    cannot sit on a sibling field, and a plain union would pick a model by its keys.
+    A stored row (strict=False) never fails: what does not fit is dropped."""
+    if not isinstance(data, dict):
+        return data
+    model = _attrs_model(data.get("kind", "book"))
+    raw = data.get("attrs")
+    if isinstance(raw, BaseModel):
+        raw = raw.model_dump()
+    if raw is None:
+        raw = {}
+    try:
+        attrs = model.model_validate(raw)
+    except ValidationError as exc:
+        if not strict:
+            attrs = model()
+        else:  # no input in the message
+            first = exc.errors(include_input=False, include_url=False)[0]
+            where = ".".join(str(p) for p in first["loc"])
+            raise ValueError(f"attrs.{where}: {first['msg']}") from None
+    return {**data, "attrs": attrs}
+
+
 class BookFields(BaseModel):
     title: str | None = None
     subtitle: str | None = None
@@ -130,6 +268,7 @@ class BookFields(BaseModel):
 class LibraryItemIn(BaseModel):
     """Body of PUT /items/{id}; lookup fields are never writable."""
 
+    # book, figure or goods; fixed once the row exists (put_item refuses another one).
     kind: str = "book"
     status: Status
     title: str | None = None
@@ -140,7 +279,15 @@ class LibraryItemIn(BaseModel):
     edition: str | None = None
     creators: list[Creator] = []
     isbn13: str | None = None
-    attrs: BookAttrs = BookAttrs()
+    # A column left out of a body keeps its stored value (put_item reads model_fields_set).
+    franchise: str | None = None
+    jan: str | None = None
+    quantity: SqliteInt = 1
+    price_paid: SqliteInt | None = None
+    shop: str | None = None
+    release: str | None = None
+    # Its model is the one of `kind`.
+    attrs: ItemAttrs = BookAttrs()
     location: str | None = None
     lent_to: str | None = None
     notes: str | None = None
@@ -149,6 +296,14 @@ class LibraryItemIn(BaseModel):
     created_at: UtcDatetime
     updated_at: UtcDatetime
     deleted_at: UtcDatetime | None = None
+
+    _jan = field_validator("jan")(_jan)
+    _release = field_validator("release")(_release)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _attrs_of_kind(cls, data: object) -> object:
+        return _attrs_by_kind(data, strict=True)
 
 
 class LibraryItemOut(BaseModel):
@@ -163,7 +318,13 @@ class LibraryItemOut(BaseModel):
     edition: str | None
     creators: list[Creator]
     isbn13: str | None
-    attrs: BookAttrs
+    franchise: str | None
+    jan: str | None
+    quantity: int
+    price_paid: int | None
+    shop: str | None
+    release: str | None
+    attrs: ItemAttrs
     location: str | None
     lent_to: str | None
     notes: str | None
@@ -178,6 +339,11 @@ class LibraryItemOut(BaseModel):
     updated_at: datetime
     received_at: datetime
     deleted_at: datetime | None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _attrs_of_kind(cls, data: object) -> object:
+        return _attrs_by_kind(data, strict=False)
 
 
 class LibraryItemList(BaseModel):

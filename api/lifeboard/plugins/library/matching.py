@@ -10,11 +10,13 @@ from sqlmodel import Session, col, select
 from lifeboard.core.plugin import Ctx, ToolInputError
 from lifeboard.plugins.library.entries import BookFacts, facts
 from lifeboard.plugins.library.models import (
+    OTHER_KINDS,
     BookFields,
     LibraryItem,
     LibraryItemOut,
     LibraryLookupCache,
     effective,
+    is_book,
     to_out,
 )
 from lifeboard.plugins.library.ndl import parse_opensearch
@@ -26,7 +28,9 @@ from lifeboard.plugins.library.normalize import (
     parse_volume,
 )
 
-Verdict = Literal["owned", "different_edition", "lent", "wishlist", "maybe", "not_found"]
+Verdict = Literal[
+    "owned", "different_edition", "lent", "preordered", "wishlist", "maybe", "not_found"
+]
 
 _AFTER_VOLUME = r"(?=$|[ (\[「『【]|:(?!\d))"
 # A number in a title is a volume only when marked (第3巻, 3巻, (3), vol.3, #3), after a space,
@@ -118,8 +122,13 @@ def _series_index(item: LibraryItem) -> str | None:
     return effective(item, "series_index")
 
 
+# Statuses that answer "do I have it", best first. A preordered book is "on order": counted like
+# a lent one (his, but not in hand). A cancelled preorder and a gone book are not held.
+_RANK = ("owned", "lent", "preordered", "wishlist")
+
+
 def _status_verdict(matches: list[LibraryItem]) -> CheckOwnedResult:
-    ordered = sorted(matches, key=lambda i: ("owned", "lent", "wishlist").index(i.status))
+    ordered = sorted(matches, key=lambda i: _RANK.index(i.status))
     verdict = cast(Verdict, ordered[0].status)
     return CheckOwnedResult(verdict=verdict, matches=[i.id for i in ordered])
 
@@ -364,7 +373,7 @@ _NOT_FOUND = CheckOwnedResult(verdict="not_found", matches=[])
 
 
 def _live(items: list[LibraryItem]) -> list[LibraryItem]:
-    return [i for i in items if i.deleted_at is None and i.status in ("owned", "lent", "wishlist")]
+    return [i for i in items if i.deleted_at is None and is_book(i) and i.status in _RANK]
 
 
 def check_owned(
@@ -438,7 +447,7 @@ def series_status(items: list[LibraryItem], series: str) -> SeriesStatus:
     volumes: set[int] = set()
     other: set[str] = set()
     for item in items:
-        if item.deleted_at is not None or item.status not in ("owned", "lent"):
+        if item.deleted_at is not None or not is_book(item) or item.status not in ("owned", "lent"):
             continue
         names = _Names(item)
         if not names.in_series(series):
@@ -461,14 +470,23 @@ def series_status(items: list[LibraryItem], series: str) -> SeriesStatus:
 
 
 def _live_items(session: Session) -> list[LibraryItem]:
-    return list(session.exec(select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None))))
+    """The live books: figures and goods never take part in a book question."""
+    return list(
+        session.exec(
+            select(LibraryItem).where(
+                col(LibraryItem.deleted_at).is_(None),
+                col(LibraryItem.kind).notin_(OTHER_KINDS),
+            )
+        )
+    )
 
 
 def has_copy(session: Session, isbn13: str) -> bool:
     """Whether a live item has exactly this ISBN, so its lookup cannot change the verdict."""
     copy = select(LibraryItem.id).where(
         LibraryItem.isbn13 == isbn13,
-        LibraryItem.status != "gone",
+        col(LibraryItem.status).notin_(("gone", "cancelled")),
+        col(LibraryItem.kind).notin_(OTHER_KINDS),
         col(LibraryItem.deleted_at).is_(None),
     )
     return session.exec(copy).first() is not None

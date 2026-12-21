@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlmodel import col, select
 
 from lifeboard.core.plugin import AttentionItem, Ctx, DateRange, Summary
-from lifeboard.plugins.library.models import LibraryItem, effective, lookup_missed
+from lifeboard.plugins.library.models import LibraryItem, effective, is_book, lookup_missed
 
 PENDING_GRACE = timedelta(days=3)
 LENT_LIMIT = timedelta(days=30)
@@ -18,6 +18,11 @@ def _aware(dt: datetime) -> datetime:
 
 def _name(item: LibraryItem) -> str:
     return effective(item, "title") or "(untitled)"
+
+
+def _kind(item: LibraryItem) -> str:
+    """book, figure or goods; a row of an older kind counts as a book."""
+    return item.kind if item.kind in ("figure", "goods") else "book"
 
 
 def _to_fill_in(item: LibraryItem) -> bool:
@@ -34,12 +39,21 @@ async def summary(ctx: Ctx, range: DateRange) -> Summary:
     """Counts, newest additions and attention items, ignoring deleted items."""
     start, end = _aware(range.start), _aware(range.end)
     items = list(ctx.session.exec(select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None))))
-    recent = sorted(items, key=lambda i: i.created_at, reverse=True)[:RECENT_COUNT]
+    books = [i for i in items if is_book(i)]
+    recent = sorted(books, key=lambda i: i.created_at, reverse=True)[:RECENT_COUNT]
+    # The keys that existed before figures and goods mean books only.
     metrics = {
-        "owned": sum(i.status == "owned" for i in items),
-        "wishlist": sum(i.status == "wishlist" for i in items),
-        "lent": sum(i.status == "lent" for i in items),
-        "added": sum(start <= i.created_at <= end for i in items),
+        "owned": sum(i.status == "owned" for i in books),
+        "wishlist": sum(i.status == "wishlist" for i in books),
+        "lent": sum(i.status == "lent" for i in books),
+        "added": sum(start <= i.created_at <= end for i in books),
+        "by_kind": {
+            kind: {
+                status: sum(i.quantity for i in items if _kind(i) == kind and i.status == status)
+                for status in ("owned", "wishlist", "lent", "preordered")
+            }
+            for kind in ("book", "figure", "goods")
+        },
         "recent": [
             {
                 "id": i.id,

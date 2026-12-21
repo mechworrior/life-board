@@ -418,6 +418,7 @@
               "owned",
               "different_edition",
               "lent",
+              "preordered",
               "wishlist",
               "maybe",
               "not_found"
@@ -500,6 +501,248 @@
           "message"
         ],
         "title": "DummyHello",
+        "type": "object"
+      },
+      "FigureAttrs": {
+        "properties": {
+          "blind": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blind"
+          },
+          "characters": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Characters",
+            "type": "array"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "opened",
+                  "displayed",
+                  "damaged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "deposit": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deposit"
+          },
+          "deposit_paid_at": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deposit Paid At"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "line_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Number"
+          },
+          "list_price": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price"
+          },
+          "maker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maker"
+          },
+          "ordered_at": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordered At"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "payment_due": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Due"
+          },
+          "prize": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prize"
+          },
+          "release_first": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release First"
+          },
+          "remind_after": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remind After"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale"
+          },
+          "sculptor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sculptor"
+          },
+          "set_of": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Of"
+          },
+          "size_mm": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Mm"
+          }
+        },
+        "title": "FigureAttrs",
         "type": "object"
       },
       "FitnessGoalIn": {
@@ -1429,6 +1672,214 @@
         "title": "GithubOverview",
         "type": "object"
       },
+      "GoodsAttrs": {
+        "properties": {
+          "blind": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blind"
+          },
+          "characters": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Characters",
+            "type": "array"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "opened",
+                  "displayed",
+                  "damaged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "deposit": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deposit"
+          },
+          "deposit_paid_at": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deposit Paid At"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "list_price": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price"
+          },
+          "maker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maker"
+          },
+          "ordered_at": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordered At"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "payment_due": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Due"
+          },
+          "prize": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prize"
+          },
+          "release_first": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release First"
+          },
+          "remind_after": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remind After"
+          },
+          "set_of": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Of"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "acrylic stand",
+                  "can badge",
+                  "keychain",
+                  "plush",
+                  "shikishi",
+                  "clear file",
+                  "tapestry",
+                  "blu-ray/dvd",
+                  "art book",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "title": "GoodsAttrs",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1632,8 +2083,19 @@
             "title": "Acquired At"
           },
           "attrs": {
-            "$ref": "#/components/schemas/BookAttrs",
-            "default": {}
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookAttrs"
+              },
+              {
+                "$ref": "#/components/schemas/FigureAttrs"
+              },
+              {
+                "$ref": "#/components/schemas/GoodsAttrs"
+              }
+            ],
+            "default": {},
+            "title": "Attrs"
           },
           "collection_ids": {
             "default": [],
@@ -1679,6 +2141,17 @@
             ],
             "title": "Edition"
           },
+          "franchise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Franchise"
+          },
           "isbn13": {
             "anyOf": [
               {
@@ -1689,6 +2162,17 @@
               }
             ],
             "title": "Isbn13"
+          },
+          "jan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jan"
           },
           "kind": {
             "default": "book",
@@ -1728,6 +2212,37 @@
             ],
             "title": "Notes"
           },
+          "price_paid": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Paid"
+          },
+          "quantity": {
+            "default": 1,
+            "maximum": 9.223372036854776e+18,
+            "minimum": -9.223372036854776e+18,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
           "series": {
             "anyOf": [
               {
@@ -1750,12 +2265,25 @@
             ],
             "title": "Series Index"
           },
+          "shop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shop"
+          },
           "status": {
             "enum": [
               "owned",
               "wishlist",
               "lent",
-              "gone"
+              "gone",
+              "preordered",
+              "cancelled"
             ],
             "title": "Status",
             "type": "string"
@@ -1838,7 +2366,18 @@
             "title": "Acquired At"
           },
           "attrs": {
-            "$ref": "#/components/schemas/BookAttrs"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookAttrs"
+              },
+              {
+                "$ref": "#/components/schemas/FigureAttrs"
+              },
+              {
+                "$ref": "#/components/schemas/GoodsAttrs"
+              }
+            ],
+            "title": "Attrs"
           },
           "collection_ids": {
             "items": {
@@ -1882,6 +2421,17 @@
             ],
             "title": "Edition"
           },
+          "franchise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Franchise"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1896,6 +2446,17 @@
               }
             ],
             "title": "Isbn13"
+          },
+          "jan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jan"
           },
           "kind": {
             "title": "Kind",
@@ -1985,10 +2546,36 @@
             ],
             "title": "Notes"
           },
+          "price_paid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Paid"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
           "received_at": {
             "format": "date-time",
             "title": "Received At",
             "type": "string"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
           },
           "series": {
             "anyOf": [
@@ -2011,6 +2598,17 @@
               }
             ],
             "title": "Series Index"
+          },
+          "shop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shop"
           },
           "status": {
             "title": "Status",
@@ -2067,6 +2665,12 @@
           "edition",
           "creators",
           "isbn13",
+          "franchise",
+          "jan",
+          "quantity",
+          "price_paid",
+          "shop",
+          "release",
           "attrs",
           "location",
           "lent_to",
@@ -3899,7 +4503,9 @@
                     "owned",
                     "wishlist",
                     "lent",
-                    "gone"
+                    "gone",
+                    "preordered",
+                    "cancelled"
                   ],
                   "type": "string"
                 },

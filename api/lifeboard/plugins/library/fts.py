@@ -6,7 +6,7 @@ from sqlmodel import Session
 from lifeboard.plugins.library.models import LibraryItem
 from lifeboard.plugins.library.normalize import normalize_text
 
-_COLUMNS = ("title", "yomi", "series", "creators", "notes")
+_COLUMNS = ("title", "yomi", "series", "creators", "notes", "franchise", "characters")
 
 
 def _join(values: list[str | None]) -> str:
@@ -21,6 +21,7 @@ def index_item(session: Session, item: LibraryItem) -> None:
         return
     meta = item.lookup_metadata or {}
     creators = item.creators or meta.get("creators") or []
+    characters = (item.attrs or {}).get("characters")
     row = {
         "id": item.id,
         "title": _join([item.title or meta.get("title"), item.subtitle or meta.get("subtitle")]),
@@ -30,11 +31,14 @@ def index_item(session: Session, item: LibraryItem) -> None:
         "series": _join([item.series or meta.get("series")]),
         "creators": _join([c.get("name") for c in creators]),
         "notes": _join([item.notes]),
+        "franchise": _join([item.franchise]),
+        "characters": _join(characters if isinstance(characters, list) else []),
     }
     conn.execute(
         text(
-            "INSERT INTO library_items_fts (item_id, title, yomi, series, creators, notes) "
-            "VALUES (:id, :title, :yomi, :series, :creators, :notes)"
+            "INSERT INTO library_items_fts "
+            "(item_id, title, yomi, series, creators, notes, franchise, characters) "
+            "VALUES (:id, :title, :yomi, :series, :creators, :notes, :franchise, :characters)"
         ),
         row,
     )
