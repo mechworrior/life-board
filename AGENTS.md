@@ -77,7 +77,7 @@ Isolation, registration and response-model rules are enforced by `api/tests/test
 
 Guide and plugin definition of done: `docs/plugins/authoring.md` (Library is the example). Rules: `api/lifeboard/plugins/README.md` and `web/plugins/README.md`.
 
-1. `make new-plugin id=<id> name="<Name>"` copies the dummy plugin on both sides, renames it, registers it and updates `web/pnpm-lock.yaml`. Commit the lockfile with the plugin.
+1. `make new-plugin id=<id> name="<Name>"` copies the dummy template (`api/lifeboard/plugins/dummy`, `web/plugins/dummy`; linted and type-checked but not registered) on both sides, renames the copy, registers it and updates `web/pnpm-lock.yaml`. Commit the lockfile with the plugin.
 <!-- failure: hand copies kept dummy ids; CI's --frozen-lockfile failed with ERR_PNPM_PACKAGE_MANAGER_NO_IMPORTER -->
 2. Replace the example route, summary and UI. Model names stay unique across plugins (`<Id>Hello`).
 <!-- failure: same-named models are silently renamed to module-qualified names in OpenAPI, renaming types in web/api-client -->
