@@ -31,6 +31,7 @@ export function PhotoStrip({
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null); // the thumbnail to give focus back to
   const files = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const deleted = item.deleted_at !== null;
@@ -47,15 +48,26 @@ export function PhotoStrip({
     if (!chosen || chosen.length === 0) return;
     setProblem("");
     setBusy(true);
+    const room = Math.max(0, PHOTOS_PER_ITEM - photos.length);
+    const take = [...chosen].slice(0, room);
+    const left = chosen.length - take.length;
+    let added = 0;
     try {
-      for (const file of [...chosen].slice(
-        0,
-        PHOTOS_PER_ITEM - photos.length,
-      )) {
+      for (const file of take) {
         await upload.mutateAsync(await resizePhoto(file));
+        added += 1;
       }
+      if (left > 0)
+        setProblem(
+          `Only ${take.length} more ${take.length === 1 ? "photo fits" : "photos fit"}; ${left} ${left === 1 ? "was" : "were"} not added.`,
+        );
     } catch (error) {
-      setProblem(photoProblem(error));
+      const base = photoProblem(error);
+      setProblem(
+        added > 0
+          ? `${base} ${added} ${added === 1 ? "photo was" : "photos were"} added before it failed.`
+          : base,
+      );
     } finally {
       setBusy(false);
       for (const input of [files.current, camera.current])
@@ -74,7 +86,10 @@ export function PhotoStrip({
               <button
                 type="button"
                 aria-label={`View photo ${i + 1} of ${photos.length}`}
-                onClick={() => setViewing(p.id)}
+                onClick={(e) => {
+                  opener.current = e.currentTarget;
+                  setViewing(p.id);
+                }}
               >
                 <img
                   src={p.url}
@@ -144,7 +159,10 @@ export function PhotoStrip({
           photos={photos}
           startId={viewing}
           title={title}
-          onClose={() => setViewing(null)}
+          onClose={() => {
+            setViewing(null);
+            opener.current?.focus();
+          }}
         />
       )}
     </section>
@@ -174,7 +192,12 @@ function PhotoViewer({
   const photo = photos[index];
   const close = useRef(onClose);
   close.current = onClose;
+  const dialog = useRef<HTMLDivElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null);
 
+  useEffect(() => {
+    closeBtn.current?.focus(); // keyboard and screen reader users start inside the viewer
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
     window.addEventListener("keydown", onKey);
@@ -204,13 +227,33 @@ function PhotoViewer({
     );
   }
 
+  // Tab and Shift+Tab wrap inside the viewer; the page behind is not reachable.
+  function trap(e: React.KeyboardEvent) {
+    if (e.key !== "Tab" || !dialog.current) return;
+    const stops = [
+      ...dialog.current.querySelectorAll<HTMLElement>("button:not(:disabled)"),
+    ];
+    if (stops.length === 0) return;
+    const at = stops.indexOf(document.activeElement as HTMLElement);
+    const last = stops.length - 1;
+    if (e.shiftKey && at <= 0) {
+      e.preventDefault();
+      stops[last].focus();
+    } else if (!e.shiftKey && (at === -1 || at === last)) {
+      e.preventDefault();
+      stops[0].focus();
+    }
+  }
+
   const busy = remove.isPending || first.isPending;
   return (
     <div
+      ref={dialog}
       role="dialog"
       aria-modal="true"
       aria-label="Photo"
-      className="fixed inset-0 z-[60] flex flex-col gap-2 bg-black/90 p-3 text-white"
+      onKeyDown={trap}
+      className="fixed inset-0 z-[60] flex flex-col gap-2 bg-black p-3 text-white"
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-auto text-sm">
@@ -249,6 +292,7 @@ function PhotoViewer({
           Delete photo
         </button>
         <button
+          ref={closeBtn}
           type="button"
           className={`${secondaryBtn} bg-white text-black`}
           onClick={onClose}

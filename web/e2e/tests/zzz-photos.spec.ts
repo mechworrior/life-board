@@ -137,6 +137,7 @@ async function viewAndDelete(
   await scope.getByRole("button", { name: "View photo 1 of 1" }).click();
   const viewer = page.getByRole("dialog", { name: "Photo" });
   await expect(viewer.getByRole("img")).toBeVisible();
+  await expect(viewer.getByRole("button", { name: "Close" })).toBeFocused();
   await shot("viewer");
   page.once("dialog", (d) => void d.accept());
   await viewer.getByRole("button", { name: "Delete photo" }).click();

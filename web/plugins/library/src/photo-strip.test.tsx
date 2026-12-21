@@ -163,4 +163,89 @@ describe("PhotoStrip", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("moves focus into the viewer, keeps Tab inside it, and gives focus back on close", async () => {
+    server([photo(1), photo(2)]);
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    const thumb = await screen.findByRole("button", {
+      name: "View photo 2 of 2",
+    });
+    thumb.focus();
+    fireEvent.click(thumb);
+    const dialog = screen.getByRole("dialog", { name: "Photo" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+
+    const close = screen.getByRole("button", { name: "Close" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Tab" }); // Close is the last enabled control
+    expect(screen.getByRole("button", { name: "Previous" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement as HTMLElement, {
+      key: "Tab",
+      shiftKey: true,
+    });
+    expect(close).toHaveFocus();
+
+    fireEvent.click(close);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(thumb).toHaveFocus();
+  });
+
+  it("gives focus back to the thumbnail after Escape", async () => {
+    server([photo(1)]);
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    const thumb = await screen.findByRole("button", { name: /View photo 1/ });
+    thumb.focus();
+    fireEvent.click(thumb);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(thumb).toHaveFocus();
+  });
+
+  it("covers the page with a solid background", async () => {
+    server([photo(1)]);
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /View photo 1/ }),
+    );
+    expect(screen.getByRole("dialog").className).toMatch(/\bbg-black(?!\/)/);
+  });
+
+  it("says how many photos were not added when more are chosen than fit", async () => {
+    const held = Array.from({ length: 18 }, (_, i) => photo(i + 1));
+    server(held);
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    await screen.findByAltText("Frieren (18 of 18)");
+    choose(
+      [1, 2, 3, 4, 5].map(
+        (n) => new File(["raw"], `${n}.jpg`, { type: "image/jpeg" }),
+      ),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only 2 more photos fit; 3 were not added.",
+    );
+    await waitFor(() => expect(held).toHaveLength(20));
+  });
+
+  it("says how many were added before a multi-upload failed", async () => {
+    let calls = 0;
+    const held: PhotoOut[] = [];
+    server(held, () => {
+      calls += 1;
+      if (calls === 1) {
+        const added = photo(1);
+        held.push(added);
+        return Response.json(added, { status: 201 });
+      }
+      return Response.json({ detail: "too big" }, { status: 422 });
+    });
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    choose(
+      [1, 2, 3].map(
+        (n) => new File(["raw"], `${n}.jpg`, { type: "image/jpeg" }),
+      ),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("too big");
+    expect(alert).toHaveTextContent("1 photo was added before it failed");
+  });
 });
