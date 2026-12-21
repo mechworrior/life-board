@@ -309,7 +309,25 @@ def backup_photos(bucket: Bucket, photos: Path) -> None:
                 continue
             target = bucket.path(f"photos/{path.name}")
             # --immutable: an object that appeared meanwhile is an error, never replaced.
-            bucket.rclone("copyto", str(path), target, "--immutable")
+            try:
+                bucket.rclone("copyto", str(path), target, "--immutable")
+            except BackupError:
+                # Refused because the object appeared since the listing? Then it is not ours
+                # to touch: read it back, never delete or replace it, and go on with the rest.
+                if path.name not in bucket.photo_names():
+                    raise
+                try:
+                    bucket.rclone("copyto", target, str(returned))
+                    same = file_hash(returned) == digest
+                except OSError:
+                    same = False
+                returned.unlink(missing_ok=True)
+                if not same:
+                    log.error(
+                        "photo %s is in the bucket but differs from the local file", path.name
+                    )
+                    bad += 1
+                continue
             try:
                 bucket.rclone("copyto", target, str(returned))
                 if file_hash(returned) != digest:
@@ -332,13 +350,20 @@ def backup_photos(bucket: Bucket, photos: Path) -> None:
 def after_backup(bucket: Bucket, database: Path) -> None:
     """After a good database backup: delete old ones, upload photos. Both run and are reported."""
     problems: list[str] = []
-    for step in (lambda: prune(bucket), lambda: backup_photos(bucket, database.parent / "photos")):
+    steps = (
+        ("deleting old backups", lambda: prune(bucket)),
+        (
+            "the photos could not be uploaded",
+            lambda: backup_photos(bucket, database.parent / "photos"),
+        ),
+    )
+    for label, step in steps:
         try:
             step()
         except AfterError as exc:
             problems.append(str(exc))
-        except BackupError as exc:  # the bucket itself failed
-            problems.append(f"the photos could not be uploaded: {exc}")
+        except (BackupError, OSError) as exc:
+            problems.append(f"{label}: {exc}")
     if problems:
         raise AfterError("; ".join(problems))
 

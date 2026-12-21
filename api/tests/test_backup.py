@@ -1092,6 +1092,47 @@ def test_an_existing_bucket_photo_is_never_replaced_even_if_the_list_misses_it(
     assert _bucket_photos(store) == {name: b"other bytes"}
 
 
+def _list_misses(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """The first listing lacks `name`; later ones are true (the object appeared meanwhile)."""
+    real = backup.Bucket.photo_names
+    seen: list[int] = []
+
+    def names(self: object) -> set[str]:
+        seen.append(1)
+        return real(self) - {name} if len(seen) == 1 else real(self)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(backup.Bucket, "photo_names", names)
+
+
+def test_a_photo_that_appears_after_the_listing_does_not_stop_the_others(
+    store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _photo(data_dir, b"appeared meanwhile")
+    others = [_photo(data_dir, bytes([i]) * 10) for i in range(4)]
+    _put_photo(store, b"appeared meanwhile", "jpg", as_content=b"appeared meanwhile")
+    _list_misses(monkeypatch, first)
+    assert backup.main(["backup"]) == 0
+    assert set(_bucket_photos(store)) == {first, *others}
+    assert not [c for c in _calls(store) if c[0] == "deletefile"]
+
+
+def test_a_photo_that_appeared_but_differs_is_an_error_and_is_left_alone(
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    name = _photo(data_dir, b"photo")
+    other = _photo(data_dir, b"another photo")
+    _put_photo(store, b"other bytes", "jpg", as_content=b"photo")
+    _list_misses(monkeypatch, name)
+    assert backup.main(["backup"]) == 1
+    assert _bucket_photos(store) == {name: b"other bytes", other: b"another photo"}
+    assert f"photo {name} is in the bucket but differs" in caplog.text
+    assert not [c for c in _calls(store) if c[0] == "deletefile"]
+
+
 def test_a_photo_upload_that_does_not_read_back_is_removed_and_fails(
     store: Path, db: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1245,3 +1286,30 @@ def test_restore_with_the_app_answering_downloads_no_photos(
     monkeypatch.setenv("BACKUP_APP_ADDR", f"127.0.0.1:{app_port}")
     assert backup.main(["restore", "latest", "--replace"]) == 1
     assert not (data_dir / "photos").exists()
+
+
+def test_prune_and_photos_are_each_labelled_and_both_run_despite_os_errors(
+    store: Path,
+    db: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    ran: list[str] = []
+
+    def prune(bucket: object) -> None:
+        ran.append("prune")
+        raise backup.BackupError("bucket said no")
+
+    def photos(bucket: object, folder: Path) -> None:
+        ran.append("photos")
+        raise PermissionError("photos folder")
+
+    monkeypatch.setattr(backup, "prune", prune)
+    monkeypatch.setattr(backup, "backup_photos", photos)
+    assert backup.main(["backup"]) == 1
+    assert ran == ["prune", "photos"]
+    assert "deleting old backups: bucket said no" in caplog.text
+    assert "the photos could not be uploaded: photos folder" in caplog.text
+    assert "backup failed" not in caplog.text
+    assert len(_objects(store)) == 1  # the database backup stays

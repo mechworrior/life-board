@@ -21,6 +21,10 @@ restore on a new machine.
   (ERROR line, `unhealthy` container, retry in 10 minutes), but the other photos are still stored and the database backup stays.
   A failing bucket stops the photos at once.
 - Uploads use rclone's `--immutable`: an object that already has the name is an error and is never replaced.
+  If the upload is refused because the object appeared since the listing, that photo counts as already there: it is read back, and if it differs
+  from the local file the run logs an ERROR and fails, but the object is never deleted or replaced and the other photos go on.
+- A bucket photo is read back only when this run uploads it, so a damaged object already in the bucket under a good name is not re-checked
+  by the backup (restore checks it).
 - Photos are never deleted from the bucket by retention. A kept snapshot, even a 30-day-old one, may reference a photo that a newer
   database no longer has, and a photo is small next to losing a restorable picture. The one delete in this code is an object that
   this run wrote a moment ago and that did not read back correctly: left in place, its name would count as "done" for ever.
