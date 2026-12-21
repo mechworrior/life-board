@@ -101,7 +101,7 @@ All computed from the `range` that `summary()` is given, never the wall clock (a
 1. **These notes.**
 2. **Data:** everything in section 4a except the fixtures' new JAN rules and the two test changes: migration, `attrs` per kind, the statuses, the kind filter, the tile counts per kind, `make api-client`. Done when: a figure and a goods item round-trip with every field online and through the offline queue, and every book test passes unchanged.
 3. **Screens and scanning:** kind filter, the add flow per kind, JAN scanning, row splitting, "Do I own this?" with the JAN rules (fixture first). Done when: the fixture covers blind, set and single, re-release and each status, and gives the same answer on the server and offline.
-4. **Preorders, tile and agent:** attention items, per-kind tile, MCP changes, the name "Ani Colle" (one test asserts the name "Library" and changes with it). Done when: summary tests at fixed times show each reminder starting and stopping on the right day.
+4. **Preorders and agent:** attention items, the preorder lines on the tile, MCP changes, the name "Ani Colle" (one test asserts the name "Library" and changes with it). Done when: summary tests at fixed times show each reminder starting and stopping on the right day.
 5. **Photos:** made smaller on the phone (canvas, JPEG about 1600 px, no new dependency), stored under `DATA_DIR/photos/` and included in the nightly backup; offline, queued with a size cap.
 6. **Export and spend:** CSV and JSON export (an escape hatch, as in DVinyl) and spend per year, franchise and kind. CSV import with column mapping, as in Koillection, only if Tony wants it.
 
