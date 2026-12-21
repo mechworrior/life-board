@@ -1,12 +1,12 @@
-// "Do I own this?" over the offline copy: the server's check_owned (matching.py) for the two
-// questions the sheets ask, an ISBN or a title. It does what matching.py does, function by
+// "Do I own this?" over the offline copy: the server's check_owned (matching.py) for the
+// questions the sheets ask: an ISBN or a title, and for figures and goods a JAN or a title. It does what matching.py does, function by
 // function; the reasons behind each rule are written there. Both are run against one fixture,
 // api/tests/library/fixtures/check_owned.json: change the Python first, then this.
 //
 // Left out: an ISBN's own title, series and volume come from the server's NDL lookup, so an
 // ISBN finds only copies with that ISBN, never "a different edition". Digits are 0-9 only.
 import type { LibraryItemOut } from "@lifeboard/api-client";
-import { display, metaText, normalizeIsbn } from "./lib";
+import { display, metaText, normalizeIsbn, normalizeJan } from "./lib";
 
 // ---- normalize.py ----
 
@@ -221,16 +221,19 @@ function contains(field: string, wanted: string): boolean {
   return at >= 0;
 }
 
-function matchesTitle(item: LibraryItemOut, title: string): boolean {
-  const fields = [
+// The fields a similar title is looked for in.
+const textFields = (item: LibraryItemOut) =>
+  [
     item.title ?? "",
     item.subtitle ?? "",
     display(item, "series").value,
     metaText(item, "title"),
     metaText(item, "subtitle"),
-  ];
+  ].filter(Boolean);
+
+function matchesTitle(item: LibraryItemOut, title: string): boolean {
   return (
-    fields.some((f) => contains(key(f), key(title))) ||
+    textFields(item).some((f) => contains(key(f), key(title))) ||
     contains(yomiKey(yomiOf(item)), yomiKey(title))
   );
 }
@@ -295,18 +298,190 @@ const HELD: string[] = [
 
 // Figures and goods never take part in a book question; an older kind is still a book.
 const isBook = (i: LibraryItemOut) => i.kind !== "figure" && i.kind !== "goods";
+const isCollectible = (i: LibraryItemOut) => !isBook(i);
 
 export interface OfflineMatch {
   verdict: Held | "maybe" | "not_found";
   items: LibraryItemOut[];
 }
 
+/** What a question says; the same names as the server's check-owned. */
+export interface Asked {
+  isbn?: string;
+  title?: string;
+  jan?: string;
+  kind?: string;
+  // Of a figure or goods item asked for by title.
+  maker?: string;
+  line?: string;
+  characters?: string[];
+  goods_type?: string;
+  edition?: string;
+}
+
+const rankOf = (i: LibraryItemOut) => HELD.indexOf(i.status);
+const byRank = (a: LibraryItemOut, b: LibraryItemOut) => rankOf(a) - rankOf(b);
+
+// The statuses in order of rank: the best first, then the rest.
+function statusVerdict(found: LibraryItemOut[]): OfflineMatch {
+  const ordered = [...found].sort(byRank);
+  return { verdict: ordered[0].status as Held, items: ordered };
+}
+
+const maybe = (found: LibraryItemOut[]): OfflineMatch => ({
+  verdict: "maybe",
+  items: [...found].sort(byRank),
+});
+
+const NOT_FOUND: OfflineMatch = { verdict: "not_found", items: [] };
+
+// ---- figures and goods (matching.py: "figures and goods") ----
+
+const isCollectibleQuestion = (asked: Asked) =>
+  asked.kind === "figure" ||
+  asked.kind === "goods" ||
+  (asked.kind === undefined && Boolean(asked.jan) && !asked.isbn);
+
+const attrsOf = (item: LibraryItemOut) => item.attrs as Record<string, unknown>;
+
+const charactersOf = (item: LibraryItemOut): Set<string> => {
+  const names = attrsOf(item).characters;
+  return new Set(
+    (Array.isArray(names) ? names : [])
+      .filter((c): c is string => typeof c === "string")
+      .map(normalizeText)
+      .filter(Boolean),
+  );
+};
+
+const attrKey = (item: LibraryItemOut, name: string) => {
+  const value = attrsOf(item)[name];
+  return typeof value === "string" ? normalizeText(value) : "";
+};
+
+const sameSet = (a: Set<string>, b: Set<string>) =>
+  a.size === b.size && [...a].every((x) => b.has(x));
+
+// A random package, or one JAN that holds different characters or both a set and single pieces,
+// never says "owned": it names a box, not what is in it.
+function janVerdict(found: LibraryItemOut[]): OfflineMatch {
+  const held = found.filter((i) => i.status !== "wishlist");
+  if (held.length === 0) return statusVerdict(found);
+  const blind = held.some((i) => Boolean(attrsOf(i).blind));
+  const characters = held.map(charactersOf);
+  const mixedCharacters = characters.some((c) => !sameSet(c, characters[0]));
+  const isSet = (i: LibraryItemOut) => {
+    const pieces = attrsOf(i).set_of;
+    return typeof pieces === "number" && pieces > 1;
+  };
+  const mixedSets = held.some((i) => isSet(i) !== isSet(held[0]));
+  if (blind || mixedCharacters || mixedSets) return maybe(found);
+  return statusVerdict(found);
+}
+
+interface Wanted {
+  title: string;
+  maker: string;
+  line: string;
+  characters: Set<string>;
+  goodsType: string;
+  edition: string;
+}
+
+// False when both name a maker, or both a line, and they differ.
+function sameProduct(item: LibraryItemOut, w: Wanted): boolean {
+  const maker = attrKey(item, "maker");
+  const line = attrKey(item, "line");
+  return (
+    !(w.maker && maker && w.maker !== maker) &&
+    !(w.line && line && w.line !== line)
+  );
+}
+
+// Whether the same title may be another variant: other characters, goods type or edition.
+function differs(item: LibraryItemOut, w: Wanted): boolean {
+  const characters = charactersOf(item);
+  const type = attrKey(item, "type");
+  return (
+    (w.characters.size > 0 &&
+      characters.size > 0 &&
+      !sameSet(w.characters, characters)) ||
+    Boolean(w.goodsType && type && w.goodsType !== type) ||
+    w.edition !== key(item.edition ?? "")
+  );
+}
+
+const titleForms = (item: LibraryItemOut) =>
+  new Set(
+    withSubtitle(item.title ?? "", item.subtitle ?? "")
+      .filter(Boolean)
+      .map(key),
+  );
+
+// Without a JAN: the exact title, then the title rules of books for what is only like it.
+function collectibleByTitle(pool: LibraryItemOut[], w: Wanted): OfflineMatch {
+  const clean: LibraryItemOut[] = [];
+  const doubtful: LibraryItemOut[] = [];
+  const wanted = key(w.title);
+  for (const item of pool) {
+    const exact = titleForms(item).has(wanted);
+    if (!(exact || textFields(item).some((f) => contains(key(f), wanted))))
+      continue;
+    if (!sameProduct(item, w)) continue;
+    (exact && !differs(item, w) ? clean : doubtful).push(item);
+  }
+  // A wish must not hide what I already have under that title.
+  const wishOnly =
+    clean.length > 0 && clean.every((i) => i.status === "wishlist");
+  if (
+    clean.length > 0 &&
+    !(wishOnly && doubtful.some((i) => i.status !== "wishlist"))
+  )
+    return statusVerdict(clean);
+  const touched = pool.filter((i) => clean.includes(i) || doubtful.includes(i));
+  return touched.length > 0 ? maybe(touched) : NOT_FOUND;
+}
+
+function checkCollectible(items: LibraryItemOut[], asked: Asked): OfflineMatch {
+  const pool = items.filter(
+    (i) => !i.deleted_at && isCollectible(i) && rankOf(i) >= 0,
+  );
+  const jan = asked.jan ? normalizeJan(asked.jan) : null;
+  if (jan) {
+    const found = pool.filter((i) => i.jan === jan);
+    if (found.length > 0) return janVerdict(found);
+  }
+  const { title, kind } = asked;
+  if (
+    (kind !== "figure" && kind !== "goods") ||
+    !title ||
+    !normalizeText(title)
+  )
+    return NOT_FOUND;
+  return collectibleByTitle(
+    pool.filter((i) => i.kind === kind),
+    {
+      title,
+      maker: normalizeText(asked.maker ?? ""),
+      line: normalizeText(asked.line ?? ""),
+      characters: new Set(
+        (asked.characters ?? []).map(normalizeText).filter(Boolean),
+      ),
+      goodsType: normalizeText(asked.goods_type ?? ""),
+      edition: key(asked.edition ?? ""),
+    },
+  );
+}
+
 export function checkOwned(
   items: LibraryItemOut[],
-  { isbn, title }: { isbn?: string; title?: string },
+  asked: Asked,
 ): OfflineMatch {
-  const rank = (i: LibraryItemOut) => HELD.indexOf(i.status);
-  const live = items.filter((i) => !i.deleted_at && isBook(i) && rank(i) >= 0);
+  if (isCollectibleQuestion(asked)) return checkCollectible(items, asked);
+  const { isbn, title } = asked;
+  const live = items.filter(
+    (i) => !i.deleted_at && isBook(i) && rankOf(i) >= 0,
+  );
   let found: LibraryItemOut[] = [];
   let similar: LibraryItemOut[] = [];
   const isbn13 = isbn ? normalizeIsbn(isbn) : null;
@@ -327,11 +502,6 @@ export function checkOwned(
       if (similar.length === 0) similar = items;
     }
   }
-  const byRank = (a: LibraryItemOut, b: LibraryItemOut) => rank(a) - rank(b);
-  if (found.length > 0) {
-    const ordered = [...found].sort(byRank);
-    return { verdict: ordered[0].status as Held, items: ordered };
-  }
-  if (similar.length === 0) return { verdict: "not_found", items: [] };
-  return { verdict: "maybe", items: [...similar].sort(byRank) };
+  if (found.length > 0) return statusVerdict(found);
+  return similar.length === 0 ? NOT_FOUND : maybe(similar);
 }

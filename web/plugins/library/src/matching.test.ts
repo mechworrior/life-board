@@ -3,13 +3,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkOwned, parseVolume } from "./matching";
+import { type Asked, checkOwned, parseVolume } from "./matching";
 import { makeItem } from "./test-utils";
 
 interface Group {
   name: string;
   items: Record<string, unknown>[];
-  asks: { isbn?: string; title?: string; verdict: string; matches: string[] }[];
+  asks: ({ verdict: string; matches: string[] } & Asked)[];
 }
 
 const FIXTURE = "../../../../api/tests/library/fixtures/check_owned.json";
@@ -25,13 +25,16 @@ describe.each(groups)("$name", ({ items, asks }) => {
       ...fields,
     }),
   );
-  it.each(asks)("$isbn$title: $verdict", ({ verdict, matches, ...asked }) => {
-    const found = checkOwned(rows, asked);
-    expect([found.verdict, found.items.map((i) => i.id)]).toEqual([
-      verdict,
-      matches,
-    ]);
-  });
+  it.each(asks)(
+    "$isbn$jan$title: $verdict",
+    ({ verdict, matches, ...asked }) => {
+      const found = checkOwned(rows, asked);
+      expect([found.verdict, found.items.map((i) => i.id)]).toEqual([
+        verdict,
+        matches,
+      ]);
+    },
+  );
 });
 
 it.each([

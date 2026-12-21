@@ -21,6 +21,14 @@ export const STATUS_LABEL: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
+export type NewKind = "book" | "figure" | "goods";
+export const KINDS: NewKind[] = ["book", "figure", "goods"];
+export const KIND_LABEL: Record<string, string> = {
+  book: "Book",
+  figure: "Figure",
+  goods: "Goods",
+};
+
 export const VERDICT_LABEL: Record<string, string> = {
   owned: "Already owned",
   different_edition: "You own a different edition",
@@ -105,6 +113,40 @@ export function normalizeIsbn(raw: string): string | null {
   total += s[9] === "X" ? 10 : Number(s[9]);
   if (total % 11 !== 0) return null;
   return `978${s.slice(0, 9)}${isbn13Check(`978${s.slice(0, 9)}`)}`;
+}
+
+export const BAD_JAN_CHECK_DIGIT =
+  "Check the JAN; the check digit doesn't match.";
+
+// True for an 8 or 13 digit JAN shape, whatever its check digit.
+export const looksLikeJan = (raw: string) =>
+  /^(\d{8}|\d{13})$/.test(isbnDigits(raw));
+
+// A valid JAN (EAN-8 or EAN-13) for a typed or scanned one; mirrors the server's normalize_jan.
+export function normalizeJan(raw: string): string | null {
+  const s = isbnDigits(raw);
+  if (!looksLikeJan(raw)) return null;
+  let total = 0;
+  for (let i = 0; i < s.length - 1; i++)
+    total += Number(s[s.length - 2 - i]) * (i % 2 === 0 ? 3 : 1);
+  return String((10 - (total % 10)) % 10) === s.at(-1) ? s : null;
+}
+
+export type ScannedCode =
+  | { kind: "isbn"; code: string }
+  | { kind: "jan"; code: string } // 45 or 49: a Japanese JAN
+  | { kind: "other"; code: string }; // a valid EAN-13 of some other prefix
+
+// What a scan found, best first: an ISBN (978/979), then a JAN (45/49), then any valid EAN-13.
+export function classifyCodes(values: string[]): ScannedCode | null {
+  const isbn = pickIsbn(values);
+  if (isbn) return { kind: "isbn", code: isbn };
+  const valid = values
+    .map((v) => (/^\d{13}$/.test(v.trim()) ? normalizeJan(v) : null))
+    .filter((v): v is string => v !== null);
+  const jan = valid.find((v) => /^4[59]/.test(v));
+  if (jan) return { kind: "jan", code: jan };
+  return valid[0] ? { kind: "other", code: valid[0] } : null;
 }
 
 // The ISBN among scanned EAN-13 values, else null. Japanese books carry a

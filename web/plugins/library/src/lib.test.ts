@@ -1,8 +1,10 @@
 import { expect, it } from "vitest";
 import { withCheck } from "./ean13";
 import {
+  classifyCodes,
   display,
   normalizeIsbn,
+  normalizeJan,
   parseCreators,
   pickIsbn,
   toInput,
@@ -101,4 +103,36 @@ it("the offline search finds a franchise and a character", () => {
   expect(matches(figure, { q: "葬送" })).toBe(true);
   expect(matches(figure, { q: "フェルン" })).toBe(true);
   expect(matches(figure, { q: "シュタルク" })).toBe(false);
+});
+
+it.each([
+  ["4900000000023", "4900000000023"],
+  [" 490-0000000023 ", "4900000000023"],
+  ["49123456", "49123456"],
+  ["4900000000024", null],
+  ["490000000002", null],
+  ["4900000000023x", null],
+  ["", null],
+])("normalizeJan(%j) is %j", (raw, jan) => {
+  expect(normalizeJan(raw)).toBe(jan);
+});
+
+it("a scan is an ISBN before a JAN, and a JAN before any other code", () => {
+  const isbn = "9784065411100";
+  expect(classifyCodes(["4900000000023", isbn])).toEqual({
+    kind: "isbn",
+    code: isbn,
+  });
+  // A book's second, 192 code passes the checksum but is no JAN
+  expect(classifyCodes([withCheck("192000000000")])).toEqual({
+    kind: "other",
+    code: withCheck("192000000000"),
+  });
+  expect(classifyCodes([withCheck("200000000000"), "4900000000023"])).toEqual({
+    kind: "jan",
+    code: "4900000000023",
+  });
+  expect(classifyCodes([withCheck("450000000000")])?.kind).toBe("jan");
+  expect(classifyCodes(["4900000000024", "123"])).toBeNull();
+  expect(classifyCodes([])).toBeNull();
 });
