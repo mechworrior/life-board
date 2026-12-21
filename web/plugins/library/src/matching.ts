@@ -360,20 +360,24 @@ const attrKey = (item: LibraryItemOut, name: string) => {
 const sameSet = (a: Set<string>, b: Set<string>) =>
   a.size === b.size && [...a].every((x) => b.has(x));
 
+const isSet = (i: LibraryItemOut) => {
+  const pieces = attrsOf(i).set_of;
+  return typeof pieces === "number" && pieces > 1;
+};
+
+const isBlind = (i: LibraryItemOut) => Boolean(attrsOf(i).blind);
+
 // A random package, or one JAN that holds different characters or both a set and single pieces,
-// never says "owned": it names a box, not what is in it.
+// never says "owned": it names a box, not what is in it. Whether the JAN is shared looks at every
+// row with it, wishes too; owning counts only the held ones.
 function janVerdict(found: LibraryItemOut[]): OfflineMatch {
   const held = found.filter((i) => i.status !== "wishlist");
   if (held.length === 0) return statusVerdict(found);
-  const blind = held.some((i) => Boolean(attrsOf(i).blind));
-  const characters = held.map(charactersOf);
-  const mixedCharacters = characters.some((c) => !sameSet(c, characters[0]));
-  const isSet = (i: LibraryItemOut) => {
-    const pieces = attrsOf(i).set_of;
-    return typeof pieces === "number" && pieces > 1;
-  };
-  const mixedSets = held.some((i) => isSet(i) !== isSet(held[0]));
-  if (blind || mixedCharacters || mixedSets) return maybe(found);
+  const characters = found.map(charactersOf);
+  const shared =
+    found.some(isBlind) || characters.some((c) => !sameSet(c, characters[0]));
+  const mixed = held.some((i) => isSet(i) !== isSet(held[0]));
+  if (shared || mixed) return maybe(found);
   return statusVerdict(found);
 }
 
@@ -426,7 +430,9 @@ function collectibleByTitle(pool: LibraryItemOut[], w: Wanted): OfflineMatch {
     if (!(exact || textFields(item).some((f) => contains(key(f), wanted))))
       continue;
     if (!sameProduct(item, w)) continue;
-    (exact && !differs(item, w) ? clean : doubtful).push(item);
+    // A random package or a set is never owned by title: the box could be the other thing.
+    const sure = exact && !differs(item, w) && !isBlind(item) && !isSet(item);
+    (sure ? clean : doubtful).push(item);
   }
   // A wish must not hide what I already have under that title.
   const wishOnly =
