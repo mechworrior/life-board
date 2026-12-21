@@ -589,5 +589,37 @@
       {"title": "短編集 : 秋", "verdict": "not_found", "matches": []},
       {"title": "シャンフロ : クソゲーハンター", "verdict": "maybe", "matches": ["v"]}
     ]
+  },
+  {
+    "name": "a preordered book is on order: counted like lent, after owned and lent, before wishlist",
+    "items": [
+      {"id": "w", "status": "wishlist", "isbn13": "9784065411100"},
+      {"id": "p", "status": "preordered", "isbn13": "9784065411100"},
+      {"id": "l", "status": "lent", "isbn13": "9784065411100"},
+      {"id": "o", "isbn13": "9784065411100"},
+      {"id": "q", "status": "preordered", "isbn13": "9784065390924", "title": "予約した本"},
+      {"id": "c", "status": "cancelled", "isbn13": "9784065390931", "title": "取り消した本"}
+    ],
+    "asks": [
+      {"isbn": "9784065411100", "verdict": "owned", "matches": ["o", "l", "p", "w"]},
+      {"isbn": "9784065390924", "verdict": "preordered", "matches": ["q"]},
+      {"title": "予約した本", "verdict": "preordered", "matches": ["q"]},
+      {"isbn": "9784065390931", "verdict": "not_found", "matches": []},
+      {"title": "取り消した本", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "figures and goods never answer a book question",
+    "items": [
+      {"id": "f", "kind": "figure", "title": "フリーレン", "isbn13": "9784065411100"},
+      {"id": "g", "kind": "goods", "title": "アクリルスタンド"},
+      {"id": "b", "kind": "magazine", "title": "月刊誌"}
+    ],
+    "asks": [
+      {"isbn": "9784065411100", "verdict": "not_found", "matches": []},
+      {"title": "フリーレン", "verdict": "not_found", "matches": []},
+      {"title": "アクリルスタンド", "verdict": "not_found", "matches": []},
+      {"title": "月刊誌", "verdict": "owned", "matches": ["b"]}
+    ]
   }
 ]

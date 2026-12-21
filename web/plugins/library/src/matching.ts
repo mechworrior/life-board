@@ -283,8 +283,18 @@ function find(named: Names[], title: string): Found {
   return { items: itemsOf(similar), exact: false };
 }
 
-type Held = "owned" | "lent" | "wishlist";
-const HELD: string[] = ["owned", "lent", "wishlist"] satisfies Held[];
+// A preordered book is "on order": counted like a lent one, before the wishlist. A cancelled
+// preorder and a gone book are not held.
+type Held = "owned" | "lent" | "preordered" | "wishlist";
+const HELD: string[] = [
+  "owned",
+  "lent",
+  "preordered",
+  "wishlist",
+] satisfies Held[];
+
+// Figures and goods never take part in a book question; an older kind is still a book.
+const isBook = (i: LibraryItemOut) => i.kind !== "figure" && i.kind !== "goods";
 
 export interface OfflineMatch {
   verdict: Held | "maybe" | "not_found";
@@ -296,7 +306,7 @@ export function checkOwned(
   { isbn, title }: { isbn?: string; title?: string },
 ): OfflineMatch {
   const rank = (i: LibraryItemOut) => HELD.indexOf(i.status);
-  const live = items.filter((i) => !i.deleted_at && rank(i) >= 0);
+  const live = items.filter((i) => !i.deleted_at && isBook(i) && rank(i) >= 0);
   let found: LibraryItemOut[] = [];
   let similar: LibraryItemOut[] = [];
   const isbn13 = isbn ? normalizeIsbn(isbn) : null;

@@ -8,7 +8,7 @@ from sqlmodel import col, select
 
 from lifeboard.core.plugin import Ctx, EntriesPage, EntriesQuery, Entry, ToolInputError
 from lifeboard.plugins.library.fts import search_item_ids
-from lifeboard.plugins.library.models import LibraryItem, effective
+from lifeboard.plugins.library.models import OTHER_KINDS, LibraryItem, effective
 
 
 class BookFacts(BaseModel):
@@ -39,9 +39,11 @@ def facts(item: LibraryItem) -> BookFacts:
 
 
 async def entries(ctx: Ctx, query: EntriesQuery) -> EntriesPage:
-    """Items that are not deleted, newest first by when they were added: an edit moves none."""
+    """Books that are not deleted, newest first by when they were added: an edit moves none."""
     key = tuple_(col(LibraryItem.created_at), col(LibraryItem.id))
-    stmt = select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None))
+    stmt = select(LibraryItem).where(
+        col(LibraryItem.deleted_at).is_(None), col(LibraryItem.kind).notin_(OTHER_KINDS)
+    )
     if query.q is not None:
         if "\0" in query.q:  # ends the query string inside SQLite's FTS5
             raise ToolInputError("q: NUL is not allowed")

@@ -119,6 +119,7 @@ export default function AddItemSheet() {
       edition: orNull(form.edition),
       creators: parseCreators(form.creators),
       isbn13: lookup.data?.isbn13 ?? isbn,
+      quantity: 1,
       attrs: {},
       location: orNull(form.location),
       notes: orNull(form.notes),

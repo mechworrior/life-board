@@ -23,6 +23,7 @@ from lifeboard.plugins.library.matching import (
     series_status_for_session,
 )
 from lifeboard.plugins.library.models import (
+    NEW_KINDS,
     LibraryChanges,
     LibraryCollection,
     LibraryCollectionIn,
@@ -127,6 +128,12 @@ def _upsert_item(
 ) -> LibraryItemOut:
     key = str(item_id)
     row = session.get(LibraryItem, key)
+    # A body from before the kinds existed always says "book" with book attrs: applied to a
+    # figure it would turn it into a book and drop its fields. Refused even when stale.
+    if row is None and body.kind not in NEW_KINDS:
+        raise HTTPException(status_code=422, detail="kind: must be book, figure or goods")
+    if row is not None and body.kind != row.kind:
+        raise HTTPException(status_code=422, detail="kind: cannot change after creation")
     if row is not None and body.updated_at <= row.updated_at:
         return to_out(row)
 
@@ -160,7 +167,11 @@ def _upsert_item(
     ):
         setattr(row, name, getattr(body, name))
     row.creators = [c.model_dump() for c in body.creators]
-    row.attrs = body.attrs.model_dump()
+    row.attrs = body.attrs.model_dump(mode="json")
+    # A body from before these columns existed leaves them as they are.
+    for name in ("franchise", "jan", "quantity", "price_paid", "shop", "release"):
+        if name in body.model_fields_set:
+            setattr(row, name, getattr(body, name))
     row.collection_ids = list(dict.fromkeys(body.collection_ids))
     row.isbn13 = isbn
     row.received_at = next_received_at(session)

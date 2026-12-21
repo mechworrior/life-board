@@ -49,6 +49,7 @@ class LibraryPlugin:
             description="Does Tony already have this book? The verdict is one of: "
             "owned; lent (his, but someone has it); "
             "different_edition (he has the same book under another ISBN); "
+            "preordered (on order, not arrived yet); "
             "wishlist (wanted, not owned); "
             "maybe (not a yes: no book has exactly this title, but items are similar ones, or "
             "volumes of a series of that name; compare them, or ask again with the full title or "

@@ -29,6 +29,13 @@ function fromBody(
     edition: body.edition ?? null,
     creators: body.creators,
     isbn13: body.isbn13 ?? null,
+    // A body queued before these columns existed leaves a stored row's alone, as the server does.
+    franchise: body.franchise ?? known?.franchise ?? null,
+    jan: body.jan ?? known?.jan ?? null,
+    quantity: body.quantity ?? known?.quantity ?? 1,
+    price_paid: body.price_paid ?? known?.price_paid ?? null,
+    shop: body.shop ?? known?.shop ?? null,
+    release: body.release ?? known?.release ?? null,
     attrs: body.attrs,
     location: body.location ?? null,
     lent_to: body.lent_to ?? null,
