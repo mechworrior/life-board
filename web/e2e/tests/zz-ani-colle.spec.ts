@@ -134,3 +134,33 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   await context.close();
   expect(BASE_URL).toBeTruthy();
 });
+
+test("the desktop lists them by kind and opens a figure in its own form", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ storageState: session });
+  const page = await context.newPage();
+  await page.goto("/apps/library");
+  const kind = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await expect(page.getByRole("row", { name: /Can badge/ })).toBeVisible();
+  if (SHOT) await page.screenshot({ path: `${SHOT}/desktop-list-all.png` });
+  await kind("Books").click();
+  await expect(page.getByText("No items found.")).toBeVisible();
+  await kind("Goods").click();
+  await expect(page.getByRole("row", { name: /Can badge/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Frieren 1\/7/ })).toHaveCount(0);
+  await kind("Figures").click();
+  await page.getByLabel("Group by").selectOption("line");
+  await expect(page.getByRole("heading", { name: "No line" })).toBeVisible();
+  await page
+    .getByRole("row", { name: /Frieren 1\/7/ })
+    .first()
+    .click();
+  const detail = page.getByRole("dialog", { name: "Item details" });
+  await expect(detail.getByLabel("Maker")).toHaveValue("Good Smile");
+  await expect(detail.getByLabel("Volume")).toHaveCount(0);
+  if (SHOT)
+    await page.screenshot({ path: `${SHOT}/desktop-detail-figure.png` });
+  await context.close();
+});
