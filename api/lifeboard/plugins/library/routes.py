@@ -4,7 +4,7 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AfterValidator
@@ -20,10 +20,12 @@ from lifeboard.plugins.library.matching import (
     SeriesStatus,
     check_owned_response,
     has_copy,
+    is_collectible_question,
     series_status_for_session,
 )
 from lifeboard.plugins.library.models import (
     NEW_KINDS,
+    OTHER_KINDS,
     LibraryChanges,
     LibraryCollection,
     LibraryCollectionIn,
@@ -44,6 +46,7 @@ from lifeboard.plugins.library.models import (
 from lifeboard.plugins.library.ndl import NdlClient, get_ndl_client, lookup, parse_opensearch
 from lifeboard.plugins.library.normalize import (
     normalize_isbn,
+    normalize_jan,
     normalize_name,
     normalize_text,
     parse_volume,
@@ -68,6 +71,7 @@ def _no_nul(value: str) -> str:
 # Every text query parameter.
 QueryText = Annotated[str, AfterValidator(_no_nul)]
 SessionDep = Annotated[Session, Depends(get_session)]
+Kind = Literal["book", "figure", "goods"]
 
 
 def _clean_isbn(raw: str | None) -> str | None:
@@ -77,6 +81,15 @@ def _clean_isbn(raw: str | None) -> str | None:
     if isbn is None:
         raise HTTPException(status_code=422, detail="invalid ISBN")
     return isbn
+
+
+def _clean_jan(raw: str | None) -> str | None:
+    if raw is None or not raw.strip():
+        return None
+    jan = normalize_jan(raw)
+    if jan is None:
+        raise HTTPException(status_code=422, detail="invalid JAN")
+    return jan
 
 
 def _fill_lookup(session: Session, row: LibraryItem) -> None:
@@ -222,11 +235,17 @@ def list_items(
     status: Status | None = None,
     collection_id: QueryText | None = None,
     series: QueryText | None = None,
+    kind: Kind | None = None,
     updated_since: UtcDatetime | None = None,
     include_deleted: bool = False,
 ) -> LibraryItemList:
-    """Items matching the filters, ordered by series, volume and title."""
+    """Items matching the filters, ordered by series, volume and title. Kind book also takes
+    the rows of an older kind."""
     stmt = select(LibraryItem)
+    if kind == "book":
+        stmt = stmt.where(col(LibraryItem.kind).notin_(OTHER_KINDS))
+    elif kind is not None:
+        stmt = stmt.where(LibraryItem.kind == kind)
     if not include_deleted:
         stmt = stmt.where(col(LibraryItem.deleted_at).is_(None))
     if status is not None:
@@ -357,17 +376,40 @@ async def get_check_owned(
     isbn: QueryText | None = None,
     title: QueryText | None = None,
     creator: QueryText | None = None,
+    jan: QueryText | None = None,
+    kind: Kind | None = None,
+    maker: QueryText | None = None,
+    line: QueryText | None = None,
+    characters: Annotated[list[QueryText] | None, Query()] = None,
+    goods_type: QueryText | None = None,
+    edition: QueryText | None = None,
 ) -> CheckOwnedResponse:
-    """Is this book already owned, lent or wanted?"""
+    """Is this book, figure or goods item already owned, lent, on order or wanted? Without a
+    kind it looks at books only, unless a JAN alone is given. The last five arguments say more
+    of a figure or goods item asked for by title."""
     isbn13 = _clean_isbn(isbn)
+    jan13 = _clean_jan(jan)
     title = title if title and normalize_text(title) else None
     creator = creator if creator and normalize_name(creator) else None
-    if not (isbn13 or title or creator):
-        raise HTTPException(status_code=422, detail="give an isbn, title or creator")
+    if not (isbn13 or jan13 or title or creator):
+        raise HTTPException(status_code=422, detail="give an isbn, jan, title or creator")
     looked_up = True
-    if isbn13:  # series and volume of a special edition come from its cached lookup
+    collectible = is_collectible_question(kind, jan13, isbn13)
+    if isbn13 and not collectible:  # series and volume of a special edition: the cached lookup
         looked_up = await _cache_lookup(session, client, isbn13)
-    response = check_owned_response(session, isbn=isbn13, title=title, creator=creator)
+    response = check_owned_response(
+        session,
+        isbn=isbn13,
+        title=title,
+        creator=creator,
+        jan=jan13,
+        kind=kind,
+        maker=maker,
+        line=line,
+        characters=characters,
+        goods_type=goods_type,
+        edition=edition,
+    )
     response.lookup_unavailable = not looked_up
     return response
 

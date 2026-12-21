@@ -21,6 +21,18 @@ export const STATUS_LABEL: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
+// Figures and goods never take part in a book question; an older kind is still a book.
+export const isBook = (item: { kind: string }) =>
+  item.kind !== "figure" && item.kind !== "goods";
+
+export type NewKind = "book" | "figure" | "goods";
+export const KINDS: NewKind[] = ["book", "figure", "goods"];
+export const KIND_LABEL: Record<string, string> = {
+  book: "Book",
+  figure: "Figure",
+  goods: "Goods",
+};
+
 export const VERDICT_LABEL: Record<string, string> = {
   owned: "Already owned",
   different_edition: "You own a different edition",
@@ -107,6 +119,40 @@ export function normalizeIsbn(raw: string): string | null {
   return `978${s.slice(0, 9)}${isbn13Check(`978${s.slice(0, 9)}`)}`;
 }
 
+export const BAD_JAN_CHECK_DIGIT =
+  "Check the JAN; the check digit doesn't match.";
+
+// True for an 8 or 13 digit JAN shape, whatever its check digit.
+export const looksLikeJan = (raw: string) =>
+  /^(\d{8}|\d{13})$/.test(isbnDigits(raw));
+
+// A valid JAN (EAN-8 or EAN-13) for a typed or scanned one; mirrors the server's normalize_jan.
+export function normalizeJan(raw: string): string | null {
+  const s = isbnDigits(raw);
+  if (!looksLikeJan(raw)) return null;
+  let total = 0;
+  for (let i = 0; i < s.length - 1; i++)
+    total += Number(s[s.length - 2 - i]) * (i % 2 === 0 ? 3 : 1);
+  return String((10 - (total % 10)) % 10) === s.at(-1) ? s : null;
+}
+
+export type ScannedCode =
+  | { kind: "isbn"; code: string }
+  | { kind: "jan"; code: string } // 45 or 49: a Japanese JAN
+  | { kind: "other"; code: string }; // a valid EAN-13 of some other prefix
+
+// What a scan found, best first: an ISBN (978/979), then a JAN (45/49), then any valid EAN-13.
+export function classifyCodes(values: string[]): ScannedCode | null {
+  const isbn = pickIsbn(values);
+  if (isbn) return { kind: "isbn", code: isbn };
+  const valid = values
+    .map((v) => (/^\d{13}$/.test(v.trim()) ? normalizeJan(v) : null))
+    .filter((v): v is string => v !== null);
+  const jan = valid.find((v) => /^4[59]/.test(v));
+  if (jan) return { kind: "jan", code: jan };
+  return valid[0] ? { kind: "other", code: valid[0] } : null;
+}
+
 // The ISBN among scanned EAN-13 values, else null. Japanese books carry a
 // second 191/192 code that can pass the checksum, so require 978/979.
 export function pickIsbn(values: string[]): string | null {
@@ -146,6 +192,22 @@ export function timeAgo(iso: string): string {
         ? [Math.floor(minutes / 60), "hour"]
         : [Math.floor(minutes / (24 * 60)), "day"];
   return n < 1 ? "just now" : `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+}
+
+/** Splitting one copy off a row of several (docs/plugins/ani-colle.md, section 2): the row that
+ * stays, and the new row of one copy. The price is divided in whole yen; the copy gets the
+ * share, the row that stays the remainder, so the total stays exact. */
+export function splitOff(item: LibraryItemOut, now: string) {
+  const quantity = item.quantity ?? 1; // a row copied before the column existed
+  const share =
+    item.price_paid === null ? null : Math.floor(item.price_paid / quantity);
+  return {
+    rest: {
+      quantity: quantity - 1,
+      price_paid: share === null ? null : (item.price_paid ?? 0) - share,
+    },
+    copy: { ...toInput(item), quantity: 1, price_paid: share, created_at: now },
+  };
 }
 
 export const orNull = (s: string): string | null =>

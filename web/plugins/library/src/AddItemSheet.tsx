@@ -1,12 +1,17 @@
 import type { LibraryItemIn } from "@lifeboard/api-client";
 import { lazy, Suspense, useState } from "react";
+import { AddCollectible } from "./AddCollectible";
 import { isInvalidInput, useCheckOwned, useLookup, useSaveItem } from "./api";
 import {
   BAD_CHECK_DIGIT,
+  KIND_LABEL,
+  KINDS,
   looksLikeIsbn,
+  type NewKind,
   normalizeIsbn,
   orNull,
   parseCreators,
+  type ScannedCode,
   STATUS_LABEL,
   STATUSES,
   type Status,
@@ -36,14 +41,115 @@ const EMPTY = {
   acquired_at: "",
 };
 
+// The first question of the sheet: what is being added.
+function KindPicker({
+  kind,
+  onChange,
+}: {
+  kind: NewKind;
+  onChange: (kind: NewKind) => void;
+}) {
+  return (
+    <fieldset aria-label="Kind" className="flex gap-1">
+      {KINDS.map((k) => (
+        <button
+          key={k}
+          type="button"
+          aria-pressed={kind === k}
+          className={`${secondaryBtn} ${kind === k ? "bg-neutral-100 font-semibold" : ""}`}
+          onClick={() => onChange(k)}
+        >
+          {KIND_LABEL[k]}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+// Adds a book (NDL lookup), a figure or a goods item. The kind comes first; a scan can also say
+// it: an ISBN is a book, a 45/49 code is a JAN of a figure or goods item, and any other asks.
 export default function AddItemSheet() {
+  const [kind, setKind] = useState<NewKind>("book");
+  const [carried, setCarried] = useState<{ code: string; isbn: boolean }>();
+  const [asking, setAsking] = useState<ScannedCode | null>(null);
+  const [round, setRound] = useState(0); // a new form for a new kind
+
+  function choose(next: NewKind, code?: string) {
+    setKind(next);
+    setCarried(code ? { code, isbn: next === "book" } : undefined);
+    setAsking(null);
+    setRound((n) => n + 1);
+  }
+
+  const header = (
+    <div className="space-y-1">
+      <p className="text-sm">What are you adding?</p>
+      <KindPicker kind={kind} onChange={(k) => choose(k)} />
+    </div>
+  );
+
+  if (asking)
+    return (
+      <div className="space-y-3">
+        <p className="text-sm">
+          Barcode {asking.code}.{" "}
+          {asking.kind === "jan"
+            ? "A JAN: is it a figure or goods?"
+            : "What is it?"}
+        </p>
+        <div className="flex gap-2">
+          {KINDS.filter((k) => asking.kind !== "jan" || k !== "book").map(
+            (k) => (
+              <button
+                key={k}
+                type="button"
+                className={secondaryBtn}
+                onClick={() => choose(k, asking.code)}
+              >
+                {KIND_LABEL[k]}
+              </button>
+            ),
+          )}
+        </div>
+      </div>
+    );
+
+  if (kind === "book")
+    return (
+      <AddBook
+        key={round}
+        header={header}
+        initialIsbn={carried?.isbn ? carried.code : undefined}
+        onOther={setAsking}
+      />
+    );
+  return (
+    <AddCollectible
+      key={round}
+      kind={kind}
+      header={header}
+      initialJan={carried?.code}
+      onBook={(isbn) => choose("book", isbn)}
+    />
+  );
+}
+
+function AddBook({
+  header,
+  initialIsbn,
+  onOther,
+}: {
+  header: React.ReactNode;
+  initialIsbn?: string;
+  onOther: (scanned: ScannedCode) => void;
+}) {
   // One id per form: a retry after a lost response updates the same item.
   const [id, setId] = useState(() => crypto.randomUUID());
-  const [phase, setPhase] = useState<Phase>("isbn");
+  const [phase, setPhase] = useState<Phase>(initialIsbn ? "review" : "isbn");
   const [raw, setRaw] = useState("");
   const [scanning, setScanning] = useState(false);
   const [isbnError, setIsbnError] = useState("");
-  const [isbn, setIsbn] = useState<string | null>(null);
+  const [isbn, setIsbn] = useState<string | null>(initialIsbn ?? null);
   const [form, setForm] = useState(EMPTY);
   const [status, setStatus] = useState<Status>("owned");
   const [error, setError] = useState("");
@@ -79,7 +185,11 @@ export default function AddItemSheet() {
     lookUp(raw);
   }
 
-  function scanned(value: string) {
+  function scanned(value: string, hit?: ScannedCode) {
+    if (hit && hit.kind !== "isbn") {
+      onOther(hit);
+      return;
+    }
     setRaw(value);
     lookUp(value);
   }
@@ -163,6 +273,7 @@ export default function AddItemSheet() {
     return (
       <Suspense fallback={<p>Loading scanner...</p>}>
         <BarcodeScanner
+          any
           onDetected={scanned}
           onClose={() => setScanning(false)}
         />
@@ -173,6 +284,7 @@ export default function AddItemSheet() {
   if (phase === "isbn") {
     return (
       <form className="space-y-3" onSubmit={submitIsbn}>
+        {header}
         <label className="block space-y-1 text-sm">
           <span>ISBN</span>
           <input

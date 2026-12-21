@@ -22,6 +22,7 @@ from lifeboard.plugins.library.models import (
 from lifeboard.plugins.library.ndl import parse_opensearch
 from lifeboard.plugins.library.normalize import (
     normalize_isbn,
+    normalize_jan,
     normalize_name,
     normalize_text,
     normalize_yomi,
@@ -376,6 +377,137 @@ def _live(items: list[LibraryItem]) -> list[LibraryItem]:
     return [i for i in items if i.deleted_at is None and is_book(i) and i.status in _RANK]
 
 
+# ---- figures and goods ----
+
+
+def is_collectible_question(kind: str | None, jan: str | None, isbn: str | None) -> bool:
+    """A figure or goods question: a kind says so, and so does a JAN alone (it is no book's)."""
+    return kind in OTHER_KINDS or (kind is None and bool(jan) and not isbn)
+
+
+def _characters(item: LibraryItem) -> set[str]:
+    names = (item.attrs or {}).get("characters") or []
+    return {k for c in names if isinstance(c, str) and (k := normalize_text(c))}
+
+
+def _attr_key(item: LibraryItem, name: str) -> str:
+    value = (item.attrs or {}).get(name)
+    return normalize_text(value) if isinstance(value, str) else ""
+
+
+def _is_set(item: LibraryItem) -> bool:
+    pieces = (item.attrs or {}).get("set_of")
+    return isinstance(pieces, int) and pieces > 1
+
+
+def _is_blind(item: LibraryItem) -> bool:
+    return bool((item.attrs or {}).get("blind"))
+
+
+def _jan_verdict(found: list[LibraryItem]) -> CheckOwnedResult:
+    """The verdict for rows that have the JAN asked for. A random package, or one JAN that holds
+    different characters or both a set and single pieces, never says "owned": it names a box,
+    not what is in it. Whether the JAN is shared looks at every row with it, wishes too (a wish
+    for another character says the box holds several); owning counts only the held ones."""
+    held = [i for i in found if i.status != "wishlist"]
+    if not held:
+        return _status_verdict(found)
+    shared = any(_is_blind(i) for i in found) or len({frozenset(_characters(i)) for i in found}) > 1
+    mixed = len({_is_set(i) for i in held}) > 1
+    if shared or mixed:
+        return _maybe(found)
+    return _status_verdict(found)
+
+
+class _Asked(NamedTuple):
+    """What a figure or goods question says of the product, besides its title."""
+
+    title: str
+    maker: str
+    line: str
+    characters: set[str]
+    goods_type: str
+    edition: str
+
+
+def _same_product(item: LibraryItem, asked: _Asked) -> bool:
+    """False when both name a maker, or both a line, and they differ."""
+    maker, line = _attr_key(item, "maker"), _attr_key(item, "line")
+    return not (asked.maker and maker and asked.maker != maker) and not (
+        asked.line and line and asked.line != line
+    )
+
+
+def _differs(item: LibraryItem, asked: _Asked) -> bool:
+    """Whether the same title may be another variant: other characters, goods type or edition."""
+    characters = _characters(item)
+    kind = _attr_key(item, "type")
+    return (
+        bool(asked.characters and characters and asked.characters != characters)
+        or bool(asked.goods_type and kind and asked.goods_type != kind)
+        or asked.edition != _key(item.edition or "")
+    )
+
+
+def _title_forms(item: LibraryItem) -> set[str]:
+    return {_key(f) for f in _with_subtitle(item.title or "", item.subtitle) if f}
+
+
+def _collectible_by_title(pool: list[LibraryItem], asked: _Asked) -> CheckOwnedResult:
+    """Without a JAN: the exact title, then the title rules of books for what is only like it."""
+    clean: list[LibraryItem] = []
+    doubtful: list[LibraryItem] = []
+    wanted = _key(asked.title)
+    for item in pool:
+        exact = wanted in _title_forms(item)
+        if not (exact or any(_contains(f, wanted) for f in _text_fields(item))):
+            continue
+        if not _same_product(item, asked):
+            continue
+        # A random package or a set is never owned by title: the box could be the other thing.
+        sure = exact and not _differs(item, asked) and not _is_blind(item) and not _is_set(item)
+        (clean if sure else doubtful).append(item)
+    # A wish must not hide what I already have under that title.
+    wish_only = bool(clean) and all(i.status == "wishlist" for i in clean)
+    if clean and not (wish_only and any(i.status != "wishlist" for i in doubtful)):
+        return _status_verdict(clean)
+    touched = [i for i in pool if i in clean or i in doubtful]
+    return _maybe(touched) if touched else _NOT_FOUND
+
+
+def _check_collectible(
+    items: list[LibraryItem],
+    *,
+    kind: str | None,
+    jan: str | None,
+    title: str | None,
+    maker: str | None,
+    line: str | None,
+    characters: list[str] | None,
+    goods_type: str | None,
+    edition: str | None,
+) -> CheckOwnedResult:
+    """check_owned for figures and goods. A JAN names one product, so it is looked up among both
+    kinds; the title rules look only at the kind asked."""
+    pool = [
+        i for i in items if i.deleted_at is None and i.kind in OTHER_KINDS and i.status in _RANK
+    ]
+    jan13 = normalize_jan(jan) if jan else None
+    if jan13 and (found := [i for i in pool if i.jan == jan13]):
+        return _jan_verdict(found)
+    if kind not in OTHER_KINDS or not (title and normalize_text(title)):
+        return _NOT_FOUND
+    asked = _Asked(
+        title,
+        normalize_text(maker or ""),
+        normalize_text(line or ""),
+        {k for c in characters or [] if (k := normalize_text(c))},
+        normalize_text(goods_type or ""),
+        _key(edition or ""),
+    )
+    return _collectible_by_title([i for i in pool if i.kind == kind], asked)
+
+
 def check_owned(
     items: list[LibraryItem],
     *,
@@ -384,13 +516,35 @@ def check_owned(
     creator: str | None = None,
     series: str | None = None,
     volume: int | str | None = None,
+    jan: str | None = None,
+    kind: str | None = None,
+    maker: str | None = None,
+    line: str | None = None,
+    characters: list[str] | None = None,
+    goods_type: str | None = None,
+    edition: str | None = None,
 ) -> CheckOwnedResult:
     """Decide whether a book is already owned, lent, wanted or unknown.
+
+    With a kind of figure or goods, or a JAN alone, it answers for those instead (see
+    _check_collectible); a question without a kind looks only at books.
 
     A title without a volume has to be the exact title of a book. One that is only similar, or
     that is the name of a series of which some volumes are here, is a "maybe". So is an exact one
     that is only a wish, or is shared by several volumes, when that would hide owned books.
     """
+    if is_collectible_question(kind, jan, isbn):
+        return _check_collectible(
+            items,
+            kind=kind,
+            jan=jan,
+            title=title,
+            maker=maker,
+            line=line,
+            characters=characters,
+            goods_type=goods_type,
+            edition=edition,
+        )
     live = _live(items)
     title = title if title and normalize_text(title) else None
     creator = creator if creator and normalize_name(creator) else None
@@ -469,6 +623,18 @@ def series_status(items: list[LibraryItem], series: str) -> SeriesStatus:
     )
 
 
+def _collectible_items(session: Session) -> list[LibraryItem]:
+    """The live figures and goods."""
+    return list(
+        session.exec(
+            select(LibraryItem).where(
+                col(LibraryItem.deleted_at).is_(None),
+                col(LibraryItem.kind).in_(OTHER_KINDS),
+            )
+        )
+    )
+
+
 def _live_items(session: Session) -> list[LibraryItem]:
     """The live books: figures and goods never take part in a book question."""
     return list(
@@ -511,8 +677,28 @@ def check_owned_for_session(
     creator: str | None = None,
     series: str | None = None,
     volume: int | str | None = None,
+    jan: str | None = None,
+    kind: str | None = None,
+    maker: str | None = None,
+    line: str | None = None,
+    characters: list[str] | None = None,
+    goods_type: str | None = None,
+    edition: str | None = None,
 ) -> CheckOwnedResult:
-    """check_owned over the live items, taking what a cached lookup knows about the ISBN."""
+    """check_owned over the live items, taking what a cached lookup knows about the ISBN.
+    The last seven arguments are for figures and goods only."""
+    if is_collectible_question(kind, jan, isbn):
+        return check_owned(
+            _collectible_items(session),
+            title=title,
+            jan=jan,
+            kind=kind,
+            maker=maker,
+            line=line,
+            characters=characters,
+            goods_type=goods_type,
+            edition=edition,
+        )
     isbn13 = normalize_isbn(isbn) if isbn else None
     series = series if series and normalize_text(series) else None
     volume = volume if _volume(volume) is not None else None

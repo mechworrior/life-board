@@ -706,5 +706,6 @@ def test_the_answers_shared_with_the_offline_matcher(group) -> None:
         row["deleted_at"] = NOW if row.pop("deleted", False) else None
         items.append(_item(row.pop("id"), **row))
     for asked in group["asks"]:
-        result = check_owned(items, isbn=asked.get("isbn"), title=asked.get("title"))
+        question = {k: v for k, v in asked.items() if k not in ("verdict", "matches")}
+        result = check_owned(items, **question)
         assert (result.verdict, result.matches) == (asked["verdict"], asked["matches"]), asked

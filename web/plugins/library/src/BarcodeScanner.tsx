@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { DecoderLoadError, type Detect, loadDecoder } from "./decoder";
-import { pickIsbn } from "./lib";
+import { classifyCodes, pickIsbn, type ScannedCode } from "./lib";
 import { primaryBtn, secondaryBtn } from "./ui";
 
 const NO_ISBN =
   "No ISBN barcode found. The ISBN is the barcode starting with 978 or 979.";
+const NO_CODE =
+  "No barcode found. It is the 13-digit one; the 8-digit JAN is typed.";
 const LOAD_FAILED =
   "The scanner failed to load. Check your connection and try again.";
 const SCAN_MS = 220;
@@ -14,11 +16,14 @@ const canUseCamera = () =>
   window.isSecureContext && !!navigator.mediaDevices?.getUserMedia;
 
 interface Props {
-  onDetected: (isbn: string) => void;
+  // The code found; with `any` also what it is (without, it is an ISBN).
+  onDetected: (code: string, scanned?: ScannedCode) => void;
   onClose: () => void;
+  // any: an ISBN (978/979), a JAN (45/49) or another EAN-13, as classifyCodes says.
+  any?: boolean;
 }
 
-export default function BarcodeScanner({ onDetected, onClose }: Props) {
+export default function BarcodeScanner({ onDetected, onClose, any }: Props) {
   const [message, setMessage] = useState("");
   const [live, setLive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,9 +67,16 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
     return true;
   }
 
-  function found(isbn: string) {
+  function pick(values: string[]): ScannedCode | null {
+    if (any) return classifyCodes(values);
+    const isbn = pickIsbn(values);
+    return isbn ? { kind: "isbn", code: isbn } : null;
+  }
+
+  function found(hit: ScannedCode) {
     stopLive();
-    onDetected(isbn);
+    if (any) onDetected(hit.code, hit);
+    else onDetected(hit.code);
     onClose();
   }
 
@@ -82,9 +94,9 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
         bitmap.close?.();
       }
       if (gone.current) return;
-      const isbn = pickIsbn(values);
-      if (isbn) found(isbn);
-      else setMessage(NO_ISBN);
+      const hit = pick(values);
+      if (hit) found(hit);
+      else setMessage(any ? NO_CODE : NO_ISBN);
     } catch (e) {
       const text = failedToLoad(e) ? LOAD_FAILED : "Could not read that image.";
       if (!gone.current) setMessage(text);
@@ -147,10 +159,10 @@ export default function BarcodeScanner({ onDetected, onClose }: Props) {
         const detect = await detector();
         if (stopped) return;
         if (el && el.readyState >= 2) {
-          const isbn = pickIsbn(await detect(el));
+          const hit = pick(await detect(el));
           if (stopped) return;
-          if (isbn) {
-            found(isbn);
+          if (hit) {
+            found(hit);
             return;
           }
         }

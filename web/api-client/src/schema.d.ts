@@ -365,7 +365,9 @@ export interface paths {
         };
         /**
          * Get Check Owned
-         * @description Is this book already owned, lent or wanted?
+         * @description Is this book, figure or goods item already owned, lent, on order or wanted? Without a
+         *     kind it looks at books only, unless a JAN alone is given. The last five arguments say more
+         *     of a figure or goods item asked for by title.
          */
         get: operations["get_check_owned_api_library_check_owned_get"];
         put?: never;
@@ -425,7 +427,8 @@ export interface paths {
         };
         /**
          * List Items
-         * @description Items matching the filters, ordered by series, volume and title.
+         * @description Items matching the filters, ordered by series, volume and title. Kind book also takes
+         *     the rows of an older kind.
          */
         get: operations["list_items_api_library_items_get"];
         put?: never;
@@ -2370,6 +2373,13 @@ export interface operations {
                 isbn?: string | null;
                 title?: string | null;
                 creator?: string | null;
+                jan?: string | null;
+                kind?: ("book" | "figure" | "goods") | null;
+                maker?: string | null;
+                line?: string | null;
+                characters?: string[] | null;
+                goods_type?: string | null;
+                edition?: string | null;
             };
             header?: never;
             path?: never;
@@ -2459,6 +2469,7 @@ export interface operations {
                 status?: ("owned" | "wishlist" | "lent" | "gone" | "preordered" | "cancelled") | null;
                 collection_id?: string | null;
                 series?: string | null;
+                kind?: ("book" | "figure" | "goods") | null;
                 updated_since?: string | null;
                 include_deleted?: boolean;
             };

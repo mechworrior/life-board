@@ -3,11 +3,18 @@ import { useState } from "react";
 import { useItems } from "./api";
 import { ItemDetail } from "./ItemDetail";
 import {
+  type GroupBy,
+  type KindChoice,
+  KindFilter,
+  listed,
+} from "./KindFilter";
+import {
   CopyNote,
   inputCls,
   itemTitle,
+  QuantityChip,
   StatusChip,
-  seriesText,
+  subline,
   UnsentChip,
   useDebounced,
 } from "./ui";
@@ -15,8 +22,10 @@ import {
 export default function MobilePage() {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<LibraryItemOut | null>(null);
+  const [kind, setKind] = useState<KindChoice>("");
+  const [group, setGroup] = useState<GroupBy>("franchise");
   const q = useDebounced(search);
-  const items = useItems({ q });
+  const items = useItems({ q, kind });
 
   if (selected) {
     return (
@@ -43,32 +52,46 @@ export default function MobilePage() {
         value={search}
         onChange={(e) => setSearch(e.target.value)}
       />
+      <KindFilter
+        kind={kind}
+        onKind={setKind}
+        group={group}
+        onGroup={setGroup}
+      />
       <CopyNote offline={items.data?.offline} />
       {items.isPending && <p>Loading...</p>}
       {items.isError && <p role="alert">Could not load the library.</p>}
       {items.data && items.data.items.length === 0 && <p>No items found.</p>}
-      <ul className="divide-y">
-        {(items.data?.items ?? []).map((item) => (
-          <li key={item.id}>
-            <button
-              type="button"
-              className="flex w-full items-center justify-between gap-2 py-3 text-left"
-              onClick={() => setSelected(item)}
-            >
-              <span>
-                <span className="block text-base">{itemTitle(item)}</span>
-                <span className="block text-xs text-neutral-500">
-                  {seriesText(item)}
-                </span>
-              </span>
-              <span className="flex flex-wrap justify-end gap-1">
-                <UnsentChip item={item} />
-                <StatusChip status={item.status} />
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {listed(items.data?.items ?? [], kind, group).map(
+        ({ name, items: rows }) => (
+          <div key={name ?? ""}>
+            {name !== null && <h3 className="pt-2 font-semibold">{name}</h3>}
+            <ul className="divide-y">
+              {rows.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 py-3 text-left"
+                    onClick={() => setSelected(item)}
+                  >
+                    <span>
+                      <span className="block text-base">{itemTitle(item)}</span>
+                      <span className="block text-xs text-neutral-500">
+                        {subline(item)}
+                      </span>
+                    </span>
+                    <span className="flex flex-wrap justify-end gap-1">
+                      <UnsentChip item={item} />
+                      <QuantityChip item={item} />
+                      <StatusChip status={item.status} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ),
+      )}
     </section>
   );
 }

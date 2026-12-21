@@ -621,5 +621,188 @@
       {"title": "アクリルスタンド", "verdict": "not_found", "matches": []},
       {"title": "月刊誌", "verdict": "owned", "matches": ["b"]}
     ]
+  },
+  {
+    "name": "JAN: each status",
+    "items": [
+      {"id": "own", "kind": "figure", "jan": "4900000000023", "title": "A", "status": "owned"},
+      {"id": "len", "kind": "figure", "jan": "4900000000030", "title": "B", "status": "lent"},
+      {"id": "pre", "kind": "figure", "jan": "4900000000047", "title": "C", "status": "preordered"},
+      {"id": "wish", "kind": "figure", "jan": "4900000000054", "title": "D", "status": "wishlist"},
+      {"id": "gone", "kind": "figure", "jan": "4900000000061", "title": "E", "status": "gone"},
+      {"id": "canc", "kind": "figure", "jan": "4900000000078", "title": "F", "status": "cancelled"},
+      {"id": "del", "kind": "figure", "jan": "4900000000085", "title": "G", "deleted": true}
+    ],
+    "asks": [
+      {"jan": "4900000000023", "kind": "figure", "verdict": "owned", "matches": ["own"]},
+      {"jan": "4900000000030", "kind": "figure", "verdict": "lent", "matches": ["len"]},
+      {"jan": "4900000000047", "kind": "figure", "verdict": "preordered", "matches": ["pre"]},
+      {"jan": "4900000000054", "kind": "figure", "verdict": "wishlist", "matches": ["wish"]},
+      {"jan": "4900000000061", "kind": "figure", "verdict": "not_found", "matches": []},
+      {"jan": "4900000000078", "kind": "figure", "verdict": "not_found", "matches": []},
+      {"jan": "4900000000085", "kind": "figure", "verdict": "not_found", "matches": []},
+      {"jan": "4900000000092", "kind": "figure", "verdict": "not_found", "matches": []},
+      {"jan": " 490-0000000023 ", "kind": "figure", "verdict": "owned", "matches": ["own"]}
+    ]
+  },
+  {
+    "name": "JAN: a re-release with the same JAN shows every row",
+    "items": [
+      {"id": "first", "kind": "figure", "jan": "4900000000023", "title": "Frieren", "edition": "初回版", "release": "2024-03", "status": "owned"},
+      {"id": "again", "kind": "figure", "jan": "4900000000023", "title": "Frieren", "edition": "再販", "release": "2026-01-20", "status": "lent"},
+      {"id": "want", "kind": "figure", "jan": "4900000000023", "title": "Frieren", "edition": "再販2", "status": "wishlist"}
+    ],
+    "asks": [
+      {"jan": "4900000000023", "kind": "figure", "verdict": "owned", "matches": ["first", "again", "want"]}
+    ]
+  },
+  {
+    "name": "JAN: a blind box is never owned",
+    "items": [
+      {"id": "b1", "kind": "figure", "jan": "4900000000023", "title": "Box", "status": "owned", "attrs": {"blind": true, "characters": ["Frieren"]}},
+      {"id": "b2", "kind": "figure", "jan": "4900000000023", "title": "Box", "status": "owned", "attrs": {"blind": true, "characters": ["Fern"]}},
+      {"id": "b3", "kind": "figure", "jan": "4900000000030", "title": "Box 2", "status": "lent", "attrs": {"blind": true, "characters": ["Stark"]}},
+      {"id": "w1", "kind": "figure", "jan": "4900000000047", "title": "Box 3", "status": "wishlist", "attrs": {"blind": true}},
+      {"id": "c1", "kind": "figure", "jan": "4900000000054", "title": "Pair", "status": "owned", "attrs": {"characters": ["Frieren"]}},
+      {"id": "c2", "kind": "figure", "jan": "4900000000054", "title": "Pair", "status": "owned", "attrs": {"characters": ["Fern"]}},
+      {"id": "c3", "kind": "figure", "jan": "4900000000061", "title": "Same", "status": "owned", "attrs": {"characters": ["Frieren"]}},
+      {"id": "c4", "kind": "figure", "jan": "4900000000061", "title": "Same", "status": "owned", "attrs": {"characters": ["frieren"]}},
+      {"id": "c5", "kind": "figure", "jan": "4900000000078", "title": "Sealed", "status": "owned"},
+      {"id": "c6", "kind": "figure", "jan": "4900000000078", "title": "Sealed", "status": "owned", "attrs": {"characters": ["Fern"]}}
+    ],
+    "asks": [
+      {"jan": "4900000000023", "kind": "goods", "verdict": "maybe", "matches": ["b1", "b2"]},
+      {"jan": "4900000000030", "kind": "goods", "verdict": "maybe", "matches": ["b3"]},
+      {"jan": "4900000000047", "kind": "goods", "verdict": "wishlist", "matches": ["w1"]},
+      {"jan": "4900000000054", "kind": "figure", "verdict": "maybe", "matches": ["c1", "c2"]},
+      {"jan": "4900000000061", "kind": "figure", "verdict": "owned", "matches": ["c3", "c4"]},
+      {"jan": "4900000000078", "kind": "figure", "verdict": "maybe", "matches": ["c5", "c6"]}
+    ]
+  },
+  {
+    "name": "JAN: a set and a single are not the same",
+    "items": [
+      {"id": "set", "kind": "figure", "jan": "4900000000023", "title": "Set", "status": "owned", "attrs": {"set_of": 6}},
+      {"id": "one", "kind": "figure", "jan": "4900000000023", "title": "Set", "status": "owned"},
+      {"id": "set2", "kind": "figure", "jan": "4900000000030", "title": "Set 2", "status": "owned", "attrs": {"set_of": 6}},
+      {"id": "single", "kind": "figure", "jan": "4900000000047", "title": "Single", "status": "owned", "attrs": {"set_of": 1}}
+    ],
+    "asks": [
+      {"jan": "4900000000023", "kind": "goods", "verdict": "maybe", "matches": ["set", "one"]},
+      {"jan": "4900000000030", "kind": "goods", "verdict": "owned", "matches": ["set2"]},
+      {"jan": "4900000000047", "kind": "goods", "verdict": "owned", "matches": ["single"]}
+    ]
+  },
+  {
+    "name": "JAN: eight digits, kinds and books",
+    "items": [
+      {"id": "eight", "kind": "figure", "jan": "49123456", "title": "Mini", "status": "owned"},
+      {"id": "g", "kind": "goods", "jan": "4900000000023", "title": "Badge", "status": "owned"},
+      {"id": "bk", "kind": "book", "isbn13": "9784065411100", "title": "Book"}
+    ],
+    "asks": [
+      {"jan": "49123456", "kind": "goods", "verdict": "owned", "matches": ["eight"]},
+      {"jan": "4900000000023", "kind": "figure", "verdict": "owned", "matches": ["g"]},
+      {"jan": "4900000000023", "verdict": "owned", "matches": ["g"]},
+      {"jan": "4900000000023", "kind": "book", "verdict": "not_found", "matches": []},
+      {"title": "Book", "verdict": "owned", "matches": ["bk"]},
+      {"title": "Badge", "verdict": "not_found", "matches": []},
+      {"isbn": "9784065411100", "verdict": "owned", "matches": ["bk"]}
+    ]
+  },
+  {
+    "name": "figure title: maker, line, characters and edition",
+    "items": [
+      {"id": "fr", "kind": "figure", "title": "フリーレン 1/7スケールフィギュア", "status": "owned", "attrs": {"maker": "Good Smile", "line": "POP UP PARADE", "characters": ["フリーレン"]}},
+      {"id": "fw", "kind": "figure", "title": "フェルン 1/7", "status": "wishlist", "attrs": {"maker": "Good Smile"}},
+      {"id": "fe", "kind": "figure", "title": "シュタルク 1/7", "status": "owned", "edition": "限定版"},
+      {"id": "fp", "kind": "figure", "title": "ヒンメル 1/7", "status": "preordered"},
+      {"id": "fg", "kind": "figure", "title": "ザイン 1/7", "status": "gone"}
+    ],
+    "asks": [
+      {"kind": "figure", "title": "フリーレン 1/7 スケールフィギュア", "verdict": "owned", "matches": ["fr"]},
+      {"kind": "figure", "title": "フリーレン 1/7スケールフィギュア", "maker": "good smile", "verdict": "owned", "matches": ["fr"]},
+      {"kind": "figure", "title": "フリーレン 1/7スケールフィギュア", "maker": "Kotobukiya", "verdict": "not_found", "matches": []},
+      {"kind": "figure", "title": "フリーレン 1/7スケールフィギュア", "line": "figma", "verdict": "not_found", "matches": []},
+      {"kind": "figure", "title": "フリーレン 1/7スケールフィギュア", "line": "pop up parade", "verdict": "owned", "matches": ["fr"]},
+      {"kind": "figure", "title": "フリーレン 1/7スケールフィギュア", "characters": ["フェルン"], "verdict": "maybe", "matches": ["fr"]},
+      {"kind": "figure", "title": "フリーレン 1/7スケールフィギュア", "characters": ["フリーレン", "フェルン"], "verdict": "maybe", "matches": ["fr"]},
+      {"kind": "figure", "title": "フリーレン 1/7スケールフィギュア", "edition": "限定版", "verdict": "maybe", "matches": ["fr"]},
+      {"kind": "figure", "title": "フリーレン", "verdict": "maybe", "matches": ["fr"]},
+      {"kind": "figure", "title": "フェルン 1/7", "verdict": "wishlist", "matches": ["fw"]},
+      {"kind": "figure", "title": "シュタルク 1/7", "verdict": "maybe", "matches": ["fe"]},
+      {"kind": "figure", "title": "シュタルク 1/7", "edition": "限定版", "verdict": "owned", "matches": ["fe"]},
+      {"kind": "figure", "title": "ヒンメル 1/7", "verdict": "preordered", "matches": ["fp"]},
+      {"kind": "figure", "title": "ザイン 1/7", "verdict": "not_found", "matches": []},
+      {"kind": "goods", "title": "フリーレン 1/7スケールフィギュア", "verdict": "not_found", "matches": []},
+      {"title": "フリーレン 1/7スケールフィギュア", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "goods title: type, and a maker only one side has",
+    "items": [
+      {"id": "st", "kind": "goods", "title": "フリーレン アクリルスタンド", "status": "owned", "attrs": {"type": "acrylic stand", "characters": ["フリーレン"]}},
+      {"id": "kc", "kind": "goods", "title": "フリーレン キーホルダー", "status": "lent", "attrs": {"maker": "Movic"}},
+      {"id": "wd", "kind": "goods", "title": "フェルン", "status": "wishlist"},
+      {"id": "ow", "kind": "goods", "title": "フェルン", "status": "owned", "edition": "店舗特典"}
+    ],
+    "asks": [
+      {"kind": "goods", "title": "フリーレン アクリルスタンド", "verdict": "owned", "matches": ["st"]},
+      {"kind": "goods", "title": "フリーレン アクリルスタンド", "maker": "Anyone", "verdict": "owned", "matches": ["st"]},
+      {"kind": "goods", "title": "フリーレン アクリルスタンド", "goods_type": "can badge", "verdict": "maybe", "matches": ["st"]},
+      {"kind": "goods", "title": "フリーレン アクリルスタンド", "goods_type": "acrylic stand", "verdict": "owned", "matches": ["st"]},
+      {"kind": "goods", "title": "フリーレン アクリルスタンド", "characters": ["フェルン"], "verdict": "maybe", "matches": ["st"]},
+      {"kind": "goods", "title": "フリーレン キーホルダー", "maker": "Movic", "verdict": "lent", "matches": ["kc"]},
+      {"kind": "goods", "title": "フリーレン キーホルダー", "maker": "Other", "verdict": "not_found", "matches": []},
+      {"kind": "goods", "title": "フェルン", "verdict": "maybe", "matches": ["ow", "wd"]},
+      {"kind": "goods", "title": "フェルン", "edition": "店舗特典", "verdict": "owned", "matches": ["ow"]},
+      {"kind": "figure", "title": "フリーレン アクリルスタンド", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "JAN: a wish with the JAN counts when deciding it is shared, but is never owned",
+    "items": [
+      {"id": "o1", "kind": "figure", "jan": "4900000000023", "title": "Pair", "status": "owned", "attrs": {"characters": ["Frieren"]}},
+      {"id": "w1", "kind": "figure", "jan": "4900000000023", "title": "Pair", "status": "wishlist", "attrs": {"characters": ["Fern"]}},
+      {"id": "o2", "kind": "figure", "jan": "4900000000030", "title": "Box", "status": "owned"},
+      {"id": "w2", "kind": "figure", "jan": "4900000000030", "title": "Box", "status": "wishlist", "attrs": {"blind": true}},
+      {"id": "o3", "kind": "figure", "jan": "4900000000047", "title": "Same", "status": "owned", "attrs": {"characters": ["Frieren"]}},
+      {"id": "w3", "kind": "figure", "jan": "4900000000047", "title": "Same", "status": "wishlist", "attrs": {"characters": ["Frieren"]}},
+      {"id": "w4", "kind": "figure", "jan": "4900000000054", "title": "Wishes", "status": "wishlist", "attrs": {"characters": ["Frieren"]}},
+      {"id": "w5", "kind": "figure", "jan": "4900000000054", "title": "Wishes", "status": "wishlist", "attrs": {"characters": ["Fern"]}}
+    ],
+    "asks": [
+      {"jan": "4900000000023", "kind": "figure", "verdict": "maybe", "matches": ["o1", "w1"]},
+      {"jan": "4900000000030", "kind": "figure", "verdict": "maybe", "matches": ["o2", "w2"]},
+      {"jan": "4900000000047", "kind": "figure", "verdict": "owned", "matches": ["o3", "w3"]},
+      {"jan": "4900000000054", "kind": "figure", "verdict": "wishlist", "matches": ["w4", "w5"]}
+    ]
+  },
+  {
+    "name": "title question: a blind box is never owned",
+    "items": [
+      {"id": "b", "kind": "figure", "title": "Frieren Trading Figure", "status": "owned", "attrs": {"blind": true, "characters": ["Frieren"]}},
+      {"id": "bw", "kind": "goods", "title": "Mystery Badge", "status": "wishlist", "attrs": {"blind": true}},
+      {"id": "n", "kind": "figure", "title": "Fern Figure", "status": "owned", "attrs": {"blind": false}}
+    ],
+    "asks": [
+      {"kind": "figure", "title": "Frieren Trading Figure", "verdict": "maybe", "matches": ["b"]},
+      {"kind": "figure", "title": "Frieren Trading Figure", "characters": ["Frieren"], "verdict": "maybe", "matches": ["b"]},
+      {"kind": "goods", "title": "Mystery Badge", "verdict": "maybe", "matches": ["bw"]},
+      {"kind": "figure", "title": "Fern Figure", "verdict": "owned", "matches": ["n"]}
+    ]
+  },
+  {
+    "name": "title question: a set row is maybe (set or single), a single is owned",
+    "items": [
+      {"id": "s", "kind": "figure", "title": "Frieren Set", "status": "owned", "attrs": {"set_of": 6}},
+      {"id": "sw", "kind": "goods", "title": "Wish Set", "status": "wishlist", "attrs": {"set_of": 3}},
+      {"id": "one", "kind": "figure", "title": "Frieren Single", "status": "owned", "attrs": {"set_of": 1}}
+    ],
+    "asks": [
+      {"kind": "figure", "title": "Frieren Set", "verdict": "maybe", "matches": ["s"]},
+      {"kind": "goods", "title": "Wish Set", "verdict": "maybe", "matches": ["sw"]},
+      {"kind": "figure", "title": "Frieren Single", "verdict": "owned", "matches": ["one"]}
+    ]
   }
 ]

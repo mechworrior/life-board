@@ -12,8 +12,8 @@ import {
   withUnsent,
 } from "@lifeboard/api-client";
 import { ITEMS } from "./items";
-import { display } from "./lib";
-import { checkOwned, normalizeText, parseVolume } from "./matching";
+import { display, isBook } from "./lib";
+import { type Asked, checkOwned, normalizeText, parseVolume } from "./matching";
 
 const COPY = "library/items";
 const PULL_TIMEOUT_MS = 20_000;
@@ -66,10 +66,7 @@ async function localItems() {
   };
 }
 
-export async function checkOwnedOffline(asked: {
-  isbn?: string;
-  title?: string;
-}) {
+export async function checkOwnedOffline(asked: Asked) {
   const { items, copiedAt } = await localItems();
   const { verdict, items: found } = checkOwned(items, asked);
   // "Not found" means something only over a complete copy.
@@ -82,6 +79,7 @@ export interface ItemFilters {
   status?: string;
   collection_id?: string;
   series?: string;
+  kind?: string; // book, figure or goods; books include rows of an older kind
 }
 
 const SEARCHED = [
@@ -107,6 +105,7 @@ export function matches(item: LibraryItemOut, f: ItemFilters): boolean {
   return (
     !item.deleted_at &&
     (!f.status || item.status === f.status) &&
+    (!f.kind || (f.kind === "book" ? isBook(item) : item.kind === f.kind)) &&
     (!f.collection_id || item.collection_ids.includes(f.collection_id)) &&
     (!f.series ||
       normalizeText(display(item, "series").value) ===

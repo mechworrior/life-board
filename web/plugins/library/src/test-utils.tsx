@@ -79,8 +79,18 @@ export function fakeLibrary(items: LibraryItemOut[] = []) {
           { id: "c2", name: "Novels" },
         ],
       };
-    if (c.path === "/api/library/items")
-      return { items: [...db.values()].filter((i) => !i.deleted_at) };
+    if (c.path === "/api/library/items") {
+      const kind = c.query.get("kind");
+      const isBook = (i: LibraryItemOut) =>
+        i.kind !== "figure" && i.kind !== "goods";
+      return {
+        items: [...db.values()].filter(
+          (i) =>
+            !i.deleted_at &&
+            (!kind || (kind === "book" ? isBook(i) : i.kind === kind)),
+        ),
+      };
+    }
     if (c.path === "/api/library/changes")
       return { items: [...db.values()], more: false };
     if (c.path === "/api/sync") {

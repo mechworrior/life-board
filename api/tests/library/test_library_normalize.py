@@ -2,6 +2,7 @@ import pytest
 
 from lifeboard.plugins.library.normalize import (
     normalize_isbn,
+    normalize_jan,
     normalize_name,
     normalize_text,
     normalize_yomi,
@@ -79,3 +80,20 @@ def test_parse_volume_rejects_non_volume_indexes(raw: str) -> None:
 def test_parse_volume_accepts_up_to_999() -> None:
     assert parse_volume("999") == 999
     assert parse_volume("（007）") == 7
+
+
+@pytest.mark.parametrize(
+    ("raw", "jan"),
+    [
+        ("4900000000023", "4900000000023"),
+        (" 490-0000000023 ", "4900000000023"),
+        ("４９０００００００００２３", "4900000000023"),
+        ("49123456", "49123456"),
+        ("4900000000024", None),  # check digit
+        ("490000000002", None),  # 12 digits
+        ("4900000000023x", None),
+        ("", None),
+    ],
+)
+def test_normalize_jan(raw: str, jan: str | None) -> None:
+    assert normalize_jan(raw) == jan

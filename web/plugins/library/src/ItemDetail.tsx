@@ -2,10 +2,12 @@ import type { LibraryItemIn, LibraryItemOut } from "@lifeboard/api-client";
 import { isUnreachable } from "@lifeboard/api-client";
 import { type Ref, useImperativeHandle, useState } from "react";
 import { useCollections, useEditItem, useItem } from "./api";
+import { CollectibleDetail } from "./CollectibleDetail";
 import {
   creatorsText,
   type DisplayField,
   display,
+  isBook,
   lookedUpCreators,
   orNull,
   parseCreators,
@@ -13,7 +15,15 @@ import {
   STATUSES,
   type Status,
 } from "./lib";
-import { inputCls, itemTitle, primaryBtn, secondaryBtn } from "./ui";
+import {
+  type DetailHandle,
+  inputCls,
+  itemTitle,
+  primaryBtn,
+  secondaryBtn,
+} from "./ui";
+
+export type { DetailHandle };
 
 const TEXT_FIELDS: { field: DisplayField; label: string }[] = [
   { field: "title", label: "Title" },
@@ -75,13 +85,23 @@ function changesOf(edits: Edits, fresh: LibraryItemOut) {
   return changes;
 }
 
-export interface DetailHandle {
-  // False while a save is running, or when the user keeps the unsaved edits.
-  canLeave: () => boolean;
+interface DetailProps {
+  item: LibraryItemOut;
+  onClose: () => void;
+  ref?: Ref<DetailHandle>;
 }
 
-// Detail + edit form shared by the desktop drawer and the mobile panel.
-export function ItemDetail({
+// Detail + edit form shared by the desktop drawer and the mobile panel: the book form for a
+// book, the figure and goods form for those (a figure never opens in the book form).
+export function ItemDetail(props: DetailProps) {
+  return isBook(props.item) ? (
+    <BookDetail {...props} />
+  ) : (
+    <CollectibleDetail {...props} />
+  );
+}
+
+function BookDetail({
   item: known,
   onClose,
   ref,

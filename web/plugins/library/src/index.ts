@@ -1,4 +1,4 @@
-import { BookPlus, Library, SearchCheck } from "lucide-react";
+import { Library, Plus, SearchCheck } from "lucide-react";
 import { lazy } from "react";
 import { Tile } from "./Tile";
 
@@ -13,8 +13,8 @@ export default {
   quickActions: [
     {
       id: "add-item",
-      label: "Add book",
-      icon: BookPlus,
+      label: "Add",
+      icon: Plus,
       Sheet: lazy(() => import("./AddItemSheet")),
       worksOffline: true,
     },
