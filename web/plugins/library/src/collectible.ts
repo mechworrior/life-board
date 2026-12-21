@@ -136,57 +136,86 @@ const PREORDER = [
   "remind_after",
 ];
 
-const SHARED = [
-  "edition",
-  "jan",
-  "blind",
-  "set_of",
-  "condition",
-  "event",
-  "prize",
-  "list_price",
+// What is asked first, in this order; the rarely used fields follow under "More details".
+const MAIN = [
+  "title",
+  "franchise",
+  "characters",
   "status",
   "quantity",
   "price_paid",
   "shop",
-  "release",
+  "jan",
   "PREORDER",
-  "acquired_at",
-  "location",
-  "lent_to",
-  "notes",
 ];
-const ORDER: Record<Collectible, string[]> = {
+const MORE: Record<Collectible, string[]> = {
   figure: [
-    "title",
-    "franchise",
     "maker",
     "line",
     "line_number",
     "scale",
     "sculptor",
     "size_mm",
-    "characters",
-    ...SHARED,
+    "edition",
+    "blind",
+    "set_of",
+    "condition",
+    "event",
+    "prize",
+    "list_price",
+    "release",
+    "acquired_at",
+    "location",
+    "lent_to",
+    "notes",
   ],
-  goods: ["title", "franchise", "type", "maker", "characters", ...SHARED],
+  goods: [
+    "type",
+    "maker",
+    "edition",
+    "blind",
+    "set_of",
+    "condition",
+    "event",
+    "prize",
+    "list_price",
+    "release",
+    "acquired_at",
+    "location",
+    "lent_to",
+    "notes",
+  ],
 };
 
-/** The fields to show for a kind: the preorder ones only while the status is "preordered". */
+/** The fields to show for a kind: the preorder ones only while the status is "preordered".
+ * `main` is asked up front, `more` sits under "More details". */
+export function fieldGroups(
+  kind: Collectible,
+  status: string,
+  statuses: readonly string[],
+  skip: readonly string[] = [],
+): { main: FieldSpec[]; more: FieldSpec[] } {
+  const build = (keys: string[]) =>
+    keys
+      .flatMap((k) =>
+        k === "PREORDER" ? (status === "preordered" ? PREORDER : []) : [k],
+      )
+      .filter((k) => !skip.includes(k))
+      .map((k) =>
+        k === "status" ? { ...F.status, options: statuses } : F[k],
+      ) as FieldSpec[];
+  return { main: build(MAIN), more: build(MORE[kind]) };
+}
+
+/** Every field to show for a kind, main then more. */
 export function fieldsFor(
   kind: Collectible,
   status: string,
   statuses: readonly string[],
   skip: readonly string[] = [],
 ): FieldSpec[] {
-  return ORDER[kind]
-    .flatMap((k) =>
-      k === "PREORDER" ? (status === "preordered" ? PREORDER : []) : [k],
-    )
-    .filter((k) => !skip.includes(k))
-    .map((k) =>
-      k === "status" ? { ...F.status, options: statuses } : F[k],
-    ) as FieldSpec[];
+  const { main, more } = fieldGroups(kind, status, statuses, skip);
+  return [...main, ...more];
 }
 
 // Every field a kind can hold, shown or not.

@@ -29,15 +29,52 @@ import {
 
 const BarcodeScanner = lazy(() => import("./BarcodeScanner"));
 
+const attrsOf = (item: LibraryItemOut) => item.attrs as Record<string, unknown>;
+
+const charactersOf = (item: LibraryItemOut): string[] => {
+  const names = attrsOf(item).characters;
+  return Array.isArray(names)
+    ? names.filter((c): c is string => typeof c === "string" && c !== "")
+    : [];
+};
+
+const isBlind = (item: LibraryItemOut) => Boolean(attrsOf(item).blind);
+
+const isSet = (item: LibraryItemOut) => {
+  const pieces = attrsOf(item).set_of;
+  return typeof pieces === "number" && pieces > 1;
+};
+
 // What tells one row from another in the answer: a book's series and edition, a figure's or
-// goods item's franchise, edition and release (a re-release has the same JAN).
+// goods item's franchise, characters, maker, edition and release (a re-release has the same JAN).
 const detail = (item: LibraryItemOut) =>
   (isBook(item)
     ? [seriesText(item), display(item, "edition").value]
-    : [item.franchise, item.edition, item.release]
+    : [
+        item.franchise,
+        charactersOf(item).join(", "),
+        attrsOf(item).maker,
+        item.edition,
+        item.release,
+      ]
   )
     .filter(Boolean)
     .join(" · ");
+
+// Why a JAN answer is "maybe": the box holds different things, or both a set and single pieces.
+function janReason(items: LibraryItemOut[]) {
+  const held = items.filter((i) => i.status !== "wishlist");
+  const blind = items.some((i) => Boolean(attrsOf(i).blind));
+  const names = [
+    ...new Set(held.flatMap(charactersOf).map((c) => c.normalize("NFKC"))),
+  ];
+  const lists = new Set(items.map((i) => charactersOf(i).sort().join("\n")));
+  return {
+    sameBox: blind || lists.size > 1,
+    names,
+    setAndSingle: held.some(isSet) && held.some((i) => !isSet(i)),
+  };
+}
 
 export default function CheckOwnedSheet() {
   const [kind, setKind] = useState<NewKind>("book");
@@ -52,6 +89,9 @@ export default function CheckOwnedSheet() {
   const [askedAt, setAskedAt] = useState(0);
   // The user's question is open. An answer also stays while it is asked again by itself.
   const checking = result.isFetching && result.dataUpdatedAt < askedAt;
+  const maybe = result.data?.verdict === "maybe";
+  const reason = janReason(result.data?.items ?? []);
+  const sameBox = maybe && Boolean(params?.jan) && reason.sameBox;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -215,9 +255,36 @@ export default function CheckOwnedSheet() {
           <p role="status" className="text-lg font-semibold">
             {result.data.offline && result.data.verdict === "not_found"
               ? "Not in the copy on this device"
-              : (VERDICT_LABEL[result.data.verdict] ?? result.data.verdict)}
+              : sameBox
+                ? "Same box"
+                : (VERDICT_LABEL[result.data.verdict] ?? result.data.verdict)}
           </p>
           <CopyNote offline={result.data.offline} />
+          {sameBox && (
+            <p className="text-sm">
+              {reason.names.length > 0
+                ? `You have: ${reason.names.join(", ")}.`
+                : "It is a random package, so what you have is not certain."}
+            </p>
+          )}
+          {maybe && reason.setAndSingle && !sameBox && (
+            <p className="text-sm">
+              This JAN is for a set and for single pieces; check which one you
+              have.
+            </p>
+          )}
+          {maybe && !params.jan && result.data.items.some(isBlind) && (
+            <p className="text-sm">
+              One of these is a random package, so the title can't say which one
+              you have.
+            </p>
+          )}
+          {maybe && !params.jan && result.data.items.some(isSet) && (
+            <p className="text-sm">
+              One of these is a set; the title can't say whether you mean the
+              set or a single piece.
+            </p>
+          )}
           {result.data.verdict === "maybe" && (
             <p className="text-sm">
               {kind === "book"
@@ -246,7 +313,10 @@ export default function CheckOwnedSheet() {
                 </span>
                 <span className="flex gap-1">
                   <QuantityChip item={item} />
-                  <StatusChip status={item.status} />
+                  <StatusChip
+                    status={item.status}
+                    prefix={maybe ? "This one:" : undefined}
+                  />
                 </span>
               </li>
             ))}

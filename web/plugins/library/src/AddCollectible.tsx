@@ -3,7 +3,7 @@ import { type CheckOwnedParams, useCheckOwned, useSaveItem } from "./api";
 import { CollectibleFields } from "./CollectibleFields";
 import {
   type Collectible,
-  fieldsFor,
+  fieldGroups,
   newBody,
   type Values,
 } from "./collectible";
@@ -185,7 +185,7 @@ export function AddCollectible({
       </div>
     );
 
-  const specs = fieldsFor(kind, values.status, STATUSES, ["lent_to"]);
+  const groups = fieldGroups(kind, values.status, STATUSES, ["lent_to"]);
   return (
     <form className="space-y-3" onSubmit={submit}>
       <p className="text-xs text-neutral-500">
@@ -215,7 +215,8 @@ export function AddCollectible({
         </p>
       )}
       <CollectibleFields
-        specs={specs}
+        main={groups.main}
+        more={groups.more}
         values={values}
         onChange={(key, value) => setValues({ ...values, [key]: value })}
         prefix="add"

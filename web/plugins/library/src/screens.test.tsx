@@ -625,7 +625,8 @@ it("offline, a JAN in the copy is owned and a blind box is maybe", async () => {
   click("Goods");
   type("JAN or title", JAN2);
   click("Check");
-  expect(await screen.findByText("Maybe: no exact match")).toBeVisible();
+  expect(await screen.findByText("Same box")).toBeVisible();
+  expect(screen.getByText("You have: ぼっち.")).toBeVisible();
   expect(screen.getByText(/another character/)).toBeVisible();
   expect(screen.getByText("缶バッジ")).toBeVisible();
 });
@@ -642,4 +643,143 @@ it("offline, an unknown JAN is not in the copy and a preorder is on order", asyn
   expect(
     await screen.findByText("Not in the copy on this device"),
   ).toBeVisible();
+});
+
+const pair = () => [
+  figure({
+    id: "f0000000-0000-4000-8000-0000000000a1",
+    attrs: withAttrs({ characters: ["フリーレン"], maker: "Good Smile" }),
+  }),
+  figure({
+    id: "f0000000-0000-4000-8000-0000000000a2",
+    status: "wishlist",
+    attrs: withAttrs({ characters: ["フェルン"] }),
+  }),
+];
+
+it("a JAN shared by different characters says Same box, and what you have", async () => {
+  await offlineCopy(pair());
+  renderWithQuery(<CheckOwnedSheet />);
+  click("Figure");
+  type("JAN or title", JAN);
+  click("Check");
+  expect(await screen.findByRole("status")).toHaveTextContent("Same box");
+  // Only the held row says what you have; the wish still shows in the list with its characters.
+  expect(screen.getByText("You have: フリーレン.")).toBeVisible();
+  expect(screen.getByText(/フェルン/)).toBeVisible();
+  expect(screen.getByText(/Good Smile/)).toBeVisible();
+});
+
+it("on a maybe answer each row's status says it is that row's", async () => {
+  await offlineCopy(pair());
+  renderWithQuery(<CheckOwnedSheet />);
+  click("Figure");
+  type("JAN or title", JAN);
+  click("Check");
+  await screen.findByText("Same box");
+  expect(screen.getAllByText("This one:")).toHaveLength(2);
+});
+
+it("an owned answer shows the row's status without a prefix", async () => {
+  await offlineCopy([figure()]);
+  renderWithQuery(<CheckOwnedSheet />);
+  click("Figure");
+  type("JAN or title", JAN);
+  click("Check");
+  await screen.findByText("Already owned");
+  expect(screen.queryByText("This one:")).not.toBeInTheDocument();
+});
+
+it("a title that hits a blind box or a set is maybe and says why", async () => {
+  await offlineCopy([
+    figure({
+      title: "ぼっち トレーディング",
+      jan: null,
+      attrs: withAttrs({ blind: true }),
+    }),
+    figure({
+      id: "f0000000-0000-4000-8000-0000000000b1",
+      title: "結束バンド セット",
+      jan: null,
+      attrs: withAttrs({ set_of: 4 }),
+    }),
+  ]);
+  renderWithQuery(<CheckOwnedSheet />);
+  click("Figure");
+  type("JAN or title", "ぼっち トレーディング");
+  click("Check");
+  expect(await screen.findByText(/random package/)).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("Maybe");
+  type("JAN or title", "結束バンド セット");
+  click("Check");
+  expect(await screen.findByText(/One of these is a set/)).toBeVisible();
+});
+
+it("figure and goods forms ask the common fields first and keep the rest under More details", async () => {
+  fakeLibrary();
+  renderWithQuery(<AddItemSheet />);
+  click("Figure");
+  click("No JAN");
+  await screen.findByLabelText("Title");
+  const labels = [...document.querySelectorAll("label")]
+    .filter((l) => !l.closest("details"))
+    .map((l) => l.querySelector("span")?.textContent);
+  expect(labels).toEqual([
+    "Title",
+    "Franchise",
+    "Characters",
+    "Status",
+    "Quantity",
+    "Price paid (yen)",
+    "Shop",
+    "JAN",
+  ]);
+  const more = document.querySelector("details") as HTMLDetailsElement;
+  expect(more.open).toBe(false);
+  expect(more.textContent).toContain("Scale");
+  expect(more.textContent).toContain("Sculptor");
+  expect(more.textContent).not.toContain("Shop");
+  // on order, the preorder fields are out in the open
+  type("Status", "preordered");
+  expect(screen.getByLabelText("Payment due").closest("details")).toBeNull();
+});
+
+it("editing a row with a rarely used field opens More details; a plain row leaves it shut", async () => {
+  fakeLibrary([
+    figure({ attrs: withAttrs({ scale: "1/7" }) }),
+    goods({ attrs: withAttrs({}) }),
+  ]);
+  renderWithQuery(<MobilePage />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /フリーレン 1\/7/ }),
+  );
+  await screen.findByLabelText("Scale");
+  expect((document.querySelector("details") as HTMLDetailsElement).open).toBe(
+    true,
+  );
+  click("Back");
+  fireEvent.click(await screen.findByRole("button", { name: /缶バッジ/ }));
+  await screen.findByLabelText("Franchise");
+  expect((document.querySelector("details") as HTMLDetailsElement).open).toBe(
+    false,
+  );
+});
+
+it("the list tells split copies of one title apart by characters and edition", async () => {
+  fakeLibrary([
+    figure({
+      title: "ぼっち ガチャ",
+      attrs: withAttrs({ characters: ["ぼっち"] }),
+      edition: "初回",
+    }),
+    figure({
+      id: "f0000000-0000-4000-8000-0000000000c1",
+      title: "ぼっち ガチャ",
+      attrs: withAttrs({ characters: ["虹夏"] }),
+    }),
+  ]);
+  renderWithQuery(<Page />);
+  fireEvent.click(kindButton("Figures"));
+  expect(await screen.findByText(/ぼっち · 初回/)).toBeVisible();
+  expect(screen.getByText(/虹夏/)).toBeVisible();
 });

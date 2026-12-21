@@ -6,7 +6,7 @@ import { CollectibleFields } from "./CollectibleFields";
 import {
   type Collectible,
   changesOf,
-  fieldsFor,
+  fieldGroups,
   type Values,
   valuesOf,
 } from "./collectible";
@@ -46,7 +46,7 @@ export function CollectibleDetail({
   const dirty = Object.keys(pickChanged(edits, stored)).length > 0;
   const deleted = item.deleted_at !== null && !save.isPending;
   const busy = save.isPending || split.isPending;
-  const specs = fieldsFor(kind, values.status, STATUSES);
+  const groups = fieldGroups(kind, values.status, STATUSES);
 
   function edit(key: string, value: string) {
     const next = { ...edits, [key]: value };
@@ -112,7 +112,9 @@ export function CollectibleDetail({
         </button>
       </div>
       <CollectibleFields
-        specs={specs}
+        key={item.id}
+        main={groups.main}
+        more={groups.more}
         values={values}
         onChange={edit}
         prefix="item"

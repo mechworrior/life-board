@@ -48,9 +48,17 @@ export function CopyNote({ offline }: { offline?: { copiedAt?: string } }) {
   );
 }
 
-export function StatusChip({ status }: { status: string }) {
+// `prefix` marks a status that is only this row's, not the answer ("This one: Owned").
+export function StatusChip({
+  status,
+  prefix,
+}: {
+  status: string;
+  prefix?: string;
+}) {
   return (
     <span className="inline-flex rounded-full border px-2 py-0.5 text-xs">
+      {prefix && <span className="mr-1 text-neutral-500">{prefix}</span>}
       {STATUS_LABEL[status] ?? status}
     </span>
   );
@@ -113,12 +121,16 @@ export function QuantityChip({ item }: { item: LibraryItemOut }) {
   );
 }
 
-// The second line of a row: a book's series, a figure's or goods item's franchise and line.
+// The second line of a row: a book's series, a figure's or goods item's franchise, line,
+// characters and edition (split copies of one title differ in those).
 export function subline(item: LibraryItemOut): string {
   if (item.kind !== "figure" && item.kind !== "goods") return seriesText(item);
   const a = item.attrs as Record<string, unknown>;
   const line = item.kind === "goods" ? a.type : a.line;
-  return [item.franchise, typeof line === "string" && line, item.edition]
+  const names = Array.isArray(a.characters)
+    ? a.characters.filter((c) => typeof c === "string" && c).join(", ")
+    : "";
+  return [item.franchise, typeof line === "string" && line, names, item.edition]
     .filter(Boolean)
     .join(" · ");
 }
