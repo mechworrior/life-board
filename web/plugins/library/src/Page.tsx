@@ -3,15 +3,24 @@ import { LayoutGrid, Table2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useCollections, useItems } from "./api";
 import { type DetailHandle, ItemDetail } from "./ItemDetail";
+import {
+  type GroupBy,
+  isGrouped,
+  type KindChoice,
+  KindFilter,
+  listed,
+} from "./KindFilter";
 import { display, STATUS_LABEL, STATUSES } from "./lib";
 import {
   CopyNote,
   Cover,
   inputCls,
   itemTitle,
+  makers,
+  QuantityChip,
   StatusChip,
   secondaryBtn,
-  seriesText,
+  subline,
   UnsentChip,
   useDebounced,
 } from "./ui";
@@ -40,6 +49,8 @@ export default function Page() {
   const [status, setStatus] = useState("");
   const [collection, setCollection] = useState("");
   const [series, setSeries] = useState("");
+  const [kind, setKind] = useState<KindChoice>("");
+  const [group, setGroup] = useState<GroupBy>("franchise");
   const [view, setView] = useState<View>(readView);
   const [selected, setSelected] = useState<LibraryItemOut | null>(null);
   const detail = useRef<DetailHandle>(null);
@@ -50,6 +61,7 @@ export default function Page() {
     status,
     collection_id: collection,
     series: debouncedSeries,
+    kind,
   });
   const collections = useCollections();
 
@@ -67,6 +79,12 @@ export default function Page() {
   return (
     <section className="space-y-4">
       <h2 className="text-xl font-semibold">Library</h2>
+      <KindFilter
+        kind={kind}
+        onKind={setKind}
+        group={group}
+        onGroup={setGroup}
+      />
       <div className="flex flex-wrap items-end gap-3">
         <input
           type="search"
@@ -135,58 +153,64 @@ export default function Page() {
       {items.isPending && <p>Loading...</p>}
       {items.isError && <p role="alert">Could not load the library.</p>}
       {items.data && items.data.items.length === 0 && <p>No items found.</p>}
-      {items.data && items.data.items.length > 0 && view === "table" && (
-        <table className="w-full text-left text-sm">
-          <thead className="text-xs text-neutral-500">
-            <tr>
-              <th className="py-1">Title</th>
-              <th>Series</th>
-              <th>Creators</th>
-              <th>Status</th>
-              <th>Location</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.data.items.map((item) => (
-              <tr
-                key={item.id}
-                className="cursor-pointer border-t hover:bg-neutral-50"
-                onClick={() => open(item)}
-              >
-                <td className="py-2">
-                  <div>{itemTitle(item)}</div>
-                  <div className="text-xs text-neutral-500">
-                    {display(item, "subtitle").value}
-                  </div>
-                </td>
-                <td>{seriesText(item)}</td>
-                <td>{display(item, "creators").value}</td>
-                <td>
-                  <StatusChip status={item.status} /> <UnsentChip item={item} />
-                </td>
-                <td>{item.location}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {items.data && items.data.items.length > 0 && view === "grid" && (
-        <ul className="grid grid-cols-3 gap-3 md:grid-cols-5 xl:grid-cols-7">
-          {items.data.items.map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                className="block w-full text-left"
-                aria-label={itemTitle(item)}
-                onClick={() => open(item)}
-              >
-                <Cover item={item} />
-                <UnsentChip item={item} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {items.data &&
+        listed(items.data.items, kind, group).map(({ name, items: rows }) => (
+          <div key={name ?? ""} className="space-y-2">
+            {name !== null && <h3 className="font-semibold">{name}</h3>}
+            {view === "table" ? (
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs text-neutral-500">
+                  <tr>
+                    <th className="py-1">Title</th>
+                    <th>{isGrouped(kind) ? "Franchise" : "Series"}</th>
+                    <th>{isGrouped(kind) ? "Maker" : "Creators"}</th>
+                    <th>Status</th>
+                    <th>Location</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((item) => (
+                    <tr
+                      key={item.id}
+                      className="cursor-pointer border-t hover:bg-neutral-50"
+                      onClick={() => open(item)}
+                    >
+                      <td className="py-2">
+                        <div>{itemTitle(item)}</div>
+                        <div className="text-xs text-neutral-500">
+                          {display(item, "subtitle").value}
+                        </div>
+                      </td>
+                      <td>{subline(item)}</td>
+                      <td>{makers(item)}</td>
+                      <td>
+                        <StatusChip status={item.status} />{" "}
+                        <QuantityChip item={item} /> <UnsentChip item={item} />
+                      </td>
+                      <td>{item.location}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <ul className="grid grid-cols-3 gap-3 md:grid-cols-5 xl:grid-cols-7">
+                {rows.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="block w-full text-left"
+                      aria-label={itemTitle(item)}
+                      onClick={() => open(item)}
+                    >
+                      <Cover item={item} />
+                      <UnsentChip item={item} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
 
       {selected && (
         <div

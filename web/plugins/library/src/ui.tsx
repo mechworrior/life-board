@@ -96,3 +96,37 @@ export function useDebounced<T>(value: T, ms = 250): T {
   }, [value, ms]);
   return debounced;
 }
+
+export interface DetailHandle {
+  // False while a save is running, or when the user keeps the unsaved edits.
+  canLeave: () => boolean;
+}
+
+// "x2" next to the status when a row holds several identical copies.
+export function QuantityChip({ item }: { item: LibraryItemOut }) {
+  const quantity = item.quantity ?? 1; // a row copied before the column existed
+  if (quantity < 2) return null;
+  return (
+    <span className="inline-flex rounded-full border px-2 py-0.5 text-xs">
+      ×{quantity}
+    </span>
+  );
+}
+
+// The second line of a row: a book's series, a figure's or goods item's franchise and line.
+export function subline(item: LibraryItemOut): string {
+  if (item.kind !== "figure" && item.kind !== "goods") return seriesText(item);
+  const a = item.attrs as Record<string, unknown>;
+  const line = item.kind === "goods" ? a.type : a.line;
+  return [item.franchise, typeof line === "string" && line, item.edition]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// The third column: a book's creators, a figure's or goods item's maker.
+export function makers(item: LibraryItemOut): string {
+  if (item.kind !== "figure" && item.kind !== "goods")
+    return display(item, "creators").value;
+  const maker = (item.attrs as Record<string, unknown>).maker;
+  return typeof maker === "string" ? maker : "";
+}

@@ -21,6 +21,10 @@ export const STATUS_LABEL: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
+// Figures and goods never take part in a book question; an older kind is still a book.
+export const isBook = (item: { kind: string }) =>
+  item.kind !== "figure" && item.kind !== "goods";
+
 export type NewKind = "book" | "figure" | "goods";
 export const KINDS: NewKind[] = ["book", "figure", "goods"];
 export const KIND_LABEL: Record<string, string> = {
@@ -188,6 +192,22 @@ export function timeAgo(iso: string): string {
         ? [Math.floor(minutes / 60), "hour"]
         : [Math.floor(minutes / (24 * 60)), "day"];
   return n < 1 ? "just now" : `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+}
+
+/** Splitting one copy off a row of several (docs/plugins/ani-colle.md, section 2): the row that
+ * stays, and the new row of one copy. The price is divided in whole yen; the copy gets the
+ * share, the row that stays the remainder, so the total stays exact. */
+export function splitOff(item: LibraryItemOut, now: string) {
+  const quantity = item.quantity ?? 1; // a row copied before the column existed
+  const share =
+    item.price_paid === null ? null : Math.floor(item.price_paid / quantity);
+  return {
+    rest: {
+      quantity: quantity - 1,
+      price_paid: share === null ? null : (item.price_paid ?? 0) - share,
+    },
+    copy: { ...toInput(item), quantity: 1, price_paid: share, created_at: now },
+  };
 }
 
 export const orNull = (s: string): string | null =>

@@ -1,11 +1,19 @@
-import { NoCopyError } from "@lifeboard/api-client";
+import { type LibraryItemOut, NoCopyError } from "@lifeboard/api-client";
 import { lazy, Suspense, useState } from "react";
 import { type CheckOwnedParams, isInvalidInput, useCheckOwned } from "./api";
 import {
   BAD_CHECK_DIGIT,
+  BAD_JAN_CHECK_DIGIT,
   display,
+  isBook,
+  KIND_LABEL,
+  KINDS,
   looksLikeIsbn,
+  looksLikeJan,
+  type NewKind,
   normalizeIsbn,
+  normalizeJan,
+  type ScannedCode,
   VERDICT_LABEL,
 } from "./lib";
 import {
@@ -13,6 +21,7 @@ import {
   inputCls,
   itemTitle,
   primaryBtn,
+  QuantityChip,
   StatusChip,
   secondaryBtn,
   seriesText,
@@ -20,7 +29,21 @@ import {
 
 const BarcodeScanner = lazy(() => import("./BarcodeScanner"));
 
+// What tells one row from another in the answer: a book's series and edition, a figure's or
+// goods item's franchise, edition and release (a re-release has the same JAN).
+const detail = (item: LibraryItemOut) =>
+  (isBook(item)
+    ? [seriesText(item), display(item, "edition").value]
+    : [item.franchise, item.edition, item.release]
+  )
+    .filter(Boolean)
+    .join(" · ");
+
 export default function CheckOwnedSheet() {
+  const [kind, setKind] = useState<NewKind>("book");
+  const [maker, setMaker] = useState("");
+  const [characters, setCharacters] = useState("");
+  const [note, setNote] = useState("");
   const [text, setText] = useState("");
   const [params, setParams] = useState<CheckOwnedParams | null>(null);
   const [badIsbn, setBadIsbn] = useState(false);
@@ -35,25 +58,60 @@ export default function CheckOwnedSheet() {
     check(text);
   }
 
-  function scanned(isbn: string) {
-    setText(isbn);
-    check(isbn);
+  // An ISBN is a book, a 45/49 code is a JAN of a figure or goods item, any other asks.
+  function scanned(code: string, hit?: ScannedCode) {
+    setText(code);
+    setNote("");
+    if (!hit || hit.kind === "isbn") {
+      setKind("book");
+      check(code, "book");
+    } else if (hit.kind === "jan") {
+      const next = kind === "book" ? "figure" : kind;
+      setKind(next);
+      check(code, next);
+    } else {
+      setNote(
+        `Barcode ${code}: is it a book, a figure or goods? Choose, then check.`,
+      );
+    }
   }
 
-  function check(raw: string) {
+  function check(raw: string, as: NewKind = kind) {
     const value = raw.trim();
     if (!value) return;
-    const isbn = normalizeIsbn(value);
-    setBadIsbn(!isbn && looksLikeIsbn(value));
-    if (!isbn && looksLikeIsbn(value)) {
-      setParams(null);
-      return;
+    setBadIsbn(false);
+    let next: CheckOwnedParams;
+    if (as === "book") {
+      const isbn = normalizeIsbn(value);
+      if (!isbn && looksLikeIsbn(value)) {
+        setBadIsbn(true);
+        setParams(null);
+        return;
+      }
+      next = isbn ? { isbn } : { title: value };
+    } else {
+      const jan = normalizeJan(value);
+      if (!jan && looksLikeJan(value)) {
+        setBadIsbn(true);
+        setParams(null);
+        return;
+      }
+      const names = characters
+        .split(/[\n,、]/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+      next = jan
+        ? { jan, kind: as }
+        : {
+            title: value,
+            kind: as,
+            ...(maker.trim() ? { maker: maker.trim() } : {}),
+            ...(names.length ? { characters: names } : {}),
+          };
     }
     setAskedAt(Date.now());
-    const next = isbn ? { isbn } : { title: value };
     // The same question has the same query key, so ask again by hand.
-    if (params?.isbn === next.isbn && params?.title === next.title)
-      void result.refetch();
+    if (JSON.stringify(params) === JSON.stringify(next)) void result.refetch();
     else setParams(next);
   }
 
@@ -61,6 +119,7 @@ export default function CheckOwnedSheet() {
     return (
       <Suspense fallback={<p>Loading scanner...</p>}>
         <BarcodeScanner
+          any
           onDetected={scanned}
           onClose={() => setScanning(false)}
         />
@@ -71,14 +130,51 @@ export default function CheckOwnedSheet() {
   return (
     <div className="space-y-3">
       <form className="space-y-3" onSubmit={submit}>
+        <fieldset aria-label="Kind" className="flex gap-1">
+          {KINDS.map((k) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={kind === k}
+              className={`${secondaryBtn} ${kind === k ? "bg-neutral-100 font-semibold" : ""}`}
+              onClick={() => {
+                setKind(k);
+                setNote("");
+              }}
+            >
+              {KIND_LABEL[k]}
+            </button>
+          ))}
+        </fieldset>
         <label className="block space-y-1 text-sm">
-          <span>ISBN or title</span>
+          <span>{kind === "book" ? "ISBN or title" : "JAN or title"}</span>
           <input
             className={inputCls}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
         </label>
+        {kind !== "book" && (
+          <>
+            <label className="block space-y-1 text-sm">
+              <span>Maker (for a title)</span>
+              <input
+                className={inputCls}
+                value={maker}
+                onChange={(e) => setMaker(e.target.value)}
+              />
+            </label>
+            <label className="block space-y-1 text-sm">
+              <span>Characters (for a title, one per line)</span>
+              <textarea
+                className={inputCls}
+                rows={2}
+                value={characters}
+                onChange={(e) => setCharacters(e.target.value)}
+              />
+            </label>
+          </>
+        )}
         <div className="flex gap-2">
           <button type="submit" className={primaryBtn}>
             Check
@@ -92,14 +188,21 @@ export default function CheckOwnedSheet() {
           </button>
         </div>
       </form>
+      {note && <p role="status">{note}</p>}
       {params && checking && <p>Checking...</p>}
-      {badIsbn && <p role="alert">{BAD_CHECK_DIGIT}</p>}
+      {badIsbn && (
+        <p role="alert">
+          {kind === "book" ? BAD_CHECK_DIGIT : BAD_JAN_CHECK_DIGIT}
+        </p>
+      )}
       {params && result.isError && (
         <p role="alert">
           {isInvalidInput(result.error)
             ? params.isbn
               ? BAD_CHECK_DIGIT
-              : "Enter a title or ISBN to check."
+              : params.jan
+                ? BAD_JAN_CHECK_DIGIT
+                : "Enter a title, ISBN or JAN to check."
             : `Could not check your library.${
                 result.error instanceof NoCopyError
                   ? " You are offline, and this device has no complete copy of it yet."
@@ -117,8 +220,9 @@ export default function CheckOwnedSheet() {
           <CopyNote offline={result.data.offline} />
           {result.data.verdict === "maybe" && (
             <p className="text-sm">
-              Check whether yours is among these. For a series, add the volume
-              to the title.
+              {kind === "book"
+                ? "Check whether yours is among these. For a series, add the volume to the title."
+                : "Check whether yours is among these: a box can hold another character, a set or another edition."}
             </p>
           )}
           {result.data.lookup_unavailable &&
@@ -137,12 +241,13 @@ export default function CheckOwnedSheet() {
                 <span>
                   <span className="block">{itemTitle(item)}</span>
                   <span className="block text-xs text-neutral-500">
-                    {[seriesText(item), display(item, "edition").value]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {detail(item)}
                   </span>
                 </span>
-                <StatusChip status={item.status} />
+                <span className="flex gap-1">
+                  <QuantityChip item={item} />
+                  <StatusChip status={item.status} />
+                </span>
               </li>
             ))}
           </ul>

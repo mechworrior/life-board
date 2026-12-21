@@ -15,6 +15,7 @@ import {
   orOffline,
   readRow,
   refreshCopy,
+  saveRow,
   sendOrQueue,
   unwrap,
   waitForServer,
@@ -27,6 +28,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api, ITEMS } from "./items";
+import { type NewKind, splitOff } from "./lib";
 import {
   checkOwnedOffline,
   type ItemFilters,
@@ -37,9 +39,14 @@ import {
   queueKey,
 } from "./offline";
 
+// The question of the "Do I own this?" sheet; the names are the route's.
 export interface CheckOwnedParams {
   isbn?: string;
   title?: string;
+  jan?: string;
+  kind?: "book" | "figure" | "goods";
+  maker?: string;
+  characters?: string[];
 }
 
 // A 422 from /lookup or /check-owned means the ISBN (or the input) was rejected.
@@ -54,6 +61,7 @@ export function useItems(filters: ItemFilters) {
     status: clean(filters.status) as LibraryItemIn["status"] | undefined,
     collection_id: clean(filters.collection_id),
     series: clean(filters.series),
+    kind: clean(filters.kind) as NewKind | undefined,
   };
   return useQuery({
     queryKey: ["library", "items", query],
@@ -124,6 +132,34 @@ export function useEditItem(id: string) {
     networkMode: "always",
     mutationFn: (changes: (fresh: LibraryItemOut) => Partial<LibraryItemIn>) =>
       editRow(ITEMS, id, changes),
+    onSuccess: ({ row, outcome }) => {
+      qc.setQueryData(["library", "item", id], row);
+      refetchItems(qc);
+      if (outcome !== "queued") refreshCopy(pullItems);
+    },
+  });
+}
+
+// Splits one copy off a row of several: the row keeps the rest, and a new row holds the copy,
+// with every other field the same. Like any edit of a row the server has, it needs a connection.
+export function useSplitItem(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async () => {
+      const now = new Date().toISOString();
+      let copy: ReturnType<typeof splitOff>["copy"] | undefined;
+      const edited = await editRow(ITEMS, id, (fresh) => {
+        if ((fresh.quantity ?? 1) < 2) throw new Error("Nothing to split off");
+        const split = splitOff(fresh, now);
+        copy = split.copy;
+        return split.rest;
+      });
+      // Only now that the row has lost the copy does the copy get its own row.
+      if (copy && (edited.outcome === "saved" || edited.outcome === "queued"))
+        await saveRow(ITEMS, crypto.randomUUID(), copy);
+      return edited;
+    },
     onSuccess: ({ row, outcome }) => {
       qc.setQueryData(["library", "item", id], row);
       refetchItems(qc);

@@ -62,7 +62,7 @@ test("a book added on the phone shows on the desktop, can be found, edited and d
 
   // add on the phone
   await phone.page.goto("/");
-  await phone.page.getByRole("button", { name: /Add book/ }).tap();
+  await phone.page.getByRole("button", { name: /^Add$/ }).tap();
   const sheet = phone.page.getByRole("dialog");
   await sheet.getByRole("button", { name: "No ISBN" }).tap();
   await sheet.getByLabel("Title", { exact: true }).fill(title);

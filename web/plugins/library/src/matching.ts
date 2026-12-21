@@ -6,7 +6,7 @@
 // Left out: an ISBN's own title, series and volume come from the server's NDL lookup, so an
 // ISBN finds only copies with that ISBN, never "a different edition". Digits are 0-9 only.
 import type { LibraryItemOut } from "@lifeboard/api-client";
-import { display, metaText, normalizeIsbn, normalizeJan } from "./lib";
+import { display, isBook, metaText, normalizeIsbn, normalizeJan } from "./lib";
 
 // ---- normalize.py ----
 
@@ -296,8 +296,6 @@ const HELD: string[] = [
   "wishlist",
 ] satisfies Held[];
 
-// Figures and goods never take part in a book question; an older kind is still a book.
-const isBook = (i: LibraryItemOut) => i.kind !== "figure" && i.kind !== "goods";
 const isCollectible = (i: LibraryItemOut) => !isBook(i);
 
 export interface OfflineMatch {
