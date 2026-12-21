@@ -1,4 +1,4 @@
-"""Dummy plugin that proves the registry works."""
+"""The scaffold template: `make new-plugin` copies this folder. It is not in the registry."""
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -21,7 +21,7 @@ async def hello() -> DummyHello:
 class DummyPlugin:
     id = "dummy"
     name = "Dummy"
-    description = "Example plugin that proves the registry works."
+    description = "Example plugin from the scaffold template; replace this description."
     router = router
     tables: list[type[SQLModel]] = []
     tools: list[McpTool] = []

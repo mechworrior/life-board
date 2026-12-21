@@ -70,7 +70,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Deviations:** Biome instead of ESLint; TS 6.0.3; settings as a plain dataclass.
 
 ### M1 — Shell + plugin registry ✅ (done 5 Nov 2026, PR #1)
-- **Delivered:** server and web plugin registries, `/api/plugins` and `/api/summaries` (one failing plugin can't break the others), a dummy plugin on both sides, phone and desktop home screens.
+- **Delivered:** server and web plugin registries, `/api/plugins` and `/api/summaries` (one failing plugin can't break the others), a dummy plugin on both sides (since unregistered: its folders are now only the `make new-plugin` template), phone and desktop home screens.
 - **Goal:** settle navigation and the plugin mechanics, with fake data.
 - **In:**
   - Server registry: mount `/api/<id>`, enforce the table prefix, require unique ids, serve `/api/plugins`.

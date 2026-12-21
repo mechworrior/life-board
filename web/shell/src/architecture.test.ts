@@ -33,6 +33,9 @@ const serverIds = dirs(path.join(api, "plugins")).filter((p) =>
   fs.existsSync(path.join(api, "plugins", p, "__init__.py")),
 );
 
+// The folder `make new-plugin` copies. It is checked like a plugin but is not registered.
+const TEMPLATE = "dummy";
+
 // True when a plugin file's import specifier reaches outside its own package.
 const escapesPlugin = (
   s: string,
@@ -124,12 +127,17 @@ describe("plugin id, folder and package name agree", () => {
     it(`${id}: package name and registered id`, () => {
       const pkg = json(path.join(web, "plugins", id, "package.json"));
       expect(pkg.name).toBe(`@lifeboard/plugin-${id}`);
+      if (id === TEMPLATE) return;
       expect(
         registered,
         `plugin ${id} must export id "${id}" and be in registry.ts`,
       ).toContain(id);
     });
   }
+  it("the scaffold template is a plugin folder that is not registered", () => {
+    expect(pluginIds).toContain(TEMPLATE);
+    expect(registered).not.toContain(TEMPLATE);
+  });
   it("every registered id has a plugin folder", () => {
     expect(registered.filter((id) => !pluginIds.includes(id))).toEqual([]);
   });
@@ -144,8 +152,15 @@ describe("both registries are complete and agree", () => {
     expect([...pluginIds].sort()).toEqual([...serverIds].sort());
   });
   for (const id of pluginIds) {
+    const pattern = new RegExp(String.raw`\b${id}\.plugin\b`);
+    if (id === TEMPLATE) {
+      it(`${id}: the template is not in the server registry`, () => {
+        expect(serverRegistry).not.toMatch(pattern);
+      });
+      continue;
+    }
     it(`${id}: in the server registry`, () => {
-      expect(serverRegistry).toMatch(new RegExp(String.raw`\b${id}\.plugin\b`));
+      expect(serverRegistry).toMatch(pattern);
     });
   }
 });
