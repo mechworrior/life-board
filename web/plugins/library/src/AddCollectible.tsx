@@ -1,5 +1,10 @@
 import { lazy, Suspense, useState } from "react";
-import { type CheckOwnedParams, useCheckOwned, useSaveItem } from "./api";
+import {
+  type CheckOwnedParams,
+  dateProblem,
+  useCheckOwned,
+  useSaveItem,
+} from "./api";
 import { CollectibleFields } from "./CollectibleFields";
 import {
   type Collectible,
@@ -229,6 +234,7 @@ export function AddCollectible({
       {save.isError && (
         <p role="alert" className="text-sm text-red-700">
           Could not save. Try again.
+          {dateProblem(save.error) && ` ${dateProblem(save.error)}`}
         </p>
       )}
       <div className="flex gap-2">

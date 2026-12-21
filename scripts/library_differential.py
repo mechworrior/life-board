@@ -5,7 +5,7 @@ server's answer from matching.py, then has matching.ts answer the same file. Pri
 questions agreed. Run from the repo root:
 
     cd api && python -m uv run python ../scripts/library_differential.py [cases] [seed]
-    (default 1500 libraries, seed 1)
+    (default 1500 libraries, seed 1; the same number again of dense ones, see make_dense_item)
 
 `make test` skips the TypeScript side; this script sets DIFF_CASES for it.
 """
@@ -114,6 +114,55 @@ def make_ask(rng: random.Random) -> dict:
     return ask
 
 
+# The dense libraries draw from a handful of names, so that blind boxes, sets, shared JANs and
+# questions that name both a JAN and a title meet often (issue 27; the random ones rarely do).
+DENSE_JANS = ["4900000000023", "4900000000030", "4900000000047"]
+DENSE_TITLES = ["Frieren Figure", "Fern Figure"]
+DENSE_NAMES = ["Frieren", "Fern"]
+DENSE_STATUSES = ["owned"] * 3 + ["lent", "wishlist", "preordered", "gone", "cancelled"]
+
+
+def make_dense_item(rng: random.Random, n: int) -> dict:
+    item: dict = {
+        "id": f"d{n}",
+        "kind": rng.choice(["figure", "goods"]),
+        "status": rng.choice(DENSE_STATUSES),
+        "title": rng.choice(DENSE_TITLES),
+        "jan": rng.choice([None, *DENSE_JANS]),
+    }
+    if rng.random() < 0.15:
+        item["deleted"] = True
+    if rng.random() < 0.2:
+        item["edition"] = "再販"
+    attrs: dict = {}
+    if rng.random() < 0.3:
+        attrs["blind"] = True
+    if rng.random() < 0.3:
+        attrs["set_of"] = rng.choice([1, 6])
+    if rng.random() < 0.6:
+        attrs["characters"] = rng.sample(DENSE_NAMES, rng.randint(0, 2))
+    if rng.random() < 0.3:
+        attrs["maker"] = rng.choice(["Good Smile", "Kotobukiya"])
+    item["attrs"] = attrs
+    return item
+
+
+def make_dense_ask(rng: random.Random) -> dict:
+    ask: dict = {}
+    if rng.random() < 0.85:
+        ask["kind"] = rng.choice(["figure", "goods"])
+        ask["title"] = rng.choice(DENSE_TITLES)
+    if rng.random() < 0.75:
+        ask["jan"] = rng.choice([*DENSE_JANS, "4900000000054", "4900000000024"])
+    if rng.random() < 0.3:
+        ask["characters"] = rng.sample(DENSE_NAMES, rng.randint(1, 2))
+    if rng.random() < 0.15:
+        ask["edition"] = "再販"
+    if rng.random() < 0.15:
+        ask["maker"] = rng.choice(["Good Smile", "Kotobukiya"])
+    return ask or {"jan": DENSE_JANS[0]}
+
+
 def python_items(raw: list[dict]) -> list[LibraryItem]:
     out = []
     for r in raw:
@@ -138,12 +187,12 @@ def main() -> int:
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     cases = []
     asked = 0
-    for _ in range(count):
-        raw = [make_item(rng, n) for n in range(rng.randint(0, 7))]
+    for dense in [False] * count + [True] * count:
+        raw = [(make_dense_item if dense else make_item)(rng, n) for n in range(rng.randint(0, 7))]
         items = python_items(raw)
         asks = []
         for _ in range(8):
-            ask = make_ask(rng)
+            ask = (make_dense_ask if dense else make_ask)(rng)
             result = check_owned(items, **ask)
             asks.append({**ask, "verdict": result.verdict, "matches": result.matches})
         asked += len(asks)
@@ -155,7 +204,10 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "cases.json"
         path.write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
-        print(f"{asked} questions over {count} random libraries; python verdicts {verdicts}")
+        print(
+            f"{asked} questions over {count} random and {count} dense libraries; "
+            f"python verdicts {verdicts}"
+        )
         env = {**os.environ, "DIFF_CASES": str(path)}
         done = subprocess.run(
             ["pnpm", "exec", "vitest", "run", "src/matching.differential.test.ts"],

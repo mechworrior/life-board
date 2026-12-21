@@ -1,12 +1,17 @@
 import type { LibraryItemOut } from "@lifeboard/api-client";
 import { isUnreachable } from "@lifeboard/api-client";
 import { type Ref, useImperativeHandle, useState } from "react";
-import { useEditItem, useItem, useSplitItem } from "./api";
+import { dateProblem, useEditItem, useItem, useSplitItem } from "./api";
 import { CollectibleFields } from "./CollectibleFields";
 import {
   type Collectible,
   changesOf,
   fieldGroups,
+  localToday,
+  type OneTap,
+  oneTapChanges,
+  oneTapsFor,
+  SNOOZE_DAYS,
   type Values,
   valuesOf,
 } from "./collectible";
@@ -82,6 +87,19 @@ export function CollectibleDetail({
     });
   }
 
+  // "Arrived", "Still waiting" and "Paid": one edit of the row as it is now, like a save.
+  function tap(which: OneTap) {
+    setResult(null);
+    const today = localToday();
+    save.mutate((fresh) => oneTapChanges(which, fresh, today), {
+      onSuccess: ({ row, outcome }) => {
+        if (outcome === "deleted") return;
+        setEdits((now) => pickChanged(now, valuesOf(row)));
+        setResult(outcome);
+      },
+    });
+  }
+
   function splitOne() {
     setResult(null);
     split.mutate(undefined, { onSuccess: () => setResult("split") });
@@ -93,6 +111,7 @@ export function CollectibleDetail({
   useImperativeHandle(ref, () => ({ canLeave }));
 
   const quantity = item.quantity ?? 1;
+  const taps = oneTapsFor(item);
   return (
     <form className="space-y-3" onSubmit={submit}>
       <div className="flex items-start justify-between gap-2">
@@ -119,6 +138,47 @@ export function CollectibleDetail({
         onChange={edit}
         prefix="item"
       />
+      {taps.length > 0 && (
+        <div className="space-y-1 rounded-md border p-2 text-sm">
+          <div className="flex flex-wrap gap-2">
+            {taps.includes("arrived") && (
+              <button
+                type="button"
+                className={primaryBtn}
+                disabled={busy || dirty || deleted}
+                onClick={() => tap("arrived")}
+              >
+                Arrived
+              </button>
+            )}
+            {taps.includes("waiting") && (
+              <button
+                type="button"
+                className={secondaryBtn}
+                disabled={busy || dirty || deleted}
+                onClick={() => tap("waiting")}
+              >
+                Still waiting
+              </button>
+            )}
+            {taps.includes("paid") && (
+              <button
+                type="button"
+                className={secondaryBtn}
+                disabled={busy || dirty || deleted}
+                onClick={() => tap("paid")}
+              >
+                Paid
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-neutral-500">
+            {dirty
+              ? "Save your changes first. "
+              : `Arrived marks it owned today. Still waiting asks again in ${SNOOZE_DAYS} days.`}
+          </p>
+        </div>
+      )}
       {quantity > 1 && (
         <div className="space-y-1 rounded-md border p-2 text-sm">
           <p>
@@ -141,6 +201,8 @@ export function CollectibleDetail({
       {(save.isError || split.isError) && (
         <p role="alert" className="text-sm text-red-700">
           Could not save. Try again.
+          {dateProblem(save.error ?? split.error) &&
+            ` ${dateProblem(save.error ?? split.error)}`}
           {isUnreachable(save.error ?? split.error) &&
             " A change to an item that is already on the server needs a connection."}
         </p>

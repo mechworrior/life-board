@@ -2,7 +2,7 @@
 
 import sqlite3
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -310,6 +310,45 @@ def test_bad_values_are_422_online_and_refused_when_queued(client, field, value)
     assert _items(client) == []
 
 
+DATE_ATTRS = ("ordered_at", "deposit_paid_at", "payment_due", "paid_at", "remind_after")
+
+
+@pytest.mark.parametrize("year", ["0001-01-02", "1899-12-31", "3000-01-01", "9999-12-31"])
+@pytest.mark.parametrize(
+    "where, make",
+    [
+        *[(f"attrs.{n}", lambda v, n=n: {"attrs": {n: v}}) for n in DATE_ATTRS],
+        ("release_first", lambda v: {"attrs": {"release_first": v}}),
+        ("release", lambda v: {"release": v}),
+        ("release-month", lambda v: {"release": v[:7]}),
+        ("acquired_at", lambda v: {"acquired_at": v}),
+    ],
+)
+def test_implausible_years_are_422_online_and_refused_when_queued(
+    client, where, make, year
+) -> None:
+    body = FIGURE | make(year)
+    assert client.put(_url(str(uuid.uuid4())), json=body).status_code == 422, (where, year)
+    assert _sync(client, str(uuid.uuid4()), body)[0] == "refused"
+    assert _items(client) == []
+
+
+@pytest.mark.parametrize("year", ["1900-01-01", "2999-12-31"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        *[(lambda v, n=n: {"attrs": {n: v}}) for n in DATE_ATTRS],
+        lambda v: {"attrs": {"release_first": v}},
+        lambda v: {"release": v},
+        lambda v: {"release": v[:7]},
+        lambda v: {"acquired_at": v},
+    ],
+)
+def test_the_year_limits_themselves_are_stored(client, make, year) -> None:
+    r = client.put(_url(str(uuid.uuid4())), json=FIGURE | make(year))
+    assert r.status_code == 200, r.text
+
+
 @pytest.mark.parametrize(
     "field, value",
     [
@@ -451,18 +490,24 @@ def test_the_tile_counts_books_alone_under_the_old_keys(client, library_session)
     assert m["by_kind"]["goods"]["owned"] == 2
 
 
-def test_entries_list_books_only(client, library_session) -> None:
+def test_entries_list_every_kind_with_its_kind_franchise_and_jan(client, library_session) -> None:
     import asyncio
 
     from lifeboard.core.plugin import Ctx, EntriesQuery
     from lifeboard.plugins.library.entries import entries
 
     book = _book_titled(client, title="本")
-    _fresh(client, FIGURE)
+    figure = _fresh(client, FIGURE)
     page = asyncio.run(
         entries(Ctx(session=library_session, settings=get_settings()), EntriesQuery(limit=10))
     )
-    assert [e.id for e in page.entries] == [book]
+    assert {e.id for e in page.entries} == {book, figure}
+    by_id = {e.id: e.data for e in page.entries}
+    assert by_id[book]["kind"] == "book"
+    assert by_id[book]["jan"] is None
+    assert by_id[figure]["kind"] == "figure"
+    assert by_id[figure]["jan"] == FIGURE["jan"]
+    assert by_id[figure]["franchise"] == FIGURE["franchise"]
 
 
 def test_the_output_model_survives_stored_attrs_that_do_not_fit() -> None:
@@ -663,3 +708,207 @@ def test_series_status_ignores_a_figure_in_the_same_series() -> None:
 
     status = series_status([row("b", "book", "1"), row("f", "figure", "2")], SERIES)
     assert status.owned_volumes == [1]
+
+
+ODD_FIGURE = {
+    "ordered_at": "2026-12-01",
+    "deposit": 3000,
+    "payment_due": "0001-01-05",
+    "release_first": "0001-01",
+}
+
+
+def _store(library_session: Session, item_id: str, **kw: Any) -> None:
+    from lifeboard.plugins.library.models import LibraryItem
+
+    stamp = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    library_session.add(
+        LibraryItem(
+            id=item_id,
+            status=kw.pop("status", "preordered"),
+            created_at=stamp,
+            updated_at=stamp,
+            received_at=stamp,
+            **kw,
+        )
+    )
+    library_session.commit()
+
+
+def _resend(client: TestClient, item_id: str, **changes: Any) -> dict[str, Any]:
+    """What the client sends: the GET answer as a full body, one step newer."""
+    got = client.get(_url(item_id)).json()
+    body = {k: v for k, v in got.items() if k in LibraryItemIn.model_fields}
+    return body | {"updated_at": T2} | changes
+
+
+def test_one_odd_stored_date_keeps_the_other_attrs(client, library_session) -> None:
+    item_id = str(uuid.uuid4())
+    _store(
+        library_session,
+        item_id,
+        kind="figure",
+        title="x",
+        release="0001-01",
+        attrs=ODD_FIGURE,
+        acquired_at=None,
+    )
+    got = client.get(_url(item_id)).json()
+    assert got["attrs"]["deposit"] == 3000
+    assert got["attrs"]["ordered_at"] == "2026-12-01"
+    assert got["attrs"]["payment_due"] == "0001-01-05"
+    assert got["release"] == "0001-01"
+    # an edit of the notes, as the client sends it, and through sync, keeps every field
+    r = client.put(_url(item_id), json=_resend(client, item_id, notes="n1"))
+    assert r.status_code == 200, r.text
+    assert r.json()["attrs"] == got["attrs"]
+    assert r.json()["notes"] == "n1"
+    status, _ = _sync(
+        client,
+        item_id,
+        _resend(client, item_id, notes="n2") | {"updated_at": "2026-01-01T15:00:00Z"},
+    )
+    assert status == "applied"
+    again = client.get(_url(item_id)).json()
+    assert again["notes"] == "n2"
+    assert again["attrs"] == got["attrs"]
+
+
+def test_a_field_that_does_not_fit_drops_only_itself(client, library_session) -> None:
+    item_id = str(uuid.uuid4())
+    _store(
+        library_session,
+        item_id,
+        kind="figure",
+        title="x",
+        attrs={"deposit": 3000, "ordered_at": "not a date", "maker": "m"},
+    )
+    attrs = client.get(_url(item_id)).json()["attrs"]
+    assert attrs["deposit"] == 3000 and attrs["maker"] == "m" and attrs["ordered_at"] is None
+
+
+def test_a_stored_year_one_acquired_at_can_be_edited(client, library_session) -> None:
+    from datetime import date
+
+    item_id = str(uuid.uuid4())
+    _store(
+        library_session, item_id, kind="book", title="b", status="owned", acquired_at=date(1, 1, 1)
+    )
+    assert client.get(_url(item_id)).json()["acquired_at"] == "0001-01-01"
+    r = client.put(_url(item_id), json=_resend(client, item_id, notes="n1"))
+    assert r.status_code == 200, r.text
+    status, _ = _sync(
+        client,
+        item_id,
+        _resend(client, item_id, notes="n2") | {"updated_at": "2026-01-01T15:00:00Z"},
+    )
+    assert status == "applied"
+    assert client.get(_url(item_id)).json()["notes"] == "n2"
+
+
+def test_changing_a_date_to_year_one_is_still_refused(client, library_session) -> None:
+    from datetime import date
+
+    item_id = str(uuid.uuid4())
+    _store(
+        library_session,
+        item_id,
+        kind="figure",
+        title="x",
+        acquired_at=date(1, 1, 1),
+        attrs=ODD_FIGURE,
+    )
+    for change in (
+        {"acquired_at": "0001-01-02"},
+        {"release": "0001-02"},
+        {"attrs": ODD_FIGURE | {"payment_due": "0001-01-06"}},
+        {"attrs": ODD_FIGURE | {"ordered_at": "0001-01-01"}},
+        {"attrs": ODD_FIGURE | {"release_first": "0001-02"}},
+    ):
+        r = client.put(_url(item_id), json=_resend(client, item_id, **change))
+        assert r.status_code == 422, change
+        assert "1900" in r.json()["detail"] and "2999" in r.json()["detail"]
+        status, _ = _sync(client, item_id, _resend(client, item_id, **change))
+        assert status == "refused", change
+    # the odd values untouched are fine, even when another date moves to a good year
+    r = client.put(
+        _url(item_id),
+        json=_resend(client, item_id, attrs=ODD_FIGURE | {"paid_at": "2027-01-01"}),
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_a_new_row_is_bound_on_everything(client) -> None:
+    for make in ({"acquired_at": "3000-01-01"}, {"attrs": {"payment_due": "3000-01-01"}}):
+        r = client.put(_url(str(uuid.uuid4())), json=FIGURE | make)
+        assert r.status_code == 422
+        assert "attrs" in r.json()["detail"] or "acquired_at" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("junk", [5, [1, 2], "str"])
+@pytest.mark.parametrize("kind", ["book", "figure"])
+def test_stored_attrs_that_are_not_an_object_are_empty(client, library_session, kind, junk) -> None:
+    import asyncio
+
+    from lifeboard.core.plugin import Ctx, DateRange
+    from lifeboard.core.settings import get_settings
+    from lifeboard.plugins.library.summary import summary
+
+    item_id = str(uuid.uuid4())
+    _store(library_session, item_id, kind=kind, title="x", attrs=junk)
+    listed = client.get("/api/library/items")
+    assert listed.status_code == 200, listed.text
+    assert client.get(_url(item_id)).status_code == 200
+    end = datetime(2027, 1, 1, tzinfo=UTC)
+    result = asyncio.run(
+        summary(
+            Ctx(session=library_session, settings=get_settings()),
+            DateRange(start=end - timedelta(days=7), end=end),
+        )
+    )
+    assert result is not None
+    r = client.put(_url(item_id), json=_resend(client, item_id, notes="n1"))
+    assert r.status_code == 200, r.text
+    status, _ = _sync(
+        client,
+        item_id,
+        _resend(client, item_id, notes="n2") | {"updated_at": "2026-01-01T15:00:00Z"},
+    )
+    assert status == "applied"
+    assert client.get(_url(item_id)).json()["notes"] == "n2"
+
+
+def test_a_stored_odd_release_does_not_lock_the_row(client, library_session) -> None:
+    item_id = str(uuid.uuid4())
+    _store(
+        library_session,
+        item_id,
+        kind="figure",
+        title="x",
+        release="x",
+        attrs={"release_first": "soon"},
+    )
+    r = client.put(_url(item_id), json=_resend(client, item_id, notes="n1"))
+    assert r.status_code == 200, r.text
+    assert r.json()["release"] == "x"
+    assert r.json()["attrs"]["release_first"] == "soon"
+    status, _ = _sync(
+        client,
+        item_id,
+        _resend(client, item_id, notes="n2") | {"updated_at": "2026-01-01T15:00:00Z"},
+    )
+    assert status == "applied"
+    for change in (
+        {"release": "y"},
+        {"attrs": {"release_first": "later"}},
+        {"release": "2027 spring"},
+    ):
+        newer = {"updated_at": "2026-01-01T18:00:00Z"}
+        r = client.put(_url(item_id), json=_resend(client, item_id, **change) | newer)
+        assert r.status_code == 422, change
+        assert _sync(client, item_id, _resend(client, item_id, **change) | newer)[0] == "refused"
+    r = client.put(
+        _url(item_id),
+        json=_resend(client, item_id, release="2027-03") | {"updated_at": "2026-01-01T18:00:00Z"},
+    )
+    assert r.status_code == 200, r.text

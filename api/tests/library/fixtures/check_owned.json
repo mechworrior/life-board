@@ -804,5 +804,40 @@
       {"kind": "goods", "title": "Wish Set", "verdict": "maybe", "matches": ["sw"]},
       {"kind": "figure", "title": "Frieren Single", "verdict": "owned", "matches": ["one"]}
     ]
+  },
+  {
+    "name": "JAN and title together: a known, different JAN is never owned by title",
+    "items": [
+      {"id": "a", "kind": "figure", "jan": "4900000000023", "title": "Frieren Figure", "status": "owned"},
+      {"id": "n", "kind": "figure", "title": "Fern Figure", "status": "owned"},
+      {"id": "w", "kind": "goods", "jan": "4900000000030", "title": "Stark Badge", "status": "wishlist"},
+      {"id": "g", "kind": "goods", "title": "Himmel Badge", "status": "owned"}
+    ],
+    "asks": [
+      {"kind": "figure", "title": "Frieren Figure", "jan": "4900000000023", "verdict": "owned", "matches": ["a"]},
+      {"kind": "figure", "title": "Frieren Figure", "jan": "4900000000047", "verdict": "maybe", "matches": ["a"]},
+      {"kind": "figure", "title": "Frieren Figure", "jan": "4900000000047", "characters": ["Frieren"], "verdict": "maybe", "matches": ["a"]},
+      {"kind": "figure", "title": "Frieren Figure", "verdict": "owned", "matches": ["a"]},
+      {"kind": "figure", "title": "Fern Figure", "jan": "4900000000047", "verdict": "owned", "matches": ["n"]},
+      {"kind": "goods", "title": "Stark Badge", "jan": "4900000000047", "verdict": "maybe", "matches": ["w"]},
+      {"kind": "goods", "title": "Stark Badge", "jan": "4900000000030", "verdict": "wishlist", "matches": ["w"]},
+      {"kind": "goods", "title": "Himmel Badge", "jan": "4900000000047", "verdict": "owned", "matches": ["g"]},
+      {"kind": "goods", "title": "Himmel Badge", "jan": "4900000000048", "verdict": "owned", "matches": ["g"]},
+      {"kind": "figure", "title": "Frieren Figure", "jan": "4900000000047", "maker": "Nobody", "verdict": "maybe", "matches": ["a"]},
+      {"jan": "4900000000047", "verdict": "not_found", "matches": []}
+    ]
+  },
+  {
+    "name": "characters: a row with none recorded is owned for a question that names some",
+    "items": [
+      {"id": "bare", "kind": "figure", "title": "Frieren Figure", "status": "owned"},
+      {"id": "named", "kind": "figure", "title": "Fern Figure", "status": "owned", "attrs": {"characters": ["Fern"]}}
+    ],
+    "asks": [
+      {"kind": "figure", "title": "Frieren Figure", "characters": ["Frieren"], "verdict": "owned", "matches": ["bare"]},
+      {"kind": "figure", "title": "Fern Figure", "characters": ["Fern"], "verdict": "owned", "matches": ["named"]},
+      {"kind": "figure", "title": "Fern Figure", "characters": ["Frieren"], "verdict": "maybe", "matches": ["named"]},
+      {"kind": "figure", "title": "Fern Figure", "verdict": "owned", "matches": ["named"]}
+    ]
   }
 ]

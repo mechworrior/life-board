@@ -78,7 +78,7 @@ export default function Page() {
 
   return (
     <section className="space-y-4">
-      <h2 className="text-xl font-semibold">Library</h2>
+      <h2 className="text-xl font-semibold">Ani Colle</h2>
       <KindFilter
         kind={kind}
         onKind={setKind}

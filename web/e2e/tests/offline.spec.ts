@@ -58,7 +58,7 @@ async function visited(
 }
 
 async function startSaving(page: Page, title: string) {
-  await page.getByRole("button", { name: /Library: Add$/ }).tap();
+  await page.getByRole("button", { name: /Ani Colle: Add$/ }).tap();
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("button", { name: "No ISBN" }).tap();
   await sheet.getByLabel("Title", { exact: true }).fill(title);
@@ -524,7 +524,7 @@ test("an update: an open tab keeps working, offers a reload, and the new version
     page.evaluate(() => navigator.serviceWorker.controller?.state);
   await expect.poll(worker).toBe("activated");
   // This sheet was never opened, and its file is gone from the server.
-  await page.getByRole("button", { name: /Library: Add$/ }).tap();
+  await page.getByRole("button", { name: /Ani Colle: Add$/ }).tap();
   await expect(
     page.getByRole("dialog").getByRole("button", { name: "No ISBN" }),
   ).toBeVisible();
@@ -534,7 +534,7 @@ test("an update: an open tab keeps working, offers a reload, and the new version
   await expect.poll(entry).toMatch(/v2\.js$/);
   expect(await entry()).not.toBe(before);
   await expect(
-    page.getByRole("button", { name: /Library: Add$/ }),
+    page.getByRole("button", { name: /Ani Colle: Add$/ }),
   ).toBeVisible();
   await expect(page.getByText("A new version is ready")).toHaveCount(0);
 
@@ -572,7 +572,7 @@ test("an update that fails half way keeps the version that works", async ({
   await expect(page.getByText(OFFLINE)).toBeVisible();
   expect(await entry()).toBe(before);
   await expect(
-    page.getByRole("button", { name: /Library: Add$/ }),
+    page.getByRole("button", { name: /Ani Colle: Add$/ }),
   ).toBeVisible();
   await context.close();
 });

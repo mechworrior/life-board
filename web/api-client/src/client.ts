@@ -5,7 +5,7 @@ import type { paths } from "./schema";
 export class ApiError extends Error {
   constructor(
     readonly status: number,
-    detail: unknown,
+    readonly detail: unknown,
   ) {
     super(`Request failed: ${JSON.stringify(detail ?? null)}`);
   }

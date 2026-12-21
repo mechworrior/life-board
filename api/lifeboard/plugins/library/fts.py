@@ -3,7 +3,7 @@
 from sqlalchemy import text
 from sqlmodel import Session
 
-from lifeboard.plugins.library.models import LibraryItem
+from lifeboard.plugins.library.models import LibraryItem, stored_attrs
 from lifeboard.plugins.library.normalize import normalize_text
 
 _COLUMNS = ("title", "yomi", "series", "creators", "notes", "franchise", "characters")
@@ -21,7 +21,7 @@ def index_item(session: Session, item: LibraryItem) -> None:
         return
     meta = item.lookup_metadata or {}
     creators = item.creators or meta.get("creators") or []
-    characters = (item.attrs or {}).get("characters")
+    characters = stored_attrs(item).get("characters")
     row = {
         "id": item.id,
         "title": _join([item.title or meta.get("title"), item.subtitle or meta.get("subtitle")]),

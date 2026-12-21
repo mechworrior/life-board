@@ -33,9 +33,11 @@ const lastPut = (calls: Call[]) => puts(calls).at(-1) as Call;
 it("Tile shows the counts and up to three recent titles", () => {
   const summary: Summary = {
     metrics: {
-      owned: 12,
-      wishlist: 3,
-      lent: 1,
+      by_kind: {
+        book: { owned: 12, wishlist: 3, lent: 1, preordered: 0 },
+        figure: { owned: 0, wishlist: 0, lent: 0, preordered: 0 },
+        goods: { owned: 0, wishlist: 0, lent: 0, preordered: 0 },
+      },
       recent: [
         { id: "a", title: "One", series_index: "2" },
         { id: "b", title: "Two", series_index: null },
@@ -47,7 +49,7 @@ it("Tile shows the counts and up to three recent titles", () => {
   };
   render(<Tile summary={summary} />);
   expect(screen.getByText("12")).toBeInTheDocument();
-  expect(screen.getByText("3")).toBeInTheDocument();
+  expect(screen.getByText("3 wishlist, 1 lent")).toBeInTheDocument();
   expect(screen.getByText("One 2")).toBeInTheDocument();
   expect(screen.getByText("Three")).toBeInTheDocument();
   expect(screen.queryByText("Four")).not.toBeInTheDocument();
