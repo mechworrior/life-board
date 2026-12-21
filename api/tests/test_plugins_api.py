@@ -6,6 +6,7 @@ import pytest
 from lifeboard.core import plugin_routes
 from lifeboard.core.plugin import DateRange, Summary
 from lifeboard.main import create_app
+from lifeboard.plugins import dummy
 from tests.clients import auth_client
 from tests.fakes import FakePlugin
 
@@ -13,21 +14,26 @@ from tests.fakes import FakePlugin
 def test_list_plugins() -> None:
     response = auth_client(create_app()).get("/api/plugins")
     assert response.status_code == 200
+    listed = response.json()
     assert {
-        "id": "dummy",
-        "name": "Dummy",
-        "description": "Example plugin that proves the registry works.",
-    } in response.json()
+        "id": "library",
+        "name": "Library",
+        "description": "Books I own, lend and want, with NDL lookups.",
+    } in listed
+    assert "dummy" not in {p["id"] for p in listed}  # the scaffold template is not registered
+
+
+# The dummy plugin is the scaffold template, so the tests below serve it on its own app.
 
 
 def test_dummy_hello() -> None:
-    response = auth_client(create_app()).get("/api/dummy/hello")
+    response = auth_client(create_app([dummy.plugin])).get("/api/dummy/hello")
     assert response.status_code == 200
     assert "message" in response.json()
 
 
 def test_summaries_default_range() -> None:
-    body = auth_client(create_app()).get("/api/summaries").json()
+    body = auth_client(create_app([dummy.plugin])).get("/api/summaries").json()
     result = body["results"]["dummy"]
     assert result["status"] == "ok"
     assert result["summary"]["metrics"] == {"pings": 3, "streak_days": 5}

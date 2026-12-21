@@ -122,7 +122,9 @@ def test_core_imports_plugins_only_in_the_registry() -> None:
 
 def test_every_plugin_folder_is_registered_with_its_folder_name_as_id() -> None:
     folders = {p.name for p in PLUGINS_DIR.iterdir() if (p / "__init__.py").exists()}
-    assert folders == {p.id for p in PLUGINS}
+    # `dummy` is the folder `make new-plugin` copies: a plugin that is deliberately not registered.
+    assert folders - {"dummy"} == {p.id for p in PLUGINS}
+    assert "dummy" in folders
     for plugin in PLUGINS:
         module = type(plugin).__module__
         assert module.split(".")[:3] == ["lifeboard", "plugins", plugin.id], (plugin.id, module)

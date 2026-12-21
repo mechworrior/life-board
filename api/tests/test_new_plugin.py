@@ -12,11 +12,13 @@ from typing import Any
 
 import pytest
 
-from lifeboard.core.registry import RESERVED_IDS
+from lifeboard.core.registry import PLUGINS, RESERVED_IDS
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER_REGISTRY = "api/lifeboard/core/registry.py"
 WEB_REGISTRY = "web/shell/src/registry.ts"
+# What the repo registers today; the dummy template is a plugin folder that is not among them.
+REGISTERED = [plugin.id for plugin in PLUGINS]
 
 
 def _load() -> Any:
@@ -33,22 +35,18 @@ new_plugin = _load()
 def _make_tree(root: Path) -> Path:
     """The parts of the repo the scaffold reads and writes, plus junk it must not copy.
 
-    Dummy is the only plugin in it, so a plugin added to the repo cannot clash with these tests.
+    The registries are the real ones, listing the real plugins and not the dummy template, which
+    is what the scaffold has to cope with.
     """
-    others = [p.name for p in (ROOT / "api/lifeboard/plugins").iterdir() if p.is_dir()]
-    others.remove("dummy")
-    junk = shutil.ignore_patterns("node_modules", "__pycache__", "static", *others)
+    junk = shutil.ignore_patterns("node_modules", "__pycache__", "static")
     shutil.copytree(ROOT / "api/lifeboard", root / "api/lifeboard", ignore=junk)
     shutil.copy(ROOT / "api/pyproject.toml", root / "api")
     shutil.copytree(ROOT / "web/plugins/dummy", root / "web/plugins/dummy", ignore=junk)
     (root / WEB_REGISTRY).parent.mkdir(parents=True)
-    py, ts = ((ROOT / r).read_text("utf-8") for r in (SERVER_REGISTRY, WEB_REGISTRY))
-    py = re.sub(r"(?<=plugins import )(\(.*?\)|[^\n]*)", "dummy", py, count=1, flags=re.S)
-    py = re.sub(r"(    \w+\.plugin,\n)+", "    dummy.plugin,\n", py)
-    ts = re.sub(r'import (?!dummy)\w+ from "@lifeboard/plugin-\w+";\n', "", ts)
-    ts = re.sub(r"= \[.*?\];", "= [dummy];", ts, flags=re.S)
-    (root / SERVER_REGISTRY).write_text(py, "utf-8", newline="\n")
-    (root / WEB_REGISTRY).write_text(ts, "utf-8", newline="\n")
+    for registry in (SERVER_REGISTRY, WEB_REGISTRY):
+        text = (ROOT / registry).read_text("utf-8")
+        assert not re.search(r"\bdummy\b", text), f"{registry} must not register the template"
+        (root / registry).write_text(text, "utf-8", newline="\n")
     for where in ("web/plugins/dummy/node_modules/x", "api/lifeboard/plugins/dummy/__pycache__"):
         (root / where).mkdir(parents=True)
         (root / where / "junk.bin").write_bytes(b"\xff")
@@ -166,11 +164,20 @@ def test_scaffold(tree: Path, id: str, name: str, shown: str | None) -> None:
         json.loads((web / "package.json").read_text("utf-8"))["name"] == f"@lifeboard/plugin-{id}"
     )
     assert f'id: "{id}"' in (web / "src/index.ts").read_text("utf-8")
-    assert f'"/api/{id}/hello"' in (web / "src/useHello.ts").read_text("utf-8")
+    hook = (web / "src/useHello.ts").read_text("utf-8")
+    assert f'.GET("/api/{id}/hello")' in hook
+    # The template's local type and its comment do not apply to a registered plugin.
+    assert "as unknown" not in hook and "scaffold template" not in hook
     assert f">{shown}</h2>" in (web / "src/Page.tsx").read_text("utf-8")
     registry = (tree / WEB_REGISTRY).read_text("utf-8")
     assert f'import {id} from "@lifeboard/plugin-{id}";\n' in registry
-    assert f"= [dummy, {id}];" in registry
+    assert _web_ids(registry) == [*REGISTERED, id]
+    assert re.findall(
+        r"^    (\w+)\.plugin,$", (tree / SERVER_REGISTRY).read_text("utf-8"), re.M
+    ) == [
+        *REGISTERED,
+        id,
+    ]
 
     # The lockfile is updated even where CI=1 would freeze it, then Biome sorts the web side.
     assert runner.pnpm == [
@@ -179,15 +186,33 @@ def test_scaffold(tree: Path, id: str, name: str, shown: str | None) -> None:
     ]
 
 
+def _web_ids(registry: str) -> list[str]:
+    """The names in `export const plugins: WebPlugin[] = [...]`, in order."""
+    match = re.search(r"= \[(.*?)\];", registry, re.S)
+    assert match
+    return [name for name in re.split(r"[\s,]+", match[1]) if name]
+
+
+def test_the_template_is_not_registered_in_the_repo() -> None:
+    assert (ROOT / "api/lifeboard/plugins/dummy/__init__.py").is_file()
+    assert (ROOT / "web/plugins/dummy/package.json").is_file()
+    assert "dummy" not in REGISTERED
+    assert "dummy" not in _web_ids((ROOT / WEB_REGISTRY).read_text("utf-8"))
+
+
 def test_the_scaffolded_api_imports_and_validates(tree: Path) -> None:
     """Also with an id that is a stdlib module: `import email` still finds the stdlib one."""
     assert _scaffold(tree, "demo", "Demo log") == 0
     assert _scaffold(tree, "email") == 0
     api = _probe(tree)
     assert Path(api["file"]).is_relative_to(tree)
-    assert api["plugins"] == {"dummy": "Dummy", "demo": "Demo log", "email": "Email"}
-    assert {f"/api/{id}/hello" for id in api["plugins"]} <= set(api["paths"])
-    assert {"DummyHello", "DemoHello", "EmailHello"} <= set(api["schemas"])
+    # The new plugins are registered after the real ones, and the template still is not.
+    assert list(api["plugins"]) == [*REGISTERED, "demo", "email"]
+    assert api["plugins"]["demo"] == "Demo log" and api["plugins"]["email"] == "Email"
+    assert {"/api/demo/hello", "/api/email/hello"} <= set(api["paths"])
+    assert "/api/dummy/hello" not in api["paths"]
+    assert {"DemoHello", "EmailHello"} <= set(api["schemas"])
+    assert "DummyHello" not in api["schemas"]
     assert not [s for s in api["schemas"] if s.startswith("lifeboard__")]  # no name clash
     assert api["attention"] == ["email-ping", "email-settings"]
 
@@ -205,7 +230,7 @@ def test_longest_ids_and_wrapped_registries(tree: Path) -> None:
     _lint(tree)
     assert "d, walking,\n];" in path.read_text("utf-8")
     plugins = re.findall(r"^    (\w+)\.plugin,$", (tree / SERVER_REGISTRY).read_text("utf-8"), re.M)
-    assert plugins == ["dummy", *ids, "walking"]
+    assert plugins == [*REGISTERED, *ids, "walking"]
 
 
 @pytest.mark.parametrize(

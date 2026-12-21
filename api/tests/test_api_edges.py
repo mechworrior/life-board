@@ -28,8 +28,8 @@ def client(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.M
 
 @pytest.mark.parametrize(
     "path",
-    ["/api", "/api/", "/api/nope", "/api/dummy/nope", "/api/plugins/x"]
-    + ["/API/nope", "/Api", "//api/nope", "///api", "//API/dummy/nope"],
+    ["/api", "/api/", "/api/nope", "/api/library/nope", "/api/plugins/x"]
+    + ["/API/nope", "/Api", "//api/nope", "///api", "//API/library/nope"],
 )
 @pytest.mark.parametrize("headers", [BROWSER, {}, {"Accept": "*/*"}])
 def test_unknown_api_path_is_json_404(client: TestClient, path: str, headers: dict) -> None:
@@ -39,7 +39,7 @@ def test_unknown_api_path_is_json_404(client: TestClient, path: str, headers: di
     assert response.json() == {"detail": "Not Found"}
 
 
-@pytest.mark.parametrize("path", ["/api/summaries", "/api/dummy/hello", "/api/plugins"])
+@pytest.mark.parametrize("path", ["/api/summaries", "/api/library/collections", "/api/plugins"])
 def test_wrong_method_is_405(client: TestClient, path: str) -> None:
     for headers in (BROWSER, {}):
         response = client.post(path, headers=headers)
@@ -50,11 +50,11 @@ def test_wrong_method_is_405(client: TestClient, path: str) -> None:
 
 def test_wrong_method_on_unknown_path_is_404(client: TestClient) -> None:
     assert client.post("/api/nope").status_code == 404
-    assert client.delete("/api/dummy/nope", headers=BROWSER).status_code == 404
+    assert client.delete("/api/library/nope", headers=BROWSER).status_code == 404
 
 
 @pytest.mark.parametrize(
-    "path", ["/api/plugins", "/api/health", "/api/summaries", "/api/dummy/hello"]
+    "path", ["/api/plugins", "/api/health", "/api/summaries", "/api/library/collections"]
 )
 def test_head_on_get_routes(client: TestClient, path: str) -> None:
     for headers in (BROWSER, {}):
@@ -113,7 +113,7 @@ def anon(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.Mon
 
 @pytest.mark.parametrize(
     "path",
-    ["/api", "/api/", "/api/nope", "/api/dummy/nope", "/api/plugins/x"]
+    ["/api", "/api/", "/api/nope", "/api/library/nope", "/api/plugins/x"]
     + ["/API/plugins", "/API/nope", "/Api", "//api/plugins", "//api/nope", "///api"],
 )
 @pytest.mark.parametrize("headers", [BROWSER, {}])
@@ -123,7 +123,7 @@ def test_anonymous_unknown_api_path_is_401(anon: TestClient, path: str, headers:
     assert response.json() == {"detail": "Not authenticated"}
 
 
-@pytest.mark.parametrize("path", ["/api/summaries", "/api/dummy/hello", "/api/plugins"])
+@pytest.mark.parametrize("path", ["/api/summaries", "/api/library/collections", "/api/plugins"])
 def test_anonymous_wrong_method_is_401(anon: TestClient, path: str) -> None:
     for method in ("POST", "PUT", "DELETE"):
         response = anon.request(method, path, headers={"X-Lifeboard-CSRF": "1"})

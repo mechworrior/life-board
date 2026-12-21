@@ -10,9 +10,11 @@ Library's server half is `api/lifeboard/plugins/library/`, its web half is `web/
 make new-plugin id=food name="Food log"    # name is optional
 ```
 
-It copies the dummy plugin on both sides, renames everything, adds the plugin to both registries and updates `web/pnpm-lock.yaml`. It refuses an id that would break something before it writes anything. If a later step fails, it says what it wrote and how to undo it.
+It copies the dummy template (`api/lifeboard/plugins/dummy` and `web/plugins/dummy`) on both sides, renames everything, adds the copy to both registries and updates `web/pnpm-lock.yaml`. It refuses an id that would break something before it writes anything. If a later step fails, it says what it wrote and how to undo it.
 
 The result works at once: a route, a tile, a page and a quick action, all with example data. Replace them with your own, starting with the plugin's `description`.
+
+The dummy folders themselves are only the template: they stay in the repo, so lint, type checks and the scaffold test cover them, but neither registry lists them and the app shows no Dummy tile. The template's web `useHello.ts` reads the route through a local type, because an unregistered plugin has no path in the generated client; `make new-plugin` writes your copy with the typed call `.GET("/api/<id>/hello")` instead, which type-checks once `make api-client` has run.
 
 ## 2. Tables
 
