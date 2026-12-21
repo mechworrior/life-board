@@ -44,6 +44,15 @@ def normalize_isbn(s: str) -> str | None:
     return None
 
 
+def normalize_jan(s: str) -> str | None:
+    """A JAN (EAN-8 or EAN-13) with a valid check digit, else None. Spaces and hyphens go."""
+    t = _HYPHENS.sub("", unicodedata.normalize("NFKC", s))
+    if not (t.isascii() and t.isdigit() and len(t) in (8, 13)):
+        return None
+    total = sum(int(c) * (3 if i % 2 == 0 else 1) for i, c in enumerate(reversed(t[:-1])))
+    return t if (10 - total % 10) % 10 == int(t[-1]) else None
+
+
 _VOLUME_NUMBER = r"第?(\d{1,4})巻?"
 _VOLUME = re.compile(rf"^(?:\(\s*{_VOLUME_NUMBER}\s*\)|{_VOLUME_NUMBER})$")
 MAX_VOLUME = 999

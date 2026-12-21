@@ -4281,7 +4281,7 @@
     },
     "/api/library/check-owned": {
       "get": {
-        "description": "Is this book already owned, lent or wanted?",
+        "description": "Is this book, figure or goods item already owned, lent, on order or wanted? Without a\nkind it looks at books only, unless a JAN alone is given. The last five arguments say more\nof a figure or goods item asked for by title.",
         "operationId": "get_check_owned_api_library_check_owned_get",
         "parameters": [
           {
@@ -4330,6 +4330,126 @@
                 }
               ],
               "title": "Creator"
+            }
+          },
+          {
+            "in": "query",
+            "name": "jan",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Jan"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "book",
+                    "figure",
+                    "goods"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "maker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Maker"
+            }
+          },
+          {
+            "in": "query",
+            "name": "line",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Line"
+            }
+          },
+          {
+            "in": "query",
+            "name": "characters",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Characters"
+            }
+          },
+          {
+            "in": "query",
+            "name": "goods_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Goods Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "edition",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Edition"
             }
           }
         ],
@@ -4439,7 +4559,7 @@
     },
     "/api/library/items": {
       "get": {
-        "description": "Items matching the filters, ordered by series, volume and title.",
+        "description": "Items matching the filters, ordered by series, volume and title. Kind book also takes\nthe rows of an older kind.",
         "operationId": "list_items_api_library_items_get",
         "parameters": [
           {
@@ -4512,6 +4632,27 @@
                 }
               ],
               "title": "Series"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "book",
+                    "figure",
+                    "goods"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
             }
           },
           {
