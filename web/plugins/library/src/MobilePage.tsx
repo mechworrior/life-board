@@ -8,6 +8,7 @@ import {
   KindFilter,
   listed,
 } from "./KindFilter";
+import { ExportLinks, type Section, SectionSwitch, Spend } from "./Spend";
 import {
   CopyNote,
   inputCls,
@@ -24,6 +25,7 @@ export default function MobilePage() {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<LibraryItemOut | null>(null);
   const [kind, setKind] = useState<KindChoice>("");
+  const [section, setSection] = useState<Section>("items");
   // Only what is on order: where "Did it arrive?" and "Payment due" lead.
   const [onOrder, setOnOrder] = useState(false);
   const [group, setGroup] = useState<GroupBy>("franchise");
@@ -43,8 +45,18 @@ export default function MobilePage() {
     );
   }
 
+  if (section === "spend")
+    return (
+      <section className="space-y-3">
+        <SectionSwitch section={section} onSection={setSection} />
+        <Spend />
+        <ExportLinks />
+      </section>
+    );
+
   return (
     <section className="space-y-3">
+      <SectionSwitch section={section} onSection={setSection} />
       <input
         type="search"
         // biome-ignore lint/a11y/noAutofocus: the page opens on search
@@ -103,6 +115,7 @@ export default function MobilePage() {
           </div>
         ),
       )}
+      <ExportLinks />
     </section>
   );
 }

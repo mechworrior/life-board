@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AfterValidator
 from sqlmodel import Session, and_, col, delete, or_, select
 
@@ -14,6 +14,7 @@ from lifeboard.core.db import get_session
 from lifeboard.core.plugin import SyncHandler
 from lifeboard.core.writes import UtcDatetime, write_transaction
 from lifeboard.plugins.library.db import next_received_at
+from lifeboard.plugins.library.export import LibraryExport, build_export, to_csv, to_json
 from lifeboard.plugins.library.fts import index_item, search_item_ids
 from lifeboard.plugins.library.matching import (
     CheckOwnedResponse,
@@ -53,6 +54,7 @@ from lifeboard.plugins.library.normalize import (
     normalize_text,
     parse_volume,
 )
+from lifeboard.plugins.library.stats import CollectionStats, collection_stats
 
 router = APIRouter()
 
@@ -424,3 +426,47 @@ def get_series_status(
 ) -> SeriesStatus:
     """Owned volumes of a series and the gaps below the highest."""
     return series_status_for_session(session, series)
+
+
+@router.get("/stats", response_model=CollectionStats)
+def get_stats(session: SessionDep, kind: Kind | None = None) -> CollectionStats:
+    """Counts and yen spent by kind, franchise and year: the numbers of the MCP tool
+    library_collection_stats, for the Spend view."""
+    items = session.exec(select(LibraryItem).where(col(LibraryItem.deleted_at).is_(None)))
+    return collection_stats(list(items), kind)
+
+
+@router.get(
+    "/export",
+    response_model=LibraryExport,
+    responses={
+        200: {
+            "description": "A download: JSON (the LibraryExport shape) or CSV (one row per item, "
+            "UTF-8 with a byte order mark; columns are the item's fields, then `attrs.<name>`).",
+            "content": {"text/csv": {"schema": {"type": "string"}}},
+            "headers": {"Content-Disposition": {"schema": {"type": "string"}}},
+        }
+    },
+)
+def get_export(
+    session: SessionDep,
+    format: Literal["csv", "json"] = "json",  # noqa: A002 (the query parameter's name)
+    include_deleted: bool = False,
+) -> Response:
+    """Every item and collection as a file; read-only. Deleted rows only with include_deleted."""
+    now = datetime.now(UTC)
+    export = build_export(session, include_deleted=include_deleted, now=now)
+    body, media = (
+        (to_csv(export), "text/csv; charset=utf-8")
+        if format == "csv"
+        else (to_json(export), "application/json")
+    )
+    name = f"ani-colle-{now.date().isoformat()}.{format}"
+    return Response(
+        content=body,
+        media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+        },
+    )

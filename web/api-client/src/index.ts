@@ -24,6 +24,8 @@ export type LibraryCollectionList =
   components["schemas"]["LibraryCollectionList"];
 export type LibraryCollectionOut =
   components["schemas"]["LibraryCollectionOut"];
+export type CollectionStats = components["schemas"]["CollectionStats"];
+export type StatsGroup = components["schemas"]["StatsGroup"];
 export type LibraryItemList = components["schemas"]["LibraryItemList"];
 export type LibraryItemIn = components["schemas"]["LibraryItemIn"];
 export type LibraryItemOut = components["schemas"]["LibraryItemOut"];
