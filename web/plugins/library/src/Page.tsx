@@ -11,6 +11,7 @@ import {
   listed,
 } from "./KindFilter";
 import { display, STATUS_LABEL, STATUSES } from "./lib";
+import { ListThumb } from "./PhotoStrip";
 import { ExportLinks, type Section, SectionSwitch, Spend } from "./Spend";
 import {
   CopyNote,
@@ -189,9 +190,14 @@ export default function Page() {
                       onClick={() => open(item)}
                     >
                       <td className="py-2">
-                        <div>{itemTitle(item)}</div>
-                        <div className="text-xs text-neutral-500">
-                          {display(item, "subtitle").value}
+                        <div className="flex items-center gap-2">
+                          <ListThumb itemId={item.id} />
+                          <div>
+                            <div>{itemTitle(item)}</div>
+                            <div className="text-xs text-neutral-500">
+                              {display(item, "subtitle").value}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td>{subline(item)}</td>
