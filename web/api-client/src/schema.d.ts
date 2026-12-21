@@ -771,6 +771,28 @@ export interface components {
             yomi?: string | null;
         };
         /**
+         * DamagedItem
+         * @description A stored row the normal item model rejects (written around the API). Nothing is lost:
+         *     `raw` has every stored column as stored.
+         */
+        DamagedItem: {
+            /**
+             * Damaged
+             * @default true
+             * @constant
+             */
+            damaged: true;
+            /** Id */
+            id: string;
+            /**
+             * Raw
+             * @description Every column of the row as stored, as JSON.
+             */
+            raw: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * DateRange
          * @description Inclusive time window a summary covers.
          */
@@ -785,6 +807,98 @@ export interface components {
              * Format: date-time
              */
             start: string;
+        };
+        /**
+         * ExportItem
+         * @description An item as the API returns it, plus the attrs exactly as stored.
+         */
+        ExportItem: {
+            /** Acquired At */
+            acquired_at: string | null;
+            /** Attrs */
+            attrs: components["schemas"]["BookAttrs"] | components["schemas"]["FigureAttrs"] | components["schemas"]["GoodsAttrs"];
+            /** Collection Ids */
+            collection_ids: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Creators */
+            creators: components["schemas"]["Creator"][];
+            /**
+             * Damaged
+             * @default false
+             * @constant
+             */
+            damaged: false;
+            /** Deleted At */
+            deleted_at: string | null;
+            /** Edition */
+            edition: string | null;
+            /** Franchise */
+            franchise: string | null;
+            /** Id */
+            id: string;
+            /** Isbn13 */
+            isbn13: string | null;
+            /** Jan */
+            jan: string | null;
+            /** Kind */
+            kind: string;
+            /** Lent At */
+            lent_at: string | null;
+            /** Lent To */
+            lent_to: string | null;
+            /** Location */
+            location: string | null;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            /** Metadata Fetched At */
+            metadata_fetched_at: string | null;
+            /** Metadata Pending */
+            metadata_pending: boolean;
+            /** Metadata Source */
+            metadata_source: string | null;
+            /** Notes */
+            notes: string | null;
+            /** Price Paid */
+            price_paid: number | null;
+            /** Quantity */
+            quantity: number;
+            /**
+             * Received At
+             * Format: date-time
+             */
+            received_at: string;
+            /** Release */
+            release: string | null;
+            /** Series */
+            series: string | null;
+            /** Series Index */
+            series_index: string | null;
+            /** Shop */
+            shop: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Stored Attrs
+             * @description The attrs column as stored, before the model drops unknown keys or re-types values; `attrs` is the same data as the API returns it.
+             */
+            stored_attrs?: unknown;
+            /** Subtitle */
+            subtitle: string | null;
+            /** Title */
+            title: string | null;
+            /** Title Yomi */
+            title_yomi: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** FigureAttrs */
         FigureAttrs: {
@@ -1379,9 +1493,9 @@ export interface components {
             include_deleted: boolean;
             /**
              * Items
-             * @description Every item with every column, `attrs` and the looked-up `metadata`, ordered by created_at, then id.
+             * @description Every item with every column, `attrs`, `stored_attrs` and the looked-up `metadata`, ordered by created_at, then id. A row the item model rejects comes as `damaged: true` with its stored columns in `raw`.
              */
-            items: components["schemas"]["LibraryItemOut"][];
+            items: (components["schemas"]["ExportItem"] | components["schemas"]["DamagedItem"])[];
             /**
              * Version
              * @description Format version of this document; 1 is the first.

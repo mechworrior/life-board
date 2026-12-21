@@ -1,8 +1,9 @@
 import type { CollectionStats } from "@lifeboard/api-client";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MobilePage from "./MobilePage";
 import Page from "./Page";
+import { ExportLinks } from "./Spend";
 import { type Call, makeItem, mockApi, renderWithQuery } from "./test-utils";
 
 afterEach(() => {
@@ -150,3 +151,52 @@ it.each([
     expect(href("Download CSV")).toBe("/api/library/export?format=csv");
   },
 );
+
+describe("the download links check the session first", () => {
+  const assign = vi.fn();
+  beforeEach(() => {
+    assign.mockReset();
+    vi.stubGlobal("location", {
+      ...window.location,
+      origin: window.location.origin,
+      assign,
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("follows the link while the session is good", async () => {
+    mockApi((c: Call) => (c.path === "/api/plugins" ? [] : {}));
+    renderWithQuery(<ExportLinks />);
+    fireEvent.click(screen.getByRole("link", { name: "Download CSV" }));
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledWith("/api/library/export?format=csv"),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says so when the session has expired, and does not follow", async () => {
+    mockApi((c: Call) =>
+      c.path === "/api/plugins"
+        ? Response.json({ detail: "no" }, { status: 401 })
+        : {},
+    );
+    renderWithQuery(<ExportLinks />);
+    fireEvent.click(screen.getByRole("link", { name: "Download JSON" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your session has expired. Sign in again, then download.",
+    );
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("says so when the server cannot be reached", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    renderWithQuery(<ExportLinks />);
+    fireEvent.click(screen.getByRole("link", { name: "Download CSV" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "needs a connection",
+    );
+    expect(assign).not.toHaveBeenCalled();
+  });
+});

@@ -113,7 +113,7 @@ To put a copy back by hand, stop the app, move `lifeboard.db` and the files `-wa
 The backups above are the safety net. Ani Colle also has a manual escape hatch: the **Download CSV** and **Download JSON**
 links on its page (or `GET /api/library/export?format=csv|json` while signed in) save every item and collection as a
 file you can open in a spreadsheet or keep. It is not a backup: it holds nothing of other apps, no passkeys and no photos, and nothing
-imports it back. Details: [Ani Colle, step 6](plugins/ani-colle.md).
+imports it back. If a download does not start, your session has probably expired: sign in again. The JSON also carries `stored_attrs` (the attrs as stored) and lists any damaged row as `damaged: true` with its raw columns. Details: [Ani Colle, step 6](plugins/ani-colle.md).
 
 ## The app on phones
 

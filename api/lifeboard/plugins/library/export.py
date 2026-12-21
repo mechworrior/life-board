@@ -8,7 +8,7 @@ import csv
 import io
 import json
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
@@ -26,9 +26,30 @@ from lifeboard.plugins.library.models import (
 
 EXPORT_VERSION = 1
 LIST_SEPARATOR = " / "
-# Spreadsheets run a cell that starts with one of these as a formula (CSV injection).
-FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+# Spreadsheets run a cell that starts with one of these as a formula (CSV injection): the OWASP
+# list (a leading line feed too), plus the full-width forms Japanese locales may treat the same.
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
 BOM = "\ufeff"
+
+
+class ExportItem(LibraryItemOut):
+    """An item as the API returns it, plus the attrs exactly as stored."""
+
+    damaged: Literal[False] = False
+    stored_attrs: Any = Field(
+        None,
+        description="The attrs column as stored, before the model drops unknown keys or "
+        "re-types values; `attrs` is the same data as the API returns it.",
+    )
+
+
+class DamagedItem(BaseModel):
+    """A stored row the normal item model rejects (written around the API). Nothing is lost:
+    `raw` has every stored column as stored."""
+
+    damaged: Literal[True] = True
+    id: str
+    raw: dict[str, Any] = Field(description="Every column of the row as stored, as JSON.")
 
 
 class LibraryExport(BaseModel):
@@ -40,13 +61,31 @@ class LibraryExport(BaseModel):
     )
     exported_at: datetime
     include_deleted: bool = Field(description="Whether rows marked deleted are in the lists.")
-    items: list[LibraryItemOut] = Field(
-        description="Every item with every column, `attrs` and the looked-up `metadata`, "
-        "ordered by created_at, then id."
+    items: list[ExportItem | DamagedItem] = Field(
+        description="Every item with every column, `attrs`, `stored_attrs` and the looked-up "
+        "`metadata`, ordered by created_at, then id. A row the item model rejects comes as "
+        "`damaged: true` with its stored columns in `raw`."
     )
     collections: list[LibraryCollectionOut] = Field(
         description="The collections an item's collection_ids point at."
     )
+
+
+def _json_safe(value: Any) -> Any:
+    """The value as JSON would carry it; anything odd becomes its text."""
+    return json.loads(json.dumps(value, default=str, ensure_ascii=True))
+
+
+def export_item(row: LibraryItem) -> ExportItem | DamagedItem:
+    try:
+        out = to_out(row)
+        item = ExportItem(**dict(out), stored_attrs=_json_safe(row.attrs))
+        item.model_dump(mode="json")  # a row that cannot be written out is damaged too
+        return item
+    except Exception:  # noqa: BLE001 (any failure on one row must not stop the export)
+        raw = {name: _json_safe(getattr(row, name, None)) for name in LibraryItem.model_fields}
+        raw["metadata"] = raw.pop("lookup_metadata", None)
+        return DamagedItem(id=str(row.id), raw=raw)
 
 
 def build_export(session: Session, *, include_deleted: bool, now: datetime) -> LibraryExport:
@@ -60,7 +99,7 @@ def build_export(session: Session, *, include_deleted: bool, now: datetime) -> L
     return LibraryExport(
         exported_at=now,
         include_deleted=include_deleted,
-        items=[to_out(r) for r in session.exec(items)],
+        items=[export_item(r) for r in session.exec(items)],
         collections=[
             LibraryCollectionOut.model_validate(r.model_dump()) for r in session.exec(collections)
         ],
@@ -102,6 +141,7 @@ CORE_COLUMNS = [
     "created_at",
     "updated_at",
     "deleted_at",
+    "damaged",
 ]
 ATTR_PREFIX = "attrs."
 COLUMNS = CORE_COLUMNS + [ATTR_PREFIX + n for n in _attr_columns()]
@@ -127,7 +167,28 @@ def safe_cell(value: Any) -> str:
     return "'" + text if text.startswith(FORMULA_STARTS) else text
 
 
-def csv_row(item: LibraryItemOut, collection_names: dict[str, str]) -> list[str]:
+def _damaged_csv_row(item: DamagedItem, collection_names: dict[str, str]) -> list[str]:
+    """What can be written of a damaged row: scalars as stored, odd lists as their text."""
+    raw = item.raw
+    core = dict(raw) | {"damaged": True}
+    creators = raw.get("creators")
+    if isinstance(creators, list):
+        core["creators"] = [c.get("name") if isinstance(c, dict) else c for c in creators]
+    ids = raw.get("collection_ids")
+    if isinstance(ids, list):
+        core["collections"] = [collection_names.get(c, c) if isinstance(c, str) else c for c in ids]
+    else:
+        core["collections"] = ids
+    attrs = raw.get("attrs")
+    attrs = attrs if isinstance(attrs, dict) else {}
+    return [safe_cell(core.get(c)) for c in CORE_COLUMNS] + [
+        safe_cell(attrs.get(c.removeprefix(ATTR_PREFIX))) for c in COLUMNS[len(CORE_COLUMNS) :]
+    ]
+
+
+def csv_row(item: ExportItem | DamagedItem, collection_names: dict[str, str]) -> list[str]:
+    if isinstance(item, DamagedItem):
+        return _damaged_csv_row(item, collection_names)
     core = item.model_dump()
     core["creators"] = [c["name"] for c in core["creators"]]
     core["collections"] = [collection_names.get(c, c) for c in core["collection_ids"]]

@@ -519,6 +519,33 @@
         "title": "Creator",
         "type": "object"
       },
+      "DamagedItem": {
+        "description": "A stored row the normal item model rejects (written around the API). Nothing is lost:\n`raw` has every stored column as stored.",
+        "properties": {
+          "damaged": {
+            "const": true,
+            "default": true,
+            "title": "Damaged",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "raw": {
+            "additionalProperties": true,
+            "description": "Every column of the row as stored, as JSON.",
+            "title": "Raw",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "raw"
+        ],
+        "title": "DamagedItem",
+        "type": "object"
+      },
       "DateRange": {
         "description": "Inclusive time window a summary covers.",
         "properties": {
@@ -538,6 +565,356 @@
           "end"
         ],
         "title": "DateRange",
+        "type": "object"
+      },
+      "ExportItem": {
+        "description": "An item as the API returns it, plus the attrs exactly as stored.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "attrs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookAttrs"
+              },
+              {
+                "$ref": "#/components/schemas/FigureAttrs"
+              },
+              {
+                "$ref": "#/components/schemas/GoodsAttrs"
+              }
+            ],
+            "title": "Attrs"
+          },
+          "collection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collection Ids",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "creators": {
+            "items": {
+              "$ref": "#/components/schemas/Creator"
+            },
+            "title": "Creators",
+            "type": "array"
+          },
+          "damaged": {
+            "const": false,
+            "default": false,
+            "title": "Damaged",
+            "type": "boolean"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "edition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edition"
+          },
+          "franchise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Franchise"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "isbn13": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isbn13"
+          },
+          "jan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jan"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "lent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lent At"
+          },
+          "lent_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lent To"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "metadata_fetched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata Fetched At"
+          },
+          "metadata_pending": {
+            "title": "Metadata Pending",
+            "type": "boolean"
+          },
+          "metadata_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata Source"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "price_paid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Paid"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series"
+          },
+          "series_index": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Index"
+          },
+          "shop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shop"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stored_attrs": {
+            "description": "The attrs column as stored, before the model drops unknown keys or re-types values; `attrs` is the same data as the API returns it.",
+            "title": "Stored Attrs"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "title_yomi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Yomi"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "title",
+          "subtitle",
+          "title_yomi",
+          "series",
+          "series_index",
+          "edition",
+          "creators",
+          "isbn13",
+          "franchise",
+          "jan",
+          "quantity",
+          "price_paid",
+          "shop",
+          "release",
+          "attrs",
+          "location",
+          "lent_to",
+          "notes",
+          "acquired_at",
+          "collection_ids",
+          "lent_at",
+          "metadata",
+          "metadata_source",
+          "metadata_fetched_at",
+          "metadata_pending",
+          "created_at",
+          "updated_at",
+          "received_at",
+          "deleted_at"
+        ],
+        "title": "ExportItem",
         "type": "object"
       },
       "FigureAttrs": {
@@ -2126,9 +2503,16 @@
             "type": "boolean"
           },
           "items": {
-            "description": "Every item with every column, `attrs` and the looked-up `metadata`, ordered by created_at, then id.",
+            "description": "Every item with every column, `attrs`, `stored_attrs` and the looked-up `metadata`, ordered by created_at, then id. A row the item model rejects comes as `damaged: true` with its stored columns in `raw`.",
             "items": {
-              "$ref": "#/components/schemas/LibraryItemOut"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ExportItem"
+                },
+                {
+                  "$ref": "#/components/schemas/DamagedItem"
+                }
+              ]
             },
             "title": "Items",
             "type": "array"

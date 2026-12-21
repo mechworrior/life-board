@@ -136,7 +136,10 @@ def test_the_json_has_every_field_that_can_be_written(client: TestClient) -> Non
 def test_the_json_reads_back_as_the_api_shape(client: TestClient) -> None:
     item_id = _put(client, FIGURE)
     doc = client.get("/api/library/export").json()  # json is the default
+    stored = doc["items"][0].pop("stored_attrs")
+    assert doc["items"][0].pop("damaged") is False
     assert doc["items"] == [client.get(f"/api/library/items/{item_id}").json()]
+    assert stored == FIGURE["attrs"]
 
 
 def test_the_csv_parses_back_to_the_same_scalars(client: TestClient) -> None:
@@ -183,7 +186,7 @@ def test_the_csv_is_the_same_whatever_the_order_of_writing(client: TestClient) -
     assert _csv(client)[0] == first == COLUMNS
 
 
-@pytest.mark.parametrize("lead", ["=", "+", "-", "@", "\t", "\r"])
+@pytest.mark.parametrize("lead", ["=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠"])
 def test_a_cell_that_would_run_as_a_formula_is_quoted(client: TestClient, lead: str) -> None:
     payload = f'{lead}HYPERLINK("http://evil","x")'
     _put(
@@ -201,10 +204,71 @@ def test_a_cell_that_would_run_as_a_formula_is_quoted(client: TestClient, lead: 
     assert client.get("/api/library/export").json()["items"][0]["title"] == payload
 
 
+def test_the_json_keeps_the_attrs_as_stored(client: TestClient, library_session: Session) -> None:
+    item_id = _put(client, FIGURE)
+    row = library_session.get(LibraryItem, item_id)
+    assert row is not None
+    row.attrs = dict(row.attrs) | {"mystery": {"deep": [1, 2]}, "maker": 5}
+    library_session.add(row)
+    library_session.commit()
+    item = client.get("/api/library/export").json()["items"][0]
+    assert item["stored_attrs"]["mystery"] == {"deep": [1, 2]}
+    assert item["stored_attrs"]["maker"] == 5
+    assert "mystery" not in item["attrs"]
+
+
+DAMAGE: list[dict[str, Any]] = [
+    {"creators": "nobody"},
+    {"creators": ["a", "b"]},
+    {"creators": [{"yomi": "x"}]},
+    {"creators": {"name": "x"}},
+    {"collection_ids": "c1"},
+    {"collection_ids": [1, 2]},
+    {"collection_ids": None},
+    {"lookup_metadata": ["not", "a", "dict"]},
+    {"attrs": ["not", "a", "dict"]},
+    {"attrs": {"characters": "str", "list_price": "x"}},
+]
+
+
+@pytest.mark.parametrize(
+    "damage", DAMAGE, ids=lambda d: next(iter(d)) + str(next(iter(d.values())))
+)
+def test_a_row_damaged_by_a_direct_write_still_exports(
+    client: TestClient, library_session: Session, damage: dict[str, Any]
+) -> None:
+    good = _put(client, BOOK)
+    bad = _put(client, FIGURE)
+    library_session.execute(text("PRAGMA foreign_keys=OFF"))
+    row = library_session.get(LibraryItem, bad)
+    assert row is not None
+    for k, v in damage.items():
+        setattr(row, k, v)
+    library_session.add(row)
+    library_session.commit()
+    doc = client.get("/api/library/export")
+    assert doc.status_code == 200, doc.text
+    items = {i["id"]: i for i in doc.json()["items"]}
+    assert set(items) == {good, bad}
+    assert items[good]["damaged"] is False
+    mine = items[bad]
+    if mine["damaged"]:
+        raw = mine["raw"]
+        assert raw["title"] == FIGURE["title"]
+        for k, v in damage.items():
+            assert raw["metadata" if k == "lookup_metadata" else k] == v
+    header, rows = _csv(client)
+    assert header == COLUMNS
+    assert {r["id"] for r in rows} == {good, bad}
+    assert {r["id"]: r["damaged"] for r in rows}[good] == "false"
+    assert {r["id"]: r["title"] for r in rows}[bad] == FIGURE["title"]
+
+
 def test_safe_cell_leaves_other_text_alone() -> None:
     for text_ in ("Frieren", "1/7", "2027-03", " =a", "a=b", "", "'=x", "ー1"):
         assert safe_cell(text_) == text_
     assert safe_cell("=1+1") == "'=1+1"
+    assert safe_cell("\nx") == "'\nx" and safe_cell("＝1") == "'＝1"
     assert safe_cell(None) == ""
     assert safe_cell(True) == "true"
     assert safe_cell(12000) == "12000"
