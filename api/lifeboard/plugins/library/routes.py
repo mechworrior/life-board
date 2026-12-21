@@ -40,6 +40,7 @@ from lifeboard.plugins.library.models import (
     LookupResult,
     Status,
     effective,
+    implausible_year,
     lookup_missed,
     to_out,
 )
@@ -149,6 +150,8 @@ def _upsert_item(
         raise HTTPException(status_code=422, detail="kind: cannot change after creation")
     if row is not None and body.updated_at <= row.updated_at:
         return to_out(row)
+    if (why := implausible_year(body, row)) is not None:
+        raise HTTPException(status_code=422, detail=why)
 
     is_new = row is None
     if row is None:

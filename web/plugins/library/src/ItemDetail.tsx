@@ -1,7 +1,7 @@
 import type { LibraryItemIn, LibraryItemOut } from "@lifeboard/api-client";
 import { isUnreachable } from "@lifeboard/api-client";
 import { type Ref, useImperativeHandle, useState } from "react";
-import { useCollections, useEditItem, useItem } from "./api";
+import { dateProblem, useCollections, useEditItem, useItem } from "./api";
 import { CollectibleDetail } from "./CollectibleDetail";
 import {
   creatorsText,
@@ -289,6 +289,7 @@ function BookDetail({
       {save.isError && (
         <p role="alert" className="text-sm text-red-700">
           Could not save. Try again.
+          {dateProblem(save.error) && ` ${dateProblem(save.error)}`}
           {isUnreachable(save.error) &&
             " A change to a book that is already on the server needs a connection."}
         </p>

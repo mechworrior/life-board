@@ -1,7 +1,7 @@
 import type { LibraryItemOut } from "@lifeboard/api-client";
 import { isUnreachable } from "@lifeboard/api-client";
 import { type Ref, useImperativeHandle, useState } from "react";
-import { useEditItem, useItem, useSplitItem } from "./api";
+import { dateProblem, useEditItem, useItem, useSplitItem } from "./api";
 import { CollectibleFields } from "./CollectibleFields";
 import {
   type Collectible,
@@ -201,6 +201,8 @@ export function CollectibleDetail({
       {(save.isError || split.isError) && (
         <p role="alert" className="text-sm text-red-700">
           Could not save. Try again.
+          {dateProblem(save.error ?? split.error) &&
+            ` ${dateProblem(save.error ?? split.error)}`}
           {isUnreachable(save.error ?? split.error) &&
             " A change to an item that is already on the server needs a connection."}
         </p>

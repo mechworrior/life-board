@@ -378,6 +378,20 @@ it("detail: saving while offline fails instead of waiting for a connection", asy
   expect(await screen.findByRole("alert")).toHaveTextContent(COULD_NOT_SAVE);
 });
 
+it("detail: a date the server refuses by year names the field and the years", async () => {
+  const { server } = await openDrawer();
+  server.onPut = () =>
+    Response.json(
+      { detail: "acquired_at: year must be 1900 to 2999" },
+      { status: 422 },
+    );
+  type("Notes", "draft");
+  click("Save");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Acquired: the year must be between 1900 and 2999.",
+  );
+});
+
 it("phone: after a save the detail and the list show the saved title", async () => {
   fakeLibrary([makeItem({ title: "Alpha" })]);
   renderWithQuery(<MobilePage />);

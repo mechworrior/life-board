@@ -53,6 +53,30 @@ export interface CheckOwnedParams {
 export const isInvalidInput = (e: unknown) =>
   e instanceof ApiError && e.status === 422;
 
+const DATE_LABELS: Record<string, string> = {
+  acquired_at: "Acquired",
+  release: "Release",
+  "attrs.release_first": "First release date given",
+  "attrs.ordered_at": "Ordered on",
+  "attrs.deposit_paid_at": "Deposit paid on",
+  "attrs.payment_due": "Payment due",
+  "attrs.paid_at": "Paid on",
+  "attrs.remind_after": "Remind me after",
+};
+
+/** Why the server refused a save (422) when it names a date: the field and the years allowed. */
+export function dateProblem(e: unknown): string | null {
+  if (!(e instanceof ApiError) || e.status !== 422) return null;
+  const detail = (e.detail as { detail?: unknown } | undefined)?.detail;
+  const m = /^([a-z_.]+): year must be (\d{4}) to (\d{4})$/.exec(
+    typeof detail === "string" ? detail : "",
+  );
+  const label = m ? DATE_LABELS[m[1]] : undefined;
+  return m && label
+    ? `${label}: the year must be between ${m[2]} and ${m[3]}.`
+    : null;
+}
+
 const clean = (s: string | undefined) => (s?.trim() ? s.trim() : undefined);
 
 export function useItems(filters: ItemFilters) {

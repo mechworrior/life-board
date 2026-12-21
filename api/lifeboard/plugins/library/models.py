@@ -5,7 +5,6 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import (
-    AfterValidator,
     BaseModel,
     ValidationError,
     field_validator,
@@ -146,15 +145,9 @@ class BookAttrs(BaseModel):
 
 
 MIN_YEAR, MAX_YEAR = 1900, 2999  # a date a person can really write; year 1 or 9999 is a typo
-
-
-def _plausible(value: date | None) -> date | None:
-    if value is not None and not MIN_YEAR <= value.year <= MAX_YEAR:
-        raise ValueError(f"year must be {MIN_YEAR} to {MAX_YEAR}")
-    return value
-
-
-Day = Annotated[date, AfterValidator(_plausible)]
+# The bound is checked only on a value that is new or changed (implausible_year), never on a
+# stored row: what is already there is returned, and sent back, as it is.
+DATE_ATTRS = ("ordered_at", "deposit_paid_at", "payment_due", "paid_at", "remind_after")
 
 
 def _release(value: str | None) -> str | None:
@@ -165,10 +158,9 @@ def _release(value: str | None) -> str | None:
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}(-[0-9]{2})?", value):
         raise ValueError("must be YYYY-MM or YYYY-MM-DD")
     try:
-        parsed = date.fromisoformat(value if len(value) == 10 else f"{value}-01")
+        date.fromisoformat(value if len(value) == 10 else f"{value}-01")
     except ValueError:
         raise ValueError("not a real date") from None
-    _plausible(parsed)
     return value
 
 
@@ -212,13 +204,13 @@ Millimetres = Annotated[SqliteInt, PField(ge=0, le=1_000_000)]
 class PreorderAttrs(BaseModel):
     """What a preorder adds, on any kind."""
 
-    ordered_at: Day | None = None
+    ordered_at: date | None = None
     deposit: Yen | None = None
-    deposit_paid_at: Day | None = None
-    payment_due: Day | None = None
-    paid_at: Day | None = None
+    deposit_paid_at: date | None = None
+    payment_due: date | None = None
+    paid_at: date | None = None
     release_first: str | None = None  # the first release date given, kept when it slips
-    remind_after: Day | None = None  # "still waiting" snooze
+    remind_after: date | None = None  # "still waiting" snooze
 
     _release_first = field_validator("release_first")(_release)
 
@@ -262,7 +254,7 @@ def _attrs_model(kind: object) -> type[BaseModel]:
 def _attrs_by_kind(data: object, *, strict: bool) -> object:
     """Replace data["attrs"] with the attrs model of data["kind"]. A pydantic discriminator
     cannot sit on a sibling field, and a plain union would pick a model by its keys.
-    A stored row (strict=False) never fails: what does not fit is dropped."""
+    A stored row (strict=False) never fails: only the field that does not fit is dropped."""
     if not isinstance(data, dict):
         return data
     model = _attrs_model(data.get("kind", "book"))
@@ -274,12 +266,15 @@ def _attrs_by_kind(data: object, *, strict: bool) -> object:
     try:
         attrs = model.model_validate(raw)
     except ValidationError as exc:
-        if not strict:
-            attrs = model()
-        else:  # no input in the message
+        if strict:  # no input in the message
             first = exc.errors(include_input=False, include_url=False)[0]
             where = ".".join(str(p) for p in first["loc"])
             raise ValueError(f"attrs.{where}: {first['msg']}") from None
+        bad = {e["loc"][0] for e in exc.errors() if e["loc"]}
+        try:
+            attrs = model.model_validate({k: v for k, v in raw.items() if k not in bad})
+        except ValidationError:
+            attrs = model()
     return {**data, "attrs": attrs}
 
 
@@ -320,7 +315,7 @@ class LibraryItemIn(BaseModel):
     location: str | None = None
     lent_to: str | None = None
     notes: str | None = None
-    acquired_at: Day | None = None
+    acquired_at: date | None = None
     collection_ids: list[str] = []
     created_at: UtcDatetime
     updated_at: UtcDatetime
@@ -418,6 +413,34 @@ class LookupResult(BaseModel):
     source: Literal["ndl"] = "ndl"
     fields: BookFields | None = None
     metadata: dict[str, Any] | None = None
+
+
+def _year_of(value: object) -> int | None:
+    text = value.isoformat() if isinstance(value, date) else value
+    if isinstance(text, str) and re.match(r"[0-9]{4}-", text):
+        return int(text[:4])
+    return None
+
+
+def implausible_year(body: LibraryItemIn, stored: LibraryItem | None) -> str | None:
+    """Why a date in this body is outside MIN_YEAR..MAX_YEAR, or None. Only a value that is new
+    or differs from the stored row counts: a stored odd date is sent back as it is."""
+    attrs = body.attrs.model_dump(mode="json")
+    old_attrs = (stored.attrs if stored is not None else None) or {}
+    new_attrs = (
+        [(f"attrs.{n}", attrs.get(n), old_attrs.get(n)) for n in (*DATE_ATTRS, "release_first")]
+        if body.kind != "book"
+        else []
+    )
+    for where, new, old in (
+        *new_attrs,
+        ("release", body.release, stored.release if stored is not None else None),
+        ("acquired_at", body.acquired_at, stored.acquired_at if stored is not None else None),
+    ):
+        year = _year_of(new)
+        if year is not None and not MIN_YEAR <= year <= MAX_YEAR and str(new) != str(old):
+            return f"{where}: year must be {MIN_YEAR} to {MAX_YEAR}"
+    return None
 
 
 def to_out(item: LibraryItem) -> LibraryItemOut:
