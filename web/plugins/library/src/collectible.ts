@@ -350,8 +350,15 @@ export function changesOf(
   const parsed = split(kind, edits, Object.keys(edits));
   if ("error" in parsed) return parsed;
   const changes: Record<string, unknown> = { ...parsed.columns };
-  if (Object.keys(parsed.attrs).length > 0) {
+  const slip = slippedFrom(edits, parsed.columns, fresh);
+  if (Object.keys(parsed.attrs).length > 0 || slip) {
     const attrs = { ...attrsOf(fresh) };
+    // A slipped release restarts "Did it arrive?": the first date is kept, the snooze is dropped.
+    if (slip) {
+      if (!attrs.release_first && !("release_first" in edits))
+        attrs.release_first = slip;
+      if (!("remind_after" in edits)) delete attrs.remind_after;
+    }
     for (const [k, v] of Object.entries(parsed.attrs)) {
       if (v === undefined) delete attrs[k];
       else attrs[k] = v;
@@ -359,6 +366,70 @@ export function changesOf(
     changes.attrs = attrs;
   }
   return changes as Partial<LibraryItemIn>;
+}
+
+// The release a preorder had, when this edit moves or clears it. Filling in the day of a month
+// that was given ("2027-03" to "2027-03-15") is not a slip.
+function slippedFrom(
+  edits: Values,
+  columns: Record<string, unknown>,
+  fresh: LibraryItemOut,
+): string | null {
+  if (!("release" in edits)) return null;
+  const was = fresh.release ?? "";
+  const now = typeof columns.release === "string" ? columns.release : "";
+  if (!was || was === now) return null;
+  if (was.length === 7 && now.startsWith(was)) return null;
+  return (edits.status ?? fresh.status) === "preordered" ? was : null;
+}
+
+/** Days from `day` (YYYY-MM-DD), as YYYY-MM-DD. */
+export function addDays(day: string, days: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Today on this device's clock, as YYYY-MM-DD. */
+export function localToday(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+// How long "Still waiting" holds the reminder back (the server only reads the date).
+export const SNOOZE_DAYS = 14;
+
+/** The one-tap answers on an item that is on order, or paid for late. */
+export type OneTap = "arrived" | "waiting" | "paid";
+
+/** Which one-tap answers apply to a figure or goods item. */
+export function oneTapsFor(item: LibraryItemOut): OneTap[] {
+  if (item.kind !== "figure" && item.kind !== "goods") return [];
+  const a = attrsOf(item);
+  const taps: OneTap[] = [];
+  if (item.status === "preordered") taps.push("arrived", "waiting");
+  const paying = ["preordered", "owned", "lent"].includes(item.status);
+  if (paying && a.payment_due && !a.paid_at) taps.push("paid");
+  return taps;
+}
+
+/** The change one tap makes, from the row as it is now. */
+export function oneTapChanges(
+  tap: OneTap,
+  fresh: LibraryItemOut,
+  today: string,
+): Partial<LibraryItemIn> {
+  const attrs = { ...attrsOf(fresh) };
+  switch (tap) {
+    case "arrived":
+      return { status: "owned", acquired_at: today };
+    case "waiting":
+      attrs.remind_after = addDays(today, SNOOZE_DAYS);
+      return { attrs } as Partial<LibraryItemIn>;
+    case "paid":
+      attrs.paid_at = today;
+      return { attrs } as Partial<LibraryItemIn>;
+  }
 }
 
 /** The group a figure or goods row sits in: its franchise, or its line (figure) or type (goods). */

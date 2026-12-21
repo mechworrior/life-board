@@ -24,7 +24,7 @@ async function meStatus(page: Page): Promise<number> {
 async function expectHome(page: Page) {
   await expect(page).toHaveURL("/");
   const apps = page.getByRole("region", { name: "Apps" });
-  await expect(apps.getByRole("link", { name: /Library/ })).toBeVisible();
+  await expect(apps.getByRole("link", { name: /Ani Colle/ })).toBeVisible();
   await expect(page.getByText("Loading...")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
 }

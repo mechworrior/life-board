@@ -14,6 +14,7 @@ import {
   itemTitle,
   QuantityChip,
   StatusChip,
+  secondaryBtn,
   subline,
   UnsentChip,
   useDebounced,
@@ -23,9 +24,11 @@ export default function MobilePage() {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<LibraryItemOut | null>(null);
   const [kind, setKind] = useState<KindChoice>("");
+  // Only what is on order: where "Did it arrive?" and "Payment due" lead.
+  const [onOrder, setOnOrder] = useState(false);
   const [group, setGroup] = useState<GroupBy>("franchise");
   const q = useDebounced(search);
-  const items = useItems({ q, kind });
+  const items = useItems({ q, kind, status: onOrder ? "preordered" : "" });
 
   if (selected) {
     return (
@@ -58,6 +61,14 @@ export default function MobilePage() {
         group={group}
         onGroup={setGroup}
       />
+      <button
+        type="button"
+        aria-pressed={onOrder}
+        className={`${secondaryBtn} ${onOrder ? "bg-neutral-100 font-semibold" : ""}`}
+        onClick={() => setOnOrder(!onOrder)}
+      >
+        On order
+      </button>
       <CopyNote offline={items.data?.offline} />
       {items.isPending && <p>Loading...</p>}
       {items.isError && <p role="alert">Could not load the library.</p>}

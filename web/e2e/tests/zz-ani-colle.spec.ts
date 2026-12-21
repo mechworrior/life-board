@@ -46,7 +46,7 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   };
 
   // a figure: the kind first, then the JAN, then its fields
-  await page.getByRole("button", { name: /Library: Add$/ }).tap();
+  await page.getByRole("button", { name: /Ani Colle: Add$/ }).tap();
   const sheet = page.getByRole("dialog");
   await shot("add-kind");
   await sheet.getByRole("button", { name: "Figure", exact: true }).tap();
