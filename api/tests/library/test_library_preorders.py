@@ -223,3 +223,14 @@ def test_only_the_range_decides(library_session) -> None:
     again = _at(library_session, "2027-03-19")
     assert first == again
     assert _ids(_at(library_session, "2020-01-01")) == []
+
+
+@pytest.mark.parametrize("day", ["0001-01-01", "0001-01-02", "0001-01-03", "9999-12-31"])
+@pytest.mark.parametrize("field", ["payment_due", "remind_after", "paid_at"])
+def test_a_stored_date_nobody_can_use_never_breaks_the_summary(library_session, field, day) -> None:
+    lent = _row("lent", kind="book", status="lent", lent_to="Aki", lent_at=CREATED)
+    odd = _row("odd", release="9999-12", attrs={"payment_due": "2027-03-10", field: day})
+    odd2 = _row("odd2", release="0001-01-01", attrs={field: day})
+    _add(library_session, lent, odd, odd2)
+    result = _at(library_session, "2027-06-01")
+    assert any(a.id == "library-lent-lent" for a in result.attention)

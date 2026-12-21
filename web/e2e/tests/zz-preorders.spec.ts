@@ -107,16 +107,16 @@ for (const [n, name, size] of [
     // Each opens the library; the item is one tap away there.
     await page.goto("/apps/library");
     if (name === "phone") {
-      await page.getByRole("button", { name: "On order" }).tap();
+      await page.getByRole("button", { name: "On order", exact: true }).tap();
       await page.getByRole("button", { name: new RegExp(title) }).tap();
     } else {
       await page.getByRole("row", { name: new RegExp(title) }).click();
     }
     await expect(
-      page.getByRole("button", { name: "Still waiting" }),
+      page.getByRole("button", { name: "Still waiting", exact: true }),
     ).toBeVisible();
     await shot("detail");
-    const arrived = page.getByRole("button", { name: "Arrived" });
+    const arrived = page.getByRole("button", { name: "Arrived", exact: true });
     if (name === "phone") await arrived.tap();
     else await arrived.click();
     await expect(page.getByRole("status")).toHaveText("Saved");

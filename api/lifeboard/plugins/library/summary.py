@@ -103,7 +103,11 @@ def payment_check(item: LibraryItem, today: date) -> date | None:
     due = _day(attrs.get("payment_due"))
     if due is None or _day(attrs.get("paid_at")) is not None:
         return None
-    return due if today >= due - PAYMENT_BEFORE else None
+    try:
+        starts = due - PAYMENT_BEFORE
+    except OverflowError:  # a stored year 1: no reminder, the rest of the summary still shows
+        return None
+    return due if today >= starts else None
 
 
 async def summary(ctx: Ctx, range: DateRange) -> Summary:

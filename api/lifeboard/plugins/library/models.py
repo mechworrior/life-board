@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ValidationError,
     field_validator,
@@ -144,6 +145,18 @@ class BookAttrs(BaseModel):
     ndc: str | None = None
 
 
+MIN_YEAR, MAX_YEAR = 1900, 2999  # a date a person can really write; year 1 or 9999 is a typo
+
+
+def _plausible(value: date | None) -> date | None:
+    if value is not None and not MIN_YEAR <= value.year <= MAX_YEAR:
+        raise ValueError(f"year must be {MIN_YEAR} to {MAX_YEAR}")
+    return value
+
+
+Day = Annotated[date, AfterValidator(_plausible)]
+
+
 def _release(value: str | None) -> str | None:
     """A release as YYYY-MM or YYYY-MM-DD; blank is none."""
     if value is None or not value.strip():
@@ -152,9 +165,10 @@ def _release(value: str | None) -> str | None:
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}(-[0-9]{2})?", value):
         raise ValueError("must be YYYY-MM or YYYY-MM-DD")
     try:
-        date.fromisoformat(value if len(value) == 10 else f"{value}-01")
+        parsed = date.fromisoformat(value if len(value) == 10 else f"{value}-01")
     except ValueError:
         raise ValueError("not a real date") from None
+    _plausible(parsed)
     return value
 
 
@@ -198,13 +212,13 @@ Millimetres = Annotated[SqliteInt, PField(ge=0, le=1_000_000)]
 class PreorderAttrs(BaseModel):
     """What a preorder adds, on any kind."""
 
-    ordered_at: date | None = None
+    ordered_at: Day | None = None
     deposit: Yen | None = None
-    deposit_paid_at: date | None = None
-    payment_due: date | None = None
-    paid_at: date | None = None
+    deposit_paid_at: Day | None = None
+    payment_due: Day | None = None
+    paid_at: Day | None = None
     release_first: str | None = None  # the first release date given, kept when it slips
-    remind_after: date | None = None  # "still waiting" snooze
+    remind_after: Day | None = None  # "still waiting" snooze
 
     _release_first = field_validator("release_first")(_release)
 
@@ -306,7 +320,7 @@ class LibraryItemIn(BaseModel):
     location: str | None = None
     lent_to: str | None = None
     notes: str | None = None
-    acquired_at: date | None = None
+    acquired_at: Day | None = None
     collection_ids: list[str] = []
     created_at: UtcDatetime
     updated_at: UtcDatetime

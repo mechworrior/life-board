@@ -51,7 +51,7 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   await shot("add-kind");
   await sheet.getByRole("button", { name: "Figure", exact: true }).tap();
   await sheet.getByLabel("JAN").fill(FIGURE_JAN);
-  await sheet.getByRole("button", { name: "Continue" }).tap();
+  await sheet.getByRole("button", { name: "Continue", exact: true }).tap();
   await sheet.getByLabel("Title", { exact: true }).fill("Frieren 1/7 scale");
   await sheet.getByLabel("Franchise").fill("Frieren");
   await sheet.getByLabel("Characters").fill("Frieren");
@@ -60,28 +60,28 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   await sheet.getByLabel("Price paid (yen)").fill("14300");
   await sheet.getByLabel("Quantity").fill("2");
   await shot("add-figure");
-  await sheet.getByRole("button", { name: "Save" }).tap();
+  await sheet.getByRole("button", { name: "Save", exact: true }).tap();
   await expect(sheet.getByText("Saved: Frieren 1/7 scale")).toBeVisible();
 
   // goods, a blind box, with an 8 digit JAN typed for another one afterwards
-  await sheet.getByRole("button", { name: "Add another" }).tap();
+  await sheet.getByRole("button", { name: "Add another", exact: true }).tap();
   await sheet.getByRole("button", { name: "Goods", exact: true }).tap();
   await sheet.getByLabel("JAN").fill(BLIND_JAN);
-  await sheet.getByRole("button", { name: "Continue" }).tap();
+  await sheet.getByRole("button", { name: "Continue", exact: true }).tap();
   await sheet.getByLabel("Title", { exact: true }).fill("Can badge");
   await sheet.getByLabel("Characters").fill("Fern");
   await sheet.getByText("More details").tap();
   await sheet.getByLabel("Type").selectOption("can badge");
   await sheet.getByLabel("Blind box (a random item)").check();
   await shot("add-goods");
-  await sheet.getByRole("button", { name: "Save" }).tap();
+  await sheet.getByRole("button", { name: "Save", exact: true }).tap();
   await expect(sheet.getByText("Saved: Can badge")).toBeVisible();
-  await sheet.getByRole("button", { name: "Add another" }).tap();
+  await sheet.getByRole("button", { name: "Add another", exact: true }).tap();
   await sheet.getByRole("button", { name: "Figure", exact: true }).tap();
   await sheet.getByLabel("JAN").fill("49123456");
-  await sheet.getByRole("button", { name: "Continue" }).tap();
+  await sheet.getByRole("button", { name: "Continue", exact: true }).tap();
   await expect(sheet.getByText(/JAN 49123456/)).toBeVisible();
-  await sheet.getByRole("button", { name: "Close" }).tap();
+  await sheet.getByRole("button", { name: "Close", exact: true }).tap();
 
   // the list: Books leave them out, Figures group them
   const copied = page.waitForResponse(/\/api\/library\/changes/);
@@ -101,12 +101,14 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   await page.getByRole("button", { name: /Frieren 1\/7/ }).tap();
   await expect(page.getByLabel("Maker")).toHaveValue("Good Smile");
   await expect(
-    page.getByRole("button", { name: "Split one copy off" }),
+    page.getByRole("button", { name: "Split one copy off", exact: true }),
   ).toBeVisible();
   await shot("detail-figure");
-  await page.getByRole("button", { name: "Split one copy off" }).tap();
+  await page
+    .getByRole("button", { name: "Split one copy off", exact: true })
+    .tap();
   await expect(page.getByText("One copy now has its own row.")).toBeVisible();
-  await page.getByRole("button", { name: "Back" }).tap();
+  await page.getByRole("button", { name: "Back", exact: true }).tap();
   await expect(page.getByRole("button", { name: /Frieren 1\/7/ })).toHaveCount(
     2,
   );

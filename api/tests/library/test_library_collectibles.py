@@ -310,6 +310,45 @@ def test_bad_values_are_422_online_and_refused_when_queued(client, field, value)
     assert _items(client) == []
 
 
+DATE_ATTRS = ("ordered_at", "deposit_paid_at", "payment_due", "paid_at", "remind_after")
+
+
+@pytest.mark.parametrize("year", ["0001-01-02", "1899-12-31", "3000-01-01", "9999-12-31"])
+@pytest.mark.parametrize(
+    "where, make",
+    [
+        *[(f"attrs.{n}", lambda v, n=n: {"attrs": {n: v}}) for n in DATE_ATTRS],
+        ("release_first", lambda v: {"attrs": {"release_first": v}}),
+        ("release", lambda v: {"release": v}),
+        ("release-month", lambda v: {"release": v[:7]}),
+        ("acquired_at", lambda v: {"acquired_at": v}),
+    ],
+)
+def test_implausible_years_are_422_online_and_refused_when_queued(
+    client, where, make, year
+) -> None:
+    body = FIGURE | make(year)
+    assert client.put(_url(str(uuid.uuid4())), json=body).status_code == 422, (where, year)
+    assert _sync(client, str(uuid.uuid4()), body)[0] == "refused"
+    assert _items(client) == []
+
+
+@pytest.mark.parametrize("year", ["1900-01-01", "2999-12-31"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        *[(lambda v, n=n: {"attrs": {n: v}}) for n in DATE_ATTRS],
+        lambda v: {"attrs": {"release_first": v}},
+        lambda v: {"release": v},
+        lambda v: {"release": v[:7]},
+        lambda v: {"acquired_at": v},
+    ],
+)
+def test_the_year_limits_themselves_are_stored(client, make, year) -> None:
+    r = client.put(_url(str(uuid.uuid4())), json=FIGURE | make(year))
+    assert r.status_code == 200, r.text
+
+
 @pytest.mark.parametrize(
     "field, value",
     [
