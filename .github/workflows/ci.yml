@@ -197,6 +197,20 @@ jobs:
           dc exec -d app python -c "$(cat writer.py)" writer-started forever
           sleep 2
           in_data sh -c 'test -s lifeboard.db-wal'
+      - name: Photos in the data folder, as the app keeps them
+        run: |
+          . ./ci-helpers.sh
+          cat > photos.py <<'PY'
+          import hashlib, pathlib
+          folder = pathlib.Path("/data/photos"); folder.mkdir(exist_ok=True)
+          for ext, body in (("jpg", b"ci photo one"), ("png", b"ci photo two")):
+              name = hashlib.sha256(body).hexdigest() + "." + ext
+              (folder / name).write_bytes(body); print(name)
+          # Not photos: a temp file and an odd name. The backup must ignore both.
+          (folder / ".upload-tmp").write_bytes(b"half"); (folder / "not-a-photo.jpg").write_bytes(b"x")
+          PY
+          app_python "$(cat photos.py)" | sort > photos.txt
+          test "$(wc -l < photos.txt)" = 2
       - name: Wrong credentials and a missing bucket fail, and store nothing
         run: |
           . ./ci-helpers.sh
@@ -210,7 +224,7 @@ jobs:
           backup backup backup
           NAME="$(dc run --rm -T backup list)"
           test "$(wc -l <<<"$NAME")" = 1
-          test "$(s3 lsf "$STORE")" = "$NAME"
+          test "$(s3 lsf --files-only "$STORE")" = "$NAME"
           echo "NAME=$NAME" >> ci-helpers.sh
           s3 cat "$STORE/$NAME" > good.db
           [[ "$NAME" == *"-$(sha256sum good.db | cut -d' ' -f1).db" ]]
@@ -219,6 +233,12 @@ jobs:
           echo "pairs in the snapshot: $pairs"
           test "${pairs%|*}" = "${pairs#*|}"
           test "${pairs%|*}" -gt 2
+          # The photos: only the two real ones, each with the content its name says.
+          grep -F "photos stored: 2 new" last.log
+          test "$(s3 lsf "$STORE/photos" | sort)" = "$(cat photos.txt)"
+          for name in $(cat photos.txt); do
+            test "$(s3 cat "$STORE/photos/$name" | sha256sum | cut -d' ' -f1)" = "${name%.*}"
+          done
       - name: Restore refuses while the app runs
         run: |
           . ./ci-helpers.sh
@@ -245,6 +265,7 @@ jobs:
         run: |
           . ./ci-helpers.sh
           backup backup restore latest --replace
+          grep -F "photos: all 2 are here already" last.log
           in_data sh -c 'cat lifeboard.db' | cmp - good.db
           kept="$(in_data sh -c 'ls lifeboard.db.before-restore-*')"
           dc up -d --wait app
@@ -263,7 +284,11 @@ jobs:
           docker volume rm lbci_app_data
           # No --replace: there is nothing to replace.
           backup backup restore latest
-          test "$(in_data ls -A)" = lifeboard.db
+          test "$(in_data ls -A | sort | xargs)" = "lifeboard.db photos"
+          test "$(in_data ls -A photos | sort)" = "$(cat photos.txt)"
+          for name in $(cat photos.txt); do
+            test "$(in_data sha256sum "photos/$name" | cut -d' ' -f1)" = "${name%.*}"
+          done
           dc up -d --wait app
           test "$(has /data/lifeboard.db before-backup)" = 1
       - name: A failed night shows as unhealthy until a good one
@@ -284,16 +309,29 @@ jobs:
           becomes healthy
           docker logs nightly 2>&1 | tee -a all.log | grep "backup stored"
           docker rm -f nightly
-          test "$(s3 lsf "$STORE" | wc -l)" = 1
+          test "$(s3 lsf --files-only "$STORE" | wc -l)" = 1
+          # The bucket was emptied above, so the good night also uploaded the photos again.
+          test "$(s3 lsf "$STORE/photos" | sort)" = "$(cat photos.txt)"
           s3 delete "$STORE"
       - name: The service backs up by itself
         run: |
           . ./ci-helpers.sh
           dc up -d backup
-          for _ in $(seq 24); do sleep 5; test -z "$(s3 lsf "$STORE")" || break; done
+          for _ in $(seq 24); do sleep 5; dc logs backup | grep -q "photos stored" && break; done
           dc logs backup | tee -a all.log
-          test "$(s3 lsf "$STORE" | wc -l)" = 1
+          test "$(s3 lsf --files-only "$STORE" | wc -l)" = 1
           grep "backup stored" <(dc logs backup)
+          test "$(s3 lsf "$STORE/photos" | sort)" = "$(cat photos.txt)"
+      - name: A damaged photo fails the run, is not uploaded, and nothing is deleted
+        run: |
+          . ./ci-helpers.sh
+          # The content of this file is not what its name says.
+          bad="$(app_python "import hashlib, pathlib; n = hashlib.sha256(b'whole').hexdigest() + '.jpg'; pathlib.Path('/data/photos', n).write_bytes(b'cut off'); print(n)")"
+          refused "not backed up" backup backup
+          grep -F "photo $bad not uploaded" last.log
+          s3 lsf "$STORE/photos" | absent "$bad"
+          test "$(s3 lsf "$STORE/photos" | sort)" = "$(cat photos.txt)"
+          dc stop backup
       - name: No secret in any output, and down removes the service
         run: |
           . ./ci-helpers.sh
