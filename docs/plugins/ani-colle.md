@@ -103,6 +103,14 @@ All computed from the `range` that `summary()` is given, never the wall clock (a
 1. **These notes.**
 2. **Data:** everything in section 4a except the fixtures' new JAN rules and the two test changes: migration, `attrs` per kind, the statuses, the kind filter, the tile counts per kind, `make api-client`. Done when: a figure and a goods item round-trip with every field online and through the offline queue, and every book test passes unchanged.
 3. **Screens and scanning:** kind filter, the add flow per kind, JAN scanning, row splitting, "Do I own this?" with the JAN rules (fixture first). Done when: the fixture covers blind, set and single, re-release and each status, and gives the same answer on the server and offline.
+
+   **As built (21 Dec 2026):**
+   - The list takes `kind` (`book` also takes rows of an older kind) and the page filters All, Books, Figures, Goods; the default is All, which is today's list while only books exist. Figures and goods are grouped by franchise or by line (goods: by type).
+   - A JAN names one product, so it is looked up among figures and goods together; the kind decides only the title rules. A JAN with no kind means figure or goods, never a book.
+   - Set against single is read from the rows: one JAN that holds both a set (`set_of` above 1) and single pieces is "maybe". A scan cannot say whether the box is a set.
+   - A title question for figures and goods can carry `maker`, `line`, `characters`, `goods_type` and `edition` (route and offline matcher; the sheet offers maker and characters). Different maker or line: another product, not even "maybe". Different characters, goods type or edition: "maybe".
+   - Splitting a row needs a connection, like any edit of a row the server has; the new row copies every field.
+   - `scripts/library_differential.py` checks `matching.py` against `matching.ts` on random libraries.
 4. **Preorders and agent:** attention items, the preorder lines on the tile, MCP changes, the name "Ani Colle" (one test asserts the name "Library" and changes with it). Done when: summary tests at fixed times show each reminder starting and stopping on the right day.
 5. **Photos:** made smaller on the phone (canvas, JPEG about 1600 px, no new dependency), stored under `DATA_DIR/photos/` and included in the nightly backup; offline, queued with a size cap.
 6. **Export and spend:** CSV and JSON export (an escape hatch, as in DVinyl) and spend per year, franchise and kind. CSV import with column mapping, as in Koillection, only if Tony wants it.

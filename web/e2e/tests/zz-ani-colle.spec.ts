@@ -1,5 +1,5 @@
-// Named zz- so it runs after library.spec.ts, which expects an empty library; the items made
-// here stay in the run's database.
+// Named zz- so it runs after library.spec.ts, which expects an empty library. The items made
+// here stay in the run's database, as do the books of the files before it.
 import { type BrowserContext, devices, expect, test } from "@playwright/test";
 import { BASE_URL, issueSetupToken } from "../env";
 
@@ -90,7 +90,9 @@ test("figures and goods: added on the phone, checked offline by JAN", async ({
   ).toBeVisible();
   await shot("list-all");
   await page.getByRole("button", { name: "Books", exact: true }).tap();
-  await expect(page.getByText("No items found.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Frieren 1\/7/ })).toHaveCount(
+    0,
+  );
   await page.getByRole("button", { name: "Figures", exact: true }).tap();
   await expect(page.getByRole("heading", { name: "Frieren" })).toBeVisible();
   await shot("list-figures");
@@ -146,7 +148,8 @@ test("the desktop lists them by kind and opens a figure in its own form", async 
   await expect(page.getByRole("row", { name: /Can badge/ })).toBeVisible();
   if (SHOT) await page.screenshot({ path: `${SHOT}/desktop-list-all.png` });
   await kind("Books").click();
-  await expect(page.getByText("No items found.")).toBeVisible();
+  await expect(page.getByRole("row", { name: /Frieren 1\/7/ })).toHaveCount(0);
+  await expect(page.getByRole("row", { name: /Can badge/ })).toHaveCount(0);
   await kind("Goods").click();
   await expect(page.getByRole("row", { name: /Can badge/ })).toBeVisible();
   await expect(page.getByRole("row", { name: /Frieren 1\/7/ })).toHaveCount(0);

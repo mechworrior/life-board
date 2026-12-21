@@ -503,7 +503,8 @@ it("a row of one copy cannot be split, and offline a stored row cannot", async (
   expect(screen.queryByText("Split one copy off")).not.toBeInTheDocument();
   cleanup();
 
-  const items = [figure({ quantity: 2 })];
+  // Another title: a pull still running from the test before may add its rows to the copy.
+  const items = [figure({ quantity: 2, title: "Offline figure" })];
   mockApi(() => {
     throw new TypeError("Failed to fetch");
   });
@@ -515,7 +516,7 @@ it("a row of one copy cannot be split, and offline a stored row cannot", async (
   });
   renderWithQuery(<MobilePage />);
   fireEvent.click(
-    await screen.findByRole("button", { name: /フリーレン 1\/7/ }),
+    await screen.findByRole("button", { name: /Offline figure/ }),
   );
   click("Split one copy off");
   expect(await screen.findByRole("alert")).toHaveTextContent(
