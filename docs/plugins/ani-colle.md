@@ -33,7 +33,7 @@ Today `library_items` has `kind` (always `book`; a bare string, never checked), 
 - `goods`: everything else, with a `type`: acrylic stand, can badge, keychain, plush, shikishi, clear file, tapestry, Blu-ray/DVD, art book without ISBN, other.
 
 ### One row per variant
-A row is **one variant you own**: one character of a blind-box series, one edition of a figure (the existing `edition` column: 限定版, a shop bonus version). `quantity` counts identical copies of that exact variant (two of the same can badge). Books stay one row per copy with `quantity` 1. To lend, sell or move one of several copies, the page splits it into its own row first, so `status`, `location` and `lent_to` stay per row; `price_paid` is divided evenly. Copies bought at different prices or shops are separate rows; the page never merges rows.
+A row is **one variant you own**: one character of a blind-box series, one edition of a figure (the existing `edition` column: 限定版, a shop bonus version). `quantity` counts identical copies of that exact variant (two of the same can badge). Books stay one row per copy with `quantity` 1. To lend, sell or move one of several copies, the page splits it into its own row first, so `status`, `location` and `lent_to` stay per row; `price_paid` is divided in whole yen with the remainder on the first row, so the total stays exact. Copies bought at different prices or shops are separate rows; the page never merges rows.
 
 ### New columns (one migration, all optional, so bodies queued before the update still apply)
 | Column | For | Why a column |
@@ -71,9 +71,9 @@ This is a small fixed core plus typed fields per kind, like Koillection's templa
   - Books: unchanged. A plain question without a kind looks only at books, as today; this filter lands in step 2, before any figure can exist.
   - Which rows count: `owned`, `lent` and `preordered` (shown as "on order", like lent is shown). `wishlist` stays a separate hint as today; `gone` and `cancelled` never count.
   - A JAN that matches counting rows, none of them `blind` or a set: **owned**, always showing the matched row with its edition and release, so a re-release with the same JAN is visible.
-  - If any row with that JAN is `blind`: **maybe**, "same box; you have: Frieren, Fern". Never owned for a random package.
+  - If any row with that JAN is `blind`, or rows with that JAN have different `characters`: **maybe**, "same box; you have: Frieren, Fern". Never owned for a random package.
   - If the matched row is a set and the question is not, or the other way round: **maybe**.
-  - No JAN match: the title rules, which for figures and goods also need the same maker or line when both rows have one (goods often have neither). A different `edition` is maybe, never owned.
+  - No JAN match: the title rules. When both rows have `characters` and they differ, or a different goods `type`, the answer is maybe. Otherwise the title rules, which for figures and goods also need the same maker or line when both rows have one (goods often have neither). A different `edition` is maybe, never owned.
   - Works offline from the copy, as now.
 - **Photos:** wanted, but a later step (section 5).
 
@@ -88,13 +88,15 @@ All computed from the `range` that `summary()` is given, never the wall clock (a
 
 - **Every place a field is copied one by one** gets the new columns: `LibraryItemIn`/`LibraryItemOut`, the list in `_upsert_item` (`routes.py`), `fromBody` (`items.ts`) and `toInput` (`lib.ts`, used as `fieldsOf` for every edit; missing it erases the fields on the first edit).
 - **Old clients must not wipe new columns:** on update, assign a new column only if the body sent it (`model_fields_set`). An old app bundle or a body queued before the update then leaves them alone. On the device, rows copied before the update have no `quantity`: read it as 1.
-- **`attrs` per kind:** `kind` becomes `Literal["book","figure","goods"]` on input, and a model validator picks the attrs model by `kind` (a Pydantic discriminator cannot sit on a sibling field). The generated type becomes a union, so book code narrows on `kind`.
+- **`kind` is fixed after creation:** a body whose `kind` differs from the stored row is refused (422; on sync it becomes `refused`). Otherwise an old app bundle, which always sends `kind` "book" and book `attrs`, would turn a figure into a book and drop its fields. A new row takes `book`, `figure` or `goods`; an existing row keeps any older value it has.
+- **`attrs` per kind:** and a model validator picks the attrs model by `kind` (a Pydantic discriminator cannot sit on a sibling field). The generated type becomes a union, so book code narrows on `kind`.
 - **Statuses** touch: the `Status` literal (also the `?status=` filter), `STATUSES` and `STATUS_LABEL` in `lib.ts`, `_live` and `_status_verdict` in `matching.py` (its `.index()` must know every status), `HELD` in `matching.ts`, and `has_copy` (a cancelled preorder is not a copy).
 - **Kind filter** in `_live`, `_live_items`, `has_copy`, `series_status`, `entries()` and the TS `checkOwned`: step 2, since sync could create a figure as soon as the server accepts one. The tile's counts become per kind in step 2 too.
-- **FTS migration:** drop, recreate with `franchise` and `characters`, and refill from the rows in SQL inside the migration (never import `index_item`); a working downgrade, as `test_library_migration.py` runs it. Update `_COLUMNS` and the insert in `fts.py`.
+- **FTS migration:** create the new table with `franchise` and `characters`, copy every row from the old `library_items_fts` (its text is already normalized and includes the lookup fallback, which SQL could not redo), leave the two new columns empty (every existing row is a book), then drop the old one. Never import `index_item`. The downgrade copies back the other way; `test_library_migration.py` runs it.
+- **Release steps:** set `SCHEMA_HEAD` in `core/db.py` and run `make release-migrations`, or the app refuses to start. Update `_COLUMNS` and the insert in `fts.py`.
 - **Numbers:** `quantity` and `price_paid` use `SqliteInt`, so the fuzzing test (`test_no_5xx.py`) stays green.
 - **Fixtures:** the `check_owned.json` harnesses (Python and `matching.test.ts`) learn `jan`, `kind` and `attrs.blind`. The GET `check-owned` route gets `jan` and `kind` like the tool.
-- **Tests that change on purpose:** the exact `facts` dict in `test_library_mcp.py` (step 4) and `name == "Library"` in `test_library_summary.py` (step 4). Everything else in the book tests stays unchanged.
+- **Tests that change on purpose:** `test_every_field_round_trips` in `test_library_routes.py` (its `kind: "magazine"` becomes a known kind, and the new keys join `FULL` and `EDITED`; step 2), the exact `facts` dict in `test_library_mcp.py` (step 4) and `name == "Library"` in `test_library_summary.py` (step 4). Everything else in the book tests stays unchanged.
 
 ## 5. Steps (one PR each, reviewed as before)
 
