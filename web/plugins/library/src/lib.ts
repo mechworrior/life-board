@@ -3,19 +3,29 @@ import type { LibraryItemIn, LibraryItemOut } from "@lifeboard/api-client";
 export type Status = LibraryItemIn["status"];
 export type Creator = LibraryItemIn["creators"][number];
 
-export const STATUSES: Status[] = ["owned", "wishlist", "lent", "gone"];
+export const STATUSES: Status[] = [
+  "owned",
+  "wishlist",
+  "lent",
+  "gone",
+  "preordered",
+  "cancelled",
+];
 
 export const STATUS_LABEL: Record<string, string> = {
   owned: "Owned",
   wishlist: "Wishlist",
   lent: "Lent",
   gone: "Gone",
+  preordered: "On order",
+  cancelled: "Cancelled",
 };
 
 export const VERDICT_LABEL: Record<string, string> = {
   owned: "Already owned",
   different_edition: "You own a different edition",
   lent: "Lent out",
+  preordered: "On order",
   wishlist: "On your wishlist",
   maybe: "Maybe: no exact match",
   not_found: "Not in your library",
@@ -156,6 +166,12 @@ export function toInput(
     edition: item.edition,
     creators: item.creators,
     isbn13: item.isbn13,
+    franchise: item.franchise,
+    jan: item.jan,
+    quantity: item.quantity ?? 1, // a row copied before the column existed
+    price_paid: item.price_paid,
+    shop: item.shop,
+    release: item.release,
     attrs: item.attrs,
     location: item.location,
     lent_to: item.lent_to,

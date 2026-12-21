@@ -92,6 +92,14 @@ const SEARCHED = [
   "creators",
 ] as const;
 
+// What else the server's full-text index holds: the franchise and the characters.
+const characters = (item: LibraryItemOut): string[] => {
+  const list = (item.attrs as { characters?: unknown }).characters;
+  return Array.isArray(list)
+    ? list.filter((c): c is string => typeof c === "string")
+    : [];
+};
+
 /** The server's filters, with a plain substring search. */
 export function matches(item: LibraryItemOut, f: ItemFilters): boolean {
   const q = normalizeText(f.q ?? "");
@@ -104,7 +112,12 @@ export function matches(item: LibraryItemOut, f: ItemFilters): boolean {
       normalizeText(display(item, "series").value) ===
         normalizeText(f.series)) &&
     (!q ||
-      [...text, item.isbn13 ?? ""].some((t) => normalizeText(t).includes(q)))
+      [
+        ...text,
+        item.isbn13 ?? "",
+        item.franchise ?? "",
+        ...characters(item),
+      ].some((t) => normalizeText(t).includes(q)))
   );
 }
 

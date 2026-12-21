@@ -7,6 +7,7 @@ import {
   pickIsbn,
   toInput,
 } from "./lib";
+import { matches } from "./offline";
 import { makeItem } from "./test-utils";
 
 it("display prefers my value over the looked-up one", () => {
@@ -61,3 +62,43 @@ it.each(["978408882000", "979123456789"])(
     expect(pickIsbn([withCheck("192012345678"), isbn])).toBe(isbn);
   },
 );
+
+it("toInput carries the collectible columns and reads a missing quantity as 1", () => {
+  const figure = makeItem({
+    kind: "figure",
+    franchise: "葬送のフリーレン",
+    jan: "4901234567894",
+    quantity: 2,
+    price_paid: 28600,
+    shop: "あみあみ",
+    release: "2027-03",
+    attrs: { maker: "GSC", characters: ["フェルン"] },
+  });
+  expect(toInput(figure)).toMatchObject({
+    kind: "figure",
+    franchise: "葬送のフリーレン",
+    jan: "4901234567894",
+    quantity: 2,
+    price_paid: 28600,
+    shop: "あみあみ",
+    release: "2027-03",
+    attrs: { maker: "GSC", characters: ["フェルン"] },
+  });
+  // A row copied before the column existed.
+  const old = { ...makeItem(), quantity: undefined } as unknown as ReturnType<
+    typeof makeItem
+  >;
+  expect(toInput(old).quantity).toBe(1);
+});
+
+it("the offline search finds a franchise and a character", () => {
+  const figure = makeItem({
+    kind: "figure",
+    title: "フリーレン",
+    franchise: "葬送のフリーレン",
+    attrs: { characters: ["フェルン"] },
+  });
+  expect(matches(figure, { q: "葬送" })).toBe(true);
+  expect(matches(figure, { q: "フェルン" })).toBe(true);
+  expect(matches(figure, { q: "シュタルク" })).toBe(false);
+});
