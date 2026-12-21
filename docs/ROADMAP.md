@@ -149,6 +149,7 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 ### After M8, each about an evening, with `make new-plugin` and the Library plugin as the example
 - **Food** (built): meal log, kcal against a goal, "log dinner" attention item, offline writes. Design: [notes](plugins/food-and-fitness.md).
 - **Fitness** (built): workouts against a weekly goal, "one workout left" attention item, offline writes. Design: [notes](plugins/food-and-fitness.md).
+- **Ani Colle** (designed): the Library grows to figures and goods, with preorders and JAN barcodes. Design: [notes](plugins/ani-colle.md).
 - **Email:** one inbox across personal accounts only (no work email), unread and needs-reply counts, `summary()` for "what needs a reply today?". Read-only first.
 
 ### Known limits
