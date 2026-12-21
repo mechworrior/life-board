@@ -11,6 +11,7 @@ import {
   listed,
 } from "./KindFilter";
 import { display, STATUS_LABEL, STATUSES } from "./lib";
+import { ExportLinks, type Section, SectionSwitch, Spend } from "./Spend";
 import {
   CopyNote,
   Cover,
@@ -52,6 +53,7 @@ export default function Page() {
   const [kind, setKind] = useState<KindChoice>("");
   const [group, setGroup] = useState<GroupBy>("franchise");
   const [view, setView] = useState<View>(readView);
+  const [section, setSection] = useState<Section>("items");
   const [selected, setSelected] = useState<LibraryItemOut | null>(null);
   const detail = useRef<DetailHandle>(null);
   const q = useDebounced(search);
@@ -76,9 +78,20 @@ export default function Page() {
     setSelected(item);
   }
 
+  if (section === "spend")
+    return (
+      <section className="space-y-4">
+        <h2 className="text-xl font-semibold">Ani Colle</h2>
+        <SectionSwitch section={section} onSection={setSection} />
+        <Spend />
+        <ExportLinks />
+      </section>
+    );
+
   return (
     <section className="space-y-4">
       <h2 className="text-xl font-semibold">Ani Colle</h2>
+      <SectionSwitch section={section} onSection={setSection} />
       <KindFilter
         kind={kind}
         onKind={setKind}
@@ -211,6 +224,8 @@ export default function Page() {
             )}
           </div>
         ))}
+
+      <ExportLinks />
 
       {selected && (
         <div
