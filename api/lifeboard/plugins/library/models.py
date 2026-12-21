@@ -1,6 +1,7 @@
 """Library tables and API schemas."""
 
 import re
+import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
@@ -117,6 +118,25 @@ class LibraryItemCollection(SQLModel, table=True):
 
     item_id: str = Field(primary_key=True)
     collection_id: str = Field(primary_key=True)
+
+
+class LibraryPhoto(SQLModel, table=True):
+    """One photo of an item. The bytes are a file in DATA_DIR/photos (photos.py); several rows
+    may name one file. No FK to the item, like the join rows: the item may not be here yet."""
+
+    __tablename__ = "library_photos"
+
+    id: str = Field(primary_key=True)
+    item_id: str = Field(index=True)
+    file: str  # <sha256 hex>.<jpg|png|webp>, never a path
+    content_type: str
+    width: int
+    height: int
+    bytes: int
+    sort_order: int = 0
+    created_at: datetime = Field(sa_column=Column(UTCDateTime, nullable=False))
+    updated_at: datetime = Field(sa_column=Column(UTCDateTime, nullable=False))
+    deleted_at: datetime | None = Field(default=None, sa_column=Column(UTCDateTime, nullable=True))
 
 
 class LibraryLookupCache(SQLModel, table=True):
@@ -384,6 +404,30 @@ class LibraryChanges(BaseModel):
 
     items: list[LibraryItemOut]
     more: bool  # ask again after the last one
+
+
+class PhotoOut(BaseModel):
+    id: str
+    item_id: str
+    url: str  # GET it with the session cookie; the same photo always gives the same bytes
+    content_type: str
+    width: int
+    height: int
+    bytes: int
+    sort_order: int
+    created_at: datetime
+
+
+class PhotoList(BaseModel):
+    """Live photos (of items not deleted), item by item in the order they were put in."""
+
+    photos: list[PhotoOut]
+
+
+class PhotoOrderIn(BaseModel):
+    """Body of PUT /items/{id}/photos/order: all of the item's photos, first one first."""
+
+    photo_ids: list[uuid.UUID] = PField(max_length=100)
 
 
 class LibraryCollectionIn(BaseModel):

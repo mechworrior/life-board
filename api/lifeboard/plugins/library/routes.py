@@ -54,9 +54,11 @@ from lifeboard.plugins.library.normalize import (
     normalize_text,
     parse_volume,
 )
+from lifeboard.plugins.library.photo_routes import router as photo_router
 from lifeboard.plugins.library.stats import CollectionStats, collection_stats
 
 router = APIRouter()
+router.include_router(photo_router)
 
 logger = logging.getLogger(__name__)
 

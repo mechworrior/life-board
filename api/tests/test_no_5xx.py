@@ -114,6 +114,63 @@ def _shapes(flows: dict[str, str]) -> dict[str, Callable[[str], str]]:
     }
 
 
+BOUNDARY = "lbphotos"
+
+
+def _multipart(*parts: tuple[str, bytes], boundary: str = BOUNDARY) -> tuple[bytes, str]:
+    """A multipart/form-data body of (header lines, content) parts, and its Content-Type."""
+    body = b""
+    for head, content in parts:
+        body += f"--{boundary}\r\n{head}\r\n\r\n".encode() + content + b"\r\n"
+    return body + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
+
+
+def _photo_corpus() -> list[tuple[str, bytes, str | None]]:
+    """Bodies for the photo upload (a multipart route): images that are not, and envelopes that
+    are broken. Other routes ignore them, which is part of the check."""
+    file_head = (
+        'Content-Disposition: form-data; name="file"; filename="p.jpg"\r\nContent-Type: image/jpeg'
+    )
+    png_head = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + b"\xff" * 17
+    cases: dict[str, tuple[bytes, str | None]] = {
+        "empty_file": _multipart((file_head, b"")),
+        "svg": _multipart((file_head, b'<svg xmlns="http://www.w3.org/2000/svg"/>')),
+        "png_header_garbage": _multipart((file_head, png_head)),
+        "png_huge_dims": _multipart((file_head, png_head[:16] + b"\x7f" * 8 + png_head[24:])),
+        "jpeg_marker_only": _multipart((file_head, b"\xff\xd8\xff")),
+        "jpeg_long_length": _multipart((file_head, b"\xff\xd8\xff\xe0\xff\xff" + b"\0" * 9)),
+        "webp_cut": _multipart((file_head, b"RIFF\xff\xff\xff\xffWEBPVP8L")),
+        "over_the_cap": _multipart((file_head, b"\xff\xd8\xff" + b"\0" * (8 * 1024 * 1024))),
+        "no_filename": _multipart(('Content-Disposition: form-data; name="file"', b"text")),
+        "nul_in_names": _multipart(
+            ('Content-Disposition: form-data; name="fi\0le"; filename="a\0.jpg"', b"x")
+        ),
+        "many_files": _multipart(*[(file_head, b"\xff\xd8\xff")] * 50),
+        "many_fields": _multipart(
+            *[(f'Content-Disposition: form-data; name="f{n}"', b"1") for n in range(300)]
+        ),
+        "long_field": _multipart(('Content-Disposition: form-data; name="x"', b"a" * 100_000)),
+        "no_boundary_end": (
+            f"--{BOUNDARY}\r\n{file_head}\r\n\r\nabc".encode(),
+            f"multipart/form-data; boundary={BOUNDARY}",
+        ),
+        "wrong_boundary": (
+            b"--other\r\n\r\nabc\r\n--other--",
+            f"multipart/form-data; boundary={BOUNDARY}",
+        ),
+        "no_boundary_param": (b"--x\r\n\r\n--x--", "multipart/form-data"),
+        "utf8_boundary": _multipart((file_head, b"x"), boundary="a b;c"),
+        "nested_multipart": _multipart(
+            ("Content-Type: multipart/mixed; boundary=in", b"--in\r\n\r\nx\r\n--in--")
+        ),
+        "binary_headers": (
+            b"--lbphotos\r\n\xff\xfe\r\n\r\nx\r\n--lbphotos--",
+            f"multipart/form-data; boundary={BOUNDARY}",
+        ),
+    }
+    return [(f"photo:{name}", body, ctype) for name, (body, ctype) in cases.items()]
+
+
 def _corpus(client: TestClient) -> list[tuple[str, bytes, str | None]]:
     """(id, raw body, Content-Type) for every hostile body, with real flow ids where a route
     would otherwise refuse the body before reaching the field."""
@@ -178,7 +235,7 @@ def _corpus(client: TestClient) -> list[tuple[str, bytes, str | None]]:
         ("top_null", b"null", JSON),
         ("top_true", b"true", JSON),
     ]
-    return corpus
+    return corpus + _photo_corpus()
 
 
 @pytest.mark.parametrize("signed_in", [False, True], ids=["anonymous", "signed-in"])
