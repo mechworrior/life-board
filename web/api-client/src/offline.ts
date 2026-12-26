@@ -1,6 +1,7 @@
 // What this device keeps in IndexedDB, shared by the shell and the plugins (ADR 0017):
 // - the queue: writes that could not reach the server, sent later through POST /api/sync;
-// - copies: a plugin's rows, kept to answer from while offline.
+// - copies: a plugin's rows, kept to answer from while offline;
+// - files: binary uploads (a photo) that wait for a connection; the plugin sends them.
 // Every function rejects where IndexedDB is missing or refused (private modes, a full disk);
 // callers then behave as if this module did not exist.
 import { createApiClient, isUnreachable } from "./client";
@@ -28,23 +29,28 @@ export const QUEUE_EVENT = "lifeboard:queue";
 
 // ---- database ----
 
-const STORES = ["queue", "rows", "copies"] as const;
+const STORES = ["queue", "rows", "copies", "files"] as const;
 type Store = (typeof STORES)[number];
 
 let opening: Promise<IDBDatabase> | undefined;
 
 function openDb(): Promise<IDBDatabase> {
   opening ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("lifeboard", 1);
-    request.onupgradeneeded = () => {
+    const request = indexedDB.open("lifeboard", 2);
+    request.onupgradeneeded = (event) => {
       const db = request.result;
-      // A key that autoIncrement handed out is never handed out again.
-      db.createObjectStore("queue", {
-        keyPath: "seq",
-        autoIncrement: true,
-      }).createIndex("row", ["plugin", "kind", "id"], { unique: true });
-      db.createObjectStore("rows"); // key: [copy name, row id]
-      db.createObjectStore("copies"); // key: copy name
+      if (event.oldVersion < 1) {
+        // A key that autoIncrement handed out is never handed out again.
+        db.createObjectStore("queue", {
+          keyPath: "seq",
+          autoIncrement: true,
+        }).createIndex("row", ["plugin", "kind", "id"], { unique: true });
+        db.createObjectStore("rows"); // key: [copy name, row id]
+        db.createObjectStore("copies"); // key: copy name
+      }
+      // Version 2: files that wait to be sent (photos).
+      if (event.oldVersion < 2)
+        db.createObjectStore("files", { keyPath: "id" });
     };
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
@@ -237,7 +243,34 @@ const lost = (seq: number) => ({
   kept: new Date().toISOString(),
 });
 
-export const discardQueued = (seq: number) => settle([{ seq }]);
+/**
+ * Whether discarding this entry also drops the files that wait for its row. Not when the server
+ * has the row (it lost to a newer one) or may have it (this entry replaced an older version): the
+ * files can still be sent there.
+ */
+export const discardDropsFiles = (entry: QueueEntry) =>
+  !entry.kept && !entry.edited;
+
+/** The files that wait for the row of an entry. */
+export const filesOfEntry = <F extends { plugin: string; parent: string }>(
+  entry: QueueEntry,
+  files: F[],
+) => files.filter((f) => f.plugin === entry.plugin && f.parent === entry.id);
+
+/** Drops an entry the user gave up, and with it the files that wait for its row (a photo of an
+ * item the server will never have). */
+export async function discardQueued(seq: number) {
+  await transact(["queue", "files"], "readwrite", async (store) => {
+    const entry = await result<QueueEntry | undefined>(store("queue").get(seq));
+    if (!entry) return;
+    await result(store("queue").delete(seq));
+    if (!discardDropsFiles(entry)) return;
+    const files = await result<StoredFile[]>(store("files").getAll());
+    for (const f of filesOfEntry(entry, files))
+      await result(store("files").delete(f.id));
+  });
+  changed();
+}
 
 /** Marks an entry as lost to a newer row, as sending it would. */
 export const keepQueued = (seq: number) => settle([lost(seq)]);
@@ -306,6 +339,115 @@ async function release(row: Row): Promise<boolean> {
     return entry !== undefined;
   });
   changed("added");
+  return found;
+}
+
+// ---- files ----
+
+// What IndexedDB holds: the bytes and the type, not the Blob. Every browser stores an ArrayBuffer
+// the same way, and the Blob that comes back is made by the page that reads it.
+interface StoredFile extends Omit<QueuedFile, "blob"> {
+  bytes: ArrayBuffer;
+  type: string;
+}
+
+const restore = ({ bytes, type, ...file }: StoredFile): QueuedFile => ({
+  ...file,
+  blob: new Blob([bytes], { type }),
+});
+
+/** A binary upload kept until its plugin has sent it (a photo made on a phone without signal). */
+export interface QueuedFile {
+  plugin: string;
+  id: string; // made on this device; the plugin sends it so that a retry is one upload
+  parent: string; // what it belongs to (the item's id)
+  blob: Blob;
+  label: string; // what the user calls it
+  queuedAt: string;
+  error?: string; // why the server refused it; such a file is not sent again by itself
+}
+
+/** What a plugin allows to wait on this device. */
+export interface FileLimits {
+  count: number;
+  bytes: number;
+}
+
+/** The files do not fit under the limits; the message says which one. */
+export class FileQueueFull extends Error {
+  constructor(readonly reason: "count" | "bytes") {
+    super(
+      reason === "count"
+        ? "Too many files are waiting."
+        : "Too much is waiting.",
+    );
+  }
+}
+
+/** Everything waiting for one plugin, oldest first, refused ones included. */
+export const listFiles = async (plugin: string) =>
+  (await listAllFiles()).filter((f) => f.plugin === plugin);
+
+/** Every file of every plugin, oldest first, refused ones included: what the Sync screen lists. */
+export const listAllFiles = () =>
+  transact(["files"], "readonly", async (store) =>
+    (await result<StoredFile[]>(store("files").getAll()))
+      .map(restore)
+      .sort(
+        (a, b) =>
+          a.queuedAt.localeCompare(b.queuedAt) || (a.id < b.id ? -1 : 1),
+      ),
+  );
+
+/** Every file of every plugin: what signing out would lose. */
+export const countFiles = () =>
+  transact(["files"], "readonly", (store) => result(store("files").count()));
+
+/** Keeps a file until it is sent. Refuses, as FileQueueFull, one that would pass the limits, and
+ * one whose id is already kept (it would replace that file). */
+export async function queueFile(
+  file: Omit<QueuedFile, "queuedAt" | "error">,
+  limits: FileLimits,
+) {
+  const { blob, ...rest } = file;
+  const bytes = await blob.arrayBuffer(); // before the transaction: it must not wait for this
+  await transact(["files"], "readwrite", async (store) => {
+    const mine = (await result<StoredFile[]>(store("files").getAll())).filter(
+      (f) => f.plugin === file.plugin,
+    );
+    if (mine.length >= limits.count) throw new FileQueueFull("count");
+    const used = mine.reduce((sum, f) => sum + f.bytes.byteLength, 0);
+    if (used + bytes.byteLength > limits.bytes)
+      throw new FileQueueFull("bytes");
+    await result(
+      store("files").add({
+        ...rest,
+        bytes,
+        type: blob.type,
+        queuedAt: new Date().toISOString(),
+      }),
+    );
+  });
+  persist();
+  changed("added");
+}
+
+/** The file has been sent, or the user dropped it. */
+export async function removeFile(id: string) {
+  await transact(["files"], "readwrite", (store) =>
+    result(store("files").delete(id)),
+  );
+  changed();
+}
+
+/** Marks a file as refused by the server, with the reason; false when it is gone meanwhile. */
+export async function refuseFile(id: string, error: string) {
+  const found = await transact(["files"], "readwrite", async (store) => {
+    const file = await result<QueuedFile | undefined>(store("files").get(id));
+    if (file) await result(store("files").put({ ...file, error }));
+    return file !== undefined;
+  });
+  changed();
   return found;
 }
 

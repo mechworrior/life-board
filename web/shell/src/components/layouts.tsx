@@ -9,7 +9,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { cn } from "@/lib/utils";
-import { useQueue } from "@/offline/hooks";
+import { useFiles, useQueue } from "@/offline/hooks";
 import { usePlugins, useVisiblePlugins } from "@/plugins-context";
 
 const linkBase =
@@ -21,9 +21,9 @@ function StaleApps() {
   return isStale ? <OfflineNotice what="apps" onRetry={refetch} /> : null;
 }
 
-// The Sync link's name and badge while something has not been sent.
+// The Sync link's name and badge while something has not been sent: entries and waiting files.
 function useUnsent() {
-  const { length } = useQueue();
+  const length = useQueue().length + useFiles().length;
   return (to: string) =>
     to === "/sync" && length > 0
       ? { count: length, name: `Sync, ${length} unsent` }

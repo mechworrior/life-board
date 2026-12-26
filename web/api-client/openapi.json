@@ -5566,7 +5566,7 @@
     },
     "/api/library/items/{item_id}/photos": {
       "post": {
-        "description": "Add one photo (multipart, field `file`, a JPEG, PNG or WebP of at most 8 MB). The type\nis read from the bytes. The same bytes twice are one file with two rows.",
+        "description": "Add one photo (multipart, field `file`, a JPEG, PNG or WebP of at most 8 MB). The type\nis read from the bytes. The same bytes twice are one file with two rows.\n\nWith the optional field `id` (a UUID chosen by the device) the upload is safe to repeat: the\nsame id with the same bytes for the same item answers 200 with the photo that is already\nthere (also if it has been deleted since; it is not brought back), and adds nothing. The same\nid with other bytes, or for another item, is 409.",
         "operationId": "upload_photo_api_library_items__item_id__photos_post",
         "parameters": [
           {
@@ -5588,6 +5588,10 @@
                   "file": {
                     "format": "binary",
                     "type": "string"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -5600,6 +5604,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoOut"
+                }
+              }
+            },
+            "description": "The photo was already added (same id)."
+          },
           "201": {
             "content": {
               "application/json": {

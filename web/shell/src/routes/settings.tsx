@@ -1,5 +1,6 @@
 import {
   clearOfflineData,
+  countFiles,
   listQueue,
   withSyncLock,
 } from "@lifeboard/api-client";
@@ -21,7 +22,10 @@ function Settings() {
     // Under the lock: nothing may be sent or copied to this device meanwhile.
     mutationFn: () =>
       withSyncLock(async () => {
-        const unsent = (await listQueue().catch(() => [])).length;
+        // Writes and files (photos) that wait; both go when the data is cleared.
+        const unsent =
+          (await listQueue().catch(() => [])).length +
+          (await countFiles().catch(() => 0));
         if (unsent > 0) {
           // Don't ask about a loss when the sign-out can't go through anyway.
           await checkSession();

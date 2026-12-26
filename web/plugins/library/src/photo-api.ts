@@ -1,4 +1,4 @@
-// Photos of an item (online only: the offline queue for them comes later).
+// Photos of an item. A photo that cannot be sent now goes to the device's photo queue (photo-queue.ts).
 import { ApiError, type PhotoOut, unwrap } from "@lifeboard/api-client";
 import {
   type QueryClient,
@@ -7,9 +7,10 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api } from "./items";
-import { PhotoError } from "./photos";
+import { PhotoError, photoForm } from "./photos";
 
 const KEY = ["library", "photos"] as const;
+const UPLOAD_TIMEOUT_MS = 30_000; // then the photo waits on the device instead
 
 export type Photos = ReadonlyMap<string, PhotoOut[]>;
 const NONE: PhotoOut[] = [];
@@ -45,15 +46,18 @@ const refetch = (qc: QueryClient) => qc.invalidateQueries({ queryKey: KEY });
 export function useUploadPhoto(itemId: string) {
   const qc = useQueryClient();
   return useMutation({
-    networkMode: "always", // offline: fail now and say so
-    mutationFn: async (photo: Blob): Promise<PhotoOut> => {
-      const form = new FormData();
-      form.append("file", photo, "photo.jpg");
+    networkMode: "always", // offline: fail now; the caller queues the photo
+    mutationFn: async (vars: {
+      id: string;
+      photo: Blob;
+    }): Promise<PhotoOut> => {
+      const form = photoForm(vars.id, vars.photo);
       return unwrap(
         await api().POST("/api/library/items/{item_id}/photos", {
           params: { path: { item_id: itemId } },
-          body: { file: "" }, // the form below is what is sent
+          body: { file: "" }, // the form above is what is sent
           bodySerializer: () => form,
+          signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
         }),
       );
     },

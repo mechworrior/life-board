@@ -27,5 +27,5 @@ export default {
     },
   ],
   offlineWrites: true,
-  pullOffline: async () => (await import("./offline")).pullItems(),
+  pullOffline: async () => (await import("./sync")).syncLibrary(),
 };

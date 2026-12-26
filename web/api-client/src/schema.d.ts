@@ -496,6 +496,11 @@ export interface paths {
          * Upload Photo
          * @description Add one photo (multipart, field `file`, a JPEG, PNG or WebP of at most 8 MB). The type
          *     is read from the bytes. The same bytes twice are one file with two rows.
+         *
+         *     With the optional field `id` (a UUID chosen by the device) the upload is safe to repeat: the
+         *     same id with the same bytes for the same item answers 200 with the photo that is already
+         *     there (also if it has been deleted since; it is not brought back), and adds nothing. The same
+         *     id with other bytes, or for another item, is 409.
          */
         post: operations["upload_photo_api_library_items__item_id__photos_post"];
         delete?: never;
@@ -3021,10 +3026,21 @@ export interface operations {
                 "multipart/form-data": {
                     /** Format: binary */
                     file: string;
+                    /** Format: uuid */
+                    id?: string;
                 };
             };
         };
         responses: {
+            /** @description The photo was already added (same id). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoOut"];
+                };
+            };
             /** @description Successful Response */
             201: {
                 headers: {

@@ -24,6 +24,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
 # A multipart envelope around the file: boundary lines and part headers.
 ENVELOPE = 16 * 1024
 FIELD = "file"
+ID_FIELD = "id"  # optional: the photo's id, chosen by the device (an offline queue sends it again)
 
 
 def photo_url(photo_id: str) -> str:
@@ -52,8 +53,9 @@ def _live_photos(item_id: str):  # noqa: ANN202
     )
 
 
-async def _read_upload(request: Request) -> bytes:
-    """The one file of a multipart body, at most MAX_BYTES, before anything is kept."""
+async def _read_upload(request: Request) -> tuple[bytes, str | None]:
+    """The one file of a multipart body, at most MAX_BYTES, before anything is kept; and the
+    photo id the device chose, if it sent one (a UUID, else 422)."""
     if not (request.headers.get("content-type") or "").lower().startswith("multipart/form-data"):
         raise HTTPException(status_code=415, detail="send the photo as multipart/form-data")
     declared = request.headers.get("content-length", "")
@@ -66,15 +68,24 @@ async def _read_upload(request: Request) -> bytes:
         if upload is None or isinstance(upload, str):
             raise HTTPException(status_code=422, detail=f"send the photo in the field {FIELD!r}")
         data = await upload.read(photos.MAX_BYTES + 1)
+        chosen = form.get(ID_FIELD)
     if len(data) > photos.MAX_BYTES:
         raise HTTPException(status_code=413, detail="the photo is too large (8 MB at most)")
-    return data
+    if chosen is None:
+        return data, None
+    try:
+        if not isinstance(chosen, str) or len(chosen) != 36:
+            raise ValueError
+        return data, str(uuid.UUID(chosen))
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"{ID_FIELD!r} must be a UUID") from None
 
 
 @router.post(
     "/items/{item_id}/photos",
     response_model=PhotoOut,
     status_code=201,
+    responses={200: {"model": PhotoOut, "description": "The photo was already added (same id)."}},
     # The body is read by hand (see _read_upload), so the schema is stated here.
     openapi_extra={
         "requestBody": {
@@ -84,18 +95,28 @@ async def _read_upload(request: Request) -> bytes:
                     "schema": {
                         "type": "object",
                         "required": [FIELD],
-                        "properties": {FIELD: {"type": "string", "format": "binary"}},
+                        "properties": {
+                            FIELD: {"type": "string", "format": "binary"},
+                            ID_FIELD: {"type": "string", "format": "uuid"},
+                        },
                     }
                 }
             },
         }
     },
 )
-async def upload_photo(item_id: uuid.UUID, request: Request, session: SessionDep) -> PhotoOut:
+async def upload_photo(
+    item_id: uuid.UUID, request: Request, response: Response, session: SessionDep
+) -> PhotoOut:
     """Add one photo (multipart, field `file`, a JPEG, PNG or WebP of at most 8 MB). The type
-    is read from the bytes. The same bytes twice are one file with two rows."""
+    is read from the bytes. The same bytes twice are one file with two rows.
+
+    With the optional field `id` (a UUID chosen by the device) the upload is safe to repeat: the
+    same id with the same bytes for the same item answers 200 with the photo that is already
+    there (also if it has been deleted since; it is not brought back), and adds nothing. The same
+    id with other bytes, or for another item, is 409."""
     key = str(item_id)
-    data = await _read_upload(request)
+    data, chosen = await _read_upload(request)
     try:
         found = photos.sniff(data)
     except photos.NotAnImage as exc:
@@ -105,6 +126,13 @@ async def upload_photo(item_id: uuid.UUID, request: Request, session: SessionDep
         item = session.get(LibraryItem, key)
         if item is None or item.deleted_at is not None:
             raise HTTPException(status_code=404, detail="item not found")
+        if chosen is not None and (same := session.get(LibraryPhoto, chosen)) is not None:
+            if same.item_id != key or same.file != photos.file_name(data, found.content_type):
+                raise HTTPException(
+                    status_code=409, detail="this photo id was used for another photo"
+                )
+            response.status_code = 200
+            return to_photo_out(same)
         live = session.exec(
             select(func.count(), func.max(LibraryPhoto.sort_order)).where(
                 LibraryPhoto.item_id == key, col(LibraryPhoto.deleted_at).is_(None)
@@ -115,7 +143,7 @@ async def upload_photo(item_id: uuid.UUID, request: Request, session: SessionDep
                 status_code=409, detail=f"an item holds at most {photos.MAX_PER_ITEM} photos"
             )
         row = LibraryPhoto(
-            id=str(uuid.uuid4()),
+            id=chosen or str(uuid.uuid4()),
             item_id=key,
             file=photos.store(data, found.content_type),
             content_type=found.content_type,

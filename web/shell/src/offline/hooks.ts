@@ -1,4 +1,4 @@
-import { isHeld, listQueue } from "@lifeboard/api-client";
+import { isHeld, listAllFiles, listQueue } from "@lifeboard/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { meQueryOptions } from "@/auth/session";
@@ -34,4 +34,15 @@ export function useQueue() {
     refetchInterval: (q) => (q.state.data?.held ? 1000 : false),
   });
   return data?.entries ?? [];
+}
+
+// The files (photos) that wait on this device for the server, refused ones included. startSync
+// refetches it when the queue changes, as it does the queue.
+export function useFiles() {
+  const { data } = useQuery({
+    queryKey: ["files"],
+    networkMode: "always",
+    queryFn: () => listAllFiles().catch(() => []), // no IndexedDB: nothing waits
+  });
+  return data ?? [];
 }

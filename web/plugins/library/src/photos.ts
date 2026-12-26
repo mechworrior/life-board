@@ -103,3 +103,12 @@ export async function resizePhoto(
     bitmap.close?.();
   }
 }
+
+/** The multipart form of an upload. The id is the photo's own: sending the same one again, as the
+ * queue may after a lost answer, adds nothing on the server. */
+export function photoForm(id: string, photo: Blob): FormData {
+  const form = new FormData();
+  form.append("id", id);
+  form.append("file", photo, "photo.jpg");
+  return form;
+}
