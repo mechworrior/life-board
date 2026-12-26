@@ -10,6 +10,8 @@ import {
   enqueue,
   isHeld,
   isUnreachable,
+  keepQueued,
+  listAllFiles,
   listFiles,
   listQueue,
   QUEUE_EVENT,
@@ -609,6 +611,65 @@ it("keeps files in order, refuses past the limits, and keeps each plugin's own c
     ["c", 6, "image/jpeg"],
   ]);
   expect(await countFiles()).toBe(3);
+});
+
+it("refuses a file whose id is already kept, and leaves the first one as it was", async () => {
+  await queueFile(file("a", 4), { count: 5, bytes: 100 });
+  await expect(
+    queueFile(file("a", 9), { count: 5, bytes: 100 }),
+  ).rejects.toThrow();
+  const [kept] = await listFiles("library");
+  expect(kept.blob.size).toBe(4);
+  expect(await countFiles()).toBe(1);
+});
+
+it("lists the files of every plugin, oldest first", async () => {
+  const limits = { count: 5, bytes: 100 };
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    for (const [id, plugin] of [
+      ["a", "library"],
+      ["x", "other"],
+      ["b", "library"],
+    ]) {
+      await queueFile(file(id, 1, plugin), limits);
+      vi.advanceTimersByTime(10);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  expect((await listAllFiles()).map((f) => f.id)).toEqual(["a", "x", "b"]);
+});
+
+it("discarding an entry drops the files that wait for its row, and only those", async () => {
+  const limits = { count: 5, bytes: 100 };
+  await enqueue(write("item")); // the row the files are for ("item")
+  await enqueue(write("elsewhere"));
+  await queueFile(file("a", 1), limits);
+  await queueFile({ ...file("b", 1), parent: "elsewhere" }, limits);
+  await queueFile({ ...file("c", 1, "other"), parent: "item" }, limits); // another plugin's
+  const [entry] = await listQueue();
+  await discardQueued(entry.seq);
+  expect((await listAllFiles()).map((f) => f.id)).toEqual(["b", "c"]);
+  expect(await listQueue()).toHaveLength(1);
+});
+
+it("discarding an entry that lost to a newer row, or replaced an older version, keeps the files", async () => {
+  const limits = { count: 5, bytes: 100 };
+  await enqueue(write("item"));
+  await queueFile(file("a", 1), limits);
+  await keepQueued((await listQueue())[0].seq); // the server has the row
+  await discardQueued((await listQueue())[0].seq);
+  expect(await listFiles("library")).toHaveLength(1);
+
+  await enqueue(write("edited", { body: at(1) }));
+  await editQueued(
+    { plugin: "library", kind: "items", id: "edited" },
+    (entry, updated_at) => ({ ...entry, body: { updated_at } }),
+  ); // the server may have the first version
+  await queueFile({ ...file("b", 1), parent: "edited" }, limits);
+  await discardQueued((await listQueue())[0].seq);
+  expect((await listFiles("library")).map((f) => f.id)).toEqual(["a", "b"]);
 });
 
 it("marks a file as refused with a reason, and says when it is gone", async () => {

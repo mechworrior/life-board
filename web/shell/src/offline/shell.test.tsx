@@ -4,11 +4,13 @@ import {
   clearOfflineData,
   discardQueued,
   enqueue,
+  listAllFiles,
   listFiles,
   listQueue,
   type QueuedWrite,
   queueFile,
   readCopy,
+  refuseFile,
   sendOrQueue,
   updateCopy,
   withSyncLock,
@@ -424,6 +426,68 @@ it("an entry that lost to a newer row offers no second try, which could only los
   expect(await screen.findByText(/newer change/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Discard/ })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /Try/ })).toBeNull();
+});
+
+const photo = (id: string, parent = "item", plugin = "library") =>
+  queueFile(
+    {
+      plugin,
+      id,
+      parent,
+      blob: new Blob(["x"], { type: "image/jpeg" }),
+      label: "Frieren",
+    },
+    { count: 20, bytes: 1000 },
+  );
+
+it("a photo that waits, or that the server refused, shows on the Sync screen and can be removed", async () => {
+  await photo("p1");
+  await photo("p2");
+  await refuseFile(
+    "p2",
+    "The server has no such item (it may have been deleted).",
+  );
+  open("/sync");
+  expect(await screen.findAllByText("Frieren")).toHaveLength(2);
+  expect(screen.queryByText("Everything is on the server.")).toBeNull();
+  expect(syncTab()).toHaveAccessibleName("Sync, 2 unsent");
+  expect(screen.getByText("Waiting to send")).toBeInTheDocument();
+  expect(screen.getByText(/The server has no such item/)).toBeInTheDocument();
+
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove photo 2: Frieren, not sent" }),
+  );
+  expect(await listFiles("library")).toHaveLength(2);
+  confirm.mockReturnValueOnce(true);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove photo 2: Frieren, not sent" }),
+  );
+  await waitFor(async () =>
+    expect((await listFiles("library")).map((f) => f.id)).toEqual(["p1"]),
+  );
+  expect(
+    screen.getByRole("button", {
+      name: "Remove photo 1: Frieren, waiting to send",
+    }),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(syncTab()).toHaveAccessibleName("Sync, 1 unsent"));
+});
+
+it("discarding an entry also drops its waiting photos, and the confirmation says so", async () => {
+  server.refuse = "title is too long";
+  await enqueue(write(1));
+  await photo("p1", "1", "dummy");
+  await photo("p2", "1"); // another app's file with the same parent id
+  await photo("p3", "other", "dummy");
+  open("/sync");
+  await screen.findByText(/title is too long/);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Discard: Book 1" }));
+  await waitFor(async () =>
+    expect((await listAllFiles()).map((f) => f.id)).toEqual(["p2", "p3"]),
+  );
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/1 photo/));
 });
 
 // ---- sign-out ----

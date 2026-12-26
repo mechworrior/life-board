@@ -243,7 +243,34 @@ const lost = (seq: number) => ({
   kept: new Date().toISOString(),
 });
 
-export const discardQueued = (seq: number) => settle([{ seq }]);
+/**
+ * Whether discarding this entry also drops the files that wait for its row. Not when the server
+ * has the row (it lost to a newer one) or may have it (this entry replaced an older version): the
+ * files can still be sent there.
+ */
+export const discardDropsFiles = (entry: QueueEntry) =>
+  !entry.kept && !entry.edited;
+
+/** The files that wait for the row of an entry. */
+export const filesOfEntry = <F extends { plugin: string; parent: string }>(
+  entry: QueueEntry,
+  files: F[],
+) => files.filter((f) => f.plugin === entry.plugin && f.parent === entry.id);
+
+/** Drops an entry the user gave up, and with it the files that wait for its row (a photo of an
+ * item the server will never have). */
+export async function discardQueued(seq: number) {
+  await transact(["queue", "files"], "readwrite", async (store) => {
+    const entry = await result<QueueEntry | undefined>(store("queue").get(seq));
+    if (!entry) return;
+    await result(store("queue").delete(seq));
+    if (!discardDropsFiles(entry)) return;
+    const files = await result<StoredFile[]>(store("files").getAll());
+    for (const f of filesOfEntry(entry, files))
+      await result(store("files").delete(f.id));
+  });
+  changed();
+}
 
 /** Marks an entry as lost to a newer row, as sending it would. */
 export const keepQueued = (seq: number) => settle([lost(seq)]);
@@ -358,23 +385,26 @@ export class FileQueueFull extends Error {
 }
 
 /** Everything waiting for one plugin, oldest first, refused ones included. */
-export const listFiles = (plugin: string) =>
-  transact(["files"], "readonly", async (store) => {
-    const all = await result<StoredFile[]>(store("files").getAll());
-    return all
+export const listFiles = async (plugin: string) =>
+  (await listAllFiles()).filter((f) => f.plugin === plugin);
+
+/** Every file of every plugin, oldest first, refused ones included: what the Sync screen lists. */
+export const listAllFiles = () =>
+  transact(["files"], "readonly", async (store) =>
+    (await result<StoredFile[]>(store("files").getAll()))
       .map(restore)
-      .filter((f) => f.plugin === plugin)
       .sort(
         (a, b) =>
           a.queuedAt.localeCompare(b.queuedAt) || (a.id < b.id ? -1 : 1),
-      );
-  });
+      ),
+  );
 
 /** Every file of every plugin: what signing out would lose. */
 export const countFiles = () =>
   transact(["files"], "readonly", (store) => result(store("files").count()));
 
-/** Keeps a file until it is sent. Refuses, as FileQueueFull, one that would pass the limits. */
+/** Keeps a file until it is sent. Refuses, as FileQueueFull, one that would pass the limits, and
+ * one whose id is already kept (it would replace that file). */
 export async function queueFile(
   file: Omit<QueuedFile, "queuedAt" | "error">,
   limits: FileLimits,
@@ -390,7 +420,7 @@ export async function queueFile(
     if (used + bytes.byteLength > limits.bytes)
       throw new FileQueueFull("bytes");
     await result(
-      store("files").put({
+      store("files").add({
         ...rest,
         bytes,
         type: blob.type,
