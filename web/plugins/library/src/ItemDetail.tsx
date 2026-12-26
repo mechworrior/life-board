@@ -175,7 +175,7 @@ function BookDetail({
           Back
         </button>
       </div>
-      <PhotoStrip item={item} unsent={Boolean((known as LocalItem).unsent)} />
+      <PhotoStrip item={item} unsent={(known as LocalItem).unsent} />
       {item.metadata_pending && (
         <p className="text-sm text-neutral-500">
           Details pending (NDL has not answered yet)

@@ -1,7 +1,14 @@
-import type { PhotoOut } from "@lifeboard/api-client";
+import "fake-indexeddb/auto";
+import {
+  clearOfflineData,
+  listFiles,
+  type PhotoOut,
+  refuseFile,
+} from "@lifeboard/api-client";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PhotoStrip } from "./PhotoStrip";
+import { MAX_QUEUED, queuePhoto } from "./photo-queue";
 import { makeItem, renderWithQuery } from "./test-utils";
 
 vi.mock("./photos", async (original) => ({
@@ -74,7 +81,11 @@ const choose = (files: File[]) =>
     target: { files },
   });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await clearOfflineData();
+  // jsdom has no object URLs; the strip shows its own preview of a waiting photo.
+  URL.createObjectURL = vi.fn(() => "blob:preview");
+  URL.revokeObjectURL = vi.fn();
   vi.spyOn(window, "confirm").mockReturnValue(true);
   appended = [];
   const append = FormData.prototype.append;
@@ -105,8 +116,10 @@ describe("PhotoStrip", () => {
     expect(post?.path).toBe(`/api/library/items/${ITEM.id}/photos`);
     expect(post?.csrf).toBe("1");
     expect(post?.contentType).toMatch(/^multipart\/form-data; boundary=/);
-    expect(appended).toHaveLength(1);
-    const [field, sent, filename] = appended[0] as Appended;
+    expect(appended.map(([field]) => field)).toEqual(["id", "file"]);
+    const [, sentId] = appended[0] as Appended;
+    expect(sentId).toMatch(/^[0-9a-f-]{36}$/); // the photo's own id: a retry adds nothing
+    const [field, sent, filename] = appended[1] as Appended;
     expect(field).toBe("file");
     expect(filename).toBe("photo.jpg");
     expect(sent.type).toBe("image/jpeg"); // the resized one, not the original
@@ -114,15 +127,46 @@ describe("PhotoStrip", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("says that photos need a connection when the server cannot be reached", async () => {
+  it("keeps a photo on the device when the server cannot be reached, and shows it as waiting", async () => {
     server([], () => {
       throw new TypeError("Failed to fetch");
     });
     renderWithQuery(<PhotoStrip item={ITEM} />);
     choose([new File(["raw"], "a.jpg", { type: "image/jpeg" })]);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Photos need a connection",
+    expect(
+      await screen.findByText(
+        /kept on this device and will be sent when you are online/,
+      ),
+    ).toBeVisible();
+    expect(await screen.findByText("Waiting to send")).toBeVisible();
+    expect(screen.getByAltText("Frieren (waiting to send)")).toHaveAttribute(
+      "src",
+      "blob:preview",
     );
+    expect(screen.queryByRole("alert")).toBeNull();
+    const [kept] = await listFiles("library");
+    expect([kept.parent, kept.blob.size, kept.blob.type]).toEqual([
+      ITEM.id,
+      5,
+      "image/jpeg",
+    ]);
+    // The try that failed carried the id the queue keeps, so a retry is the same photo.
+    expect(appended.find(([f]) => f === "id")?.[1]).toBe(kept.id);
+  });
+
+  it("keeps the photo too when the server answers 503", async () => {
+    server([], () => Response.json({}, { status: 503 }));
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    choose([new File(["raw"], "a.jpg", { type: "image/jpeg" })]);
+    expect(await screen.findByText("Waiting to send")).toBeVisible();
+  });
+
+  it("does not keep a photo the server refused", async () => {
+    server([], () => Response.json({ detail: "bad" }, { status: 422 }));
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    choose([new File(["raw"], "a.jpg", { type: "image/jpeg" })]);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(await listFiles("library")).toEqual([]);
   });
 
   it("shows why the server refused a photo", async () => {
@@ -139,13 +183,114 @@ describe("PhotoStrip", () => {
     );
   });
 
-  it("does not offer to add a photo to an item the server does not have yet", async () => {
+  it("takes a photo for an item that still waits to be sent, without asking the server", async () => {
+    const seen = server([]);
+    renderWithQuery(<PhotoStrip item={ITEM} unsent="waiting" />);
+    expect(screen.getByRole("button", { name: "Add photo" })).toBeEnabled();
+    expect(screen.getByText(/has not reached the server yet/)).toBeVisible();
+    choose([new File(["raw"], "a.jpg", { type: "image/jpeg" })]);
+    expect(await screen.findByText("Waiting to send")).toBeVisible();
+    expect(seen.some((s) => s.method === "POST")).toBe(false);
+    expect(await listFiles("library")).toHaveLength(1);
+  });
+
+  it("does not take a photo for an item the server refused", async () => {
     server([]);
-    renderWithQuery(<PhotoStrip item={ITEM} unsent />);
+    renderWithQuery(<PhotoStrip item={ITEM} unsent="refused" />);
     expect(screen.getByRole("button", { name: "Add photo" })).toBeDisabled();
+    expect(screen.getByText(/was not saved/)).toBeVisible();
+  });
+
+  it("shows a waiting photo of this item only, and removes it from the device after a confirmation", async () => {
+    server([]);
+    await queuePhoto(
+      ITEM.id,
+      "Frieren",
+      new Blob(["a"], { type: "image/jpeg" }),
+      "a1",
+    );
+    await queuePhoto(
+      "other-item",
+      "Other",
+      new Blob(["b"], { type: "image/jpeg" }),
+      "b1",
+    );
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    expect(await screen.findAllByText("Waiting to send")).toHaveLength(1);
+
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove waiting photo" }),
+    );
+    expect(await listFiles("library")).toHaveLength(2);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove waiting photo" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Waiting to send")).toBeNull(),
+    );
+    expect((await listFiles("library")).map((f) => f.id)).toEqual(["b1"]);
+  });
+
+  it("shows the server's reason for a photo it would not take, and keeps it until it is removed", async () => {
+    server([]);
+    await queuePhoto(
+      ITEM.id,
+      "Frieren",
+      new Blob(["a"], { type: "image/jpeg" }),
+      "a1",
+    );
+    await refuseFile(
+      "a1",
+      "The server refused the photo: an item holds at most 20 photos.",
+    );
+    renderWithQuery(<PhotoStrip item={ITEM} />);
     expect(
-      screen.getByText(/once this item has reached the server/),
+      await screen.findByText(
+        /Not sent\. The server refused the photo: an item holds at most 20/,
+      ),
     ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove waiting photo" }),
+    );
+    await waitFor(() => expect(screen.queryByText(/Not sent/)).toBeNull());
+    expect(await listFiles("library")).toEqual([]);
+  });
+
+  it("counts the waiting photos toward the 20 an item holds", async () => {
+    const held = Array.from({ length: 15 }, (_, i) => photo(i + 1));
+    server(held);
+    for (let n = 0; n < 5; n++)
+      await queuePhoto(
+        ITEM.id,
+        "Frieren",
+        new Blob(["a"], { type: "image/jpeg" }),
+        `w${n}`,
+      );
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    await screen.findAllByText("Waiting to send");
+    expect(screen.getByRole("button", { name: "Add photo" })).toBeDisabled();
+    expect(screen.getByText(/at most 20 photos/)).toBeVisible();
+  });
+
+  it("says so when the device already holds as many waiting photos as it may", async () => {
+    server([], () => {
+      throw new TypeError("Failed to fetch");
+    });
+    for (let n = 0; n < MAX_QUEUED; n++)
+      await queuePhoto(
+        `item-${n}`,
+        "t",
+        new Blob(["a"], { type: "image/jpeg" }),
+        `w${n}`,
+      );
+    renderWithQuery(<PhotoStrip item={ITEM} />);
+    choose([new File(["raw"], "a.jpg", { type: "image/jpeg" })]);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "20 photos are already waiting on this device",
+    );
+    expect(await listFiles("library")).toHaveLength(MAX_QUEUED);
   });
 
   it("opens a photo large, and deletes it after a confirmation", async () => {

@@ -132,7 +132,7 @@ export function CollectibleDetail({
           Back
         </button>
       </div>
-      <PhotoStrip item={item} unsent={Boolean((known as LocalItem).unsent)} />
+      <PhotoStrip item={item} unsent={(known as LocalItem).unsent} />
       <CollectibleFields
         key={item.id}
         main={groups.main}

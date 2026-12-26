@@ -1,5 +1,11 @@
-import type { LibraryItemOut, PhotoOut } from "@lifeboard/api-client";
+import {
+  ApiError,
+  isUnreachable,
+  type LibraryItemOut,
+  type PhotoOut,
+} from "@lifeboard/api-client";
 import { useEffect, useRef, useState } from "react";
+import type { LocalItem } from "./offline";
 import {
   photoProblem,
   useDeletePhoto,
@@ -8,6 +14,12 @@ import {
   usePhotosOf,
   useUploadPhoto,
 } from "./photo-api";
+import {
+  queuePhoto,
+  removeWaitingPhoto,
+  useWaitingPhotos,
+  type WaitingPhoto,
+} from "./photo-queue";
 import { PHOTOS_PER_ITEM, resizePhoto } from "./photos";
 import { itemTitle, secondaryBtn } from "./ui";
 
@@ -16,56 +28,87 @@ const hasCamera = () =>
   typeof window.matchMedia === "function" &&
   window.matchMedia("(pointer: coarse)").matches;
 
-// The photos of one item: a strip of thumbnails, a viewer on tap, and buttons to add. Photos
-// need the server (the offline queue for them comes later), so offline it says so.
+// Whether a failed upload is worth keeping: no answer, or the server broke.
+const canWait = (error: unknown) =>
+  isUnreachable(error) || (error instanceof ApiError && error.status >= 500);
+
+// The photos of one item: a strip of thumbnails, a viewer on tap, and buttons to add. A photo
+// that cannot be sent now (no connection, or its item has not reached the server) is kept on the
+// device and shown as waiting; the shell's sync sends it (photo-queue.ts).
 export function PhotoStrip({
   item,
   unsent,
 }: {
   item: LibraryItemOut;
-  // The item is still waiting on this device: the server has no row to attach a photo to.
-  unsent?: boolean;
+  // The item is still on this device only (the server has no row yet): photos wait for it.
+  unsent?: LocalItem["unsent"];
 }) {
   const photos = usePhotosOf(item.id);
+  const waiting = useWaitingPhotos(item.id);
   const upload = useUploadPhoto(item.id);
   const [problem, setProblem] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null); // the thumbnail to give focus back to
   const files = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const deleted = item.deleted_at !== null;
-  const full = photos.length >= PHOTOS_PER_ITEM;
-  const blocked = unsent
-    ? "Photos can be added once this item has reached the server."
-    : deleted
-      ? "This item has been deleted."
-      : full
-        ? `An item holds at most ${PHOTOS_PER_ITEM} photos.`
-        : "";
+  // A refused photo is not counted: the server did not take a place for it.
+  const counted = photos.length + waiting.filter((w) => !w.error).length;
+  const full = counted >= PHOTOS_PER_ITEM;
+  const blocked =
+    unsent === "refused"
+      ? "This item was not saved. Fix or discard it on the Sync screen before adding photos."
+      : deleted
+        ? "Photos cannot be added to a deleted item."
+        : full
+          ? `An item holds at most ${PHOTOS_PER_ITEM} photos.`
+          : "";
 
   async function add(chosen: FileList | null) {
     if (!chosen || chosen.length === 0) return;
     setProblem("");
+    setNotice("");
     setBusy(true);
-    const room = Math.max(0, PHOTOS_PER_ITEM - photos.length);
+    const room = Math.max(0, PHOTOS_PER_ITEM - counted);
     const take = [...chosen].slice(0, room);
     const left = chosen.length - take.length;
     let added = 0;
+    let queued = 0;
+    const title = itemTitle(item);
     try {
       for (const file of take) {
-        await upload.mutateAsync(await resizePhoto(file));
-        added += 1;
+        const small = await resizePhoto(file);
+        const id = crypto.randomUUID(); // the same id on every try: the server adds it once
+        if (unsent) {
+          await queuePhoto(item.id, title, small, id);
+          queued += 1;
+          continue;
+        }
+        try {
+          await upload.mutateAsync({ id, photo: small });
+          added += 1;
+        } catch (error) {
+          if (!canWait(error)) throw error;
+          await queuePhoto(item.id, title, small, id);
+          queued += 1;
+        }
       }
+      if (queued > 0)
+        setNotice(
+          `${queued} ${queued === 1 ? "photo is" : "photos are"} kept on this device and will be sent when you are online.`,
+        );
       if (left > 0)
         setProblem(
           `Only ${take.length} more ${take.length === 1 ? "photo fits" : "photos fit"}; ${left} ${left === 1 ? "was" : "were"} not added.`,
         );
     } catch (error) {
       const base = photoProblem(error);
+      const done = added + queued;
       setProblem(
-        added > 0
-          ? `${base} ${added} ${added === 1 ? "photo was" : "photos were"} added before it failed.`
+        done > 0
+          ? `${base} ${done} ${done === 1 ? "photo was" : "photos were"} added before it failed.`
           : base,
       );
     } finally {
@@ -79,7 +122,7 @@ export function PhotoStrip({
   return (
     <section className="space-y-2" aria-label="Photos">
       <p className="text-sm font-medium">Photos</p>
-      {photos.length > 0 && (
+      {photos.length + waiting.length > 0 && (
         <ul className="flex gap-2 overflow-x-auto pb-1">
           {photos.map((p, i) => (
             <li key={p.id} className="shrink-0">
@@ -101,6 +144,9 @@ export function PhotoStrip({
                 />
               </button>
             </li>
+          ))}
+          {waiting.map((w) => (
+            <WaitingThumb key={w.id} photo={w} title={title} />
           ))}
         </ul>
       )}
@@ -144,15 +190,22 @@ export function PhotoStrip({
         />
       </div>
       {busy && <p role="status">Sending the photo...</p>}
+      {unsent && unsent !== "refused" && (
+        <p className="text-xs text-neutral-500">
+          This item has not reached the server yet. Its photos are sent after
+          it.
+        </p>
+      )}
       {blocked && <p className="text-xs text-neutral-500">{blocked}</p>}
+      {notice && <p role="status">{notice}</p>}
       {problem && (
         <p role="alert" className="text-sm text-red-700">
           {problem}
         </p>
       )}
       <p className="text-xs text-neutral-500">
-        Photos need a connection to the server; they are not kept on this
-        device.
+        Without a connection a photo is kept on this device and sent when you
+        are online.
       </p>
       {viewing && (
         <PhotoViewer
@@ -166,6 +219,68 @@ export function PhotoStrip({
         />
       )}
     </section>
+  );
+}
+
+// A photo that is still on this device: its own preview, and why it has not been sent.
+function WaitingThumb({
+  photo,
+  title,
+}: {
+  photo: WaitingPhoto;
+  title: string;
+}) {
+  const [url, setUrl] = useState("");
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    if (typeof URL.createObjectURL !== "function") return;
+    const made = URL.createObjectURL(photo.blob);
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [photo.blob]);
+
+  function drop() {
+    const text = photo.error
+      ? "Remove this photo from this device? The server did not take it."
+      : "Remove this photo from this device? It has not been sent yet.";
+    if (!window.confirm(text)) return;
+    removeWaitingPhoto(photo.id).catch(() =>
+      setProblem("The photo could not be removed. Try again."),
+    );
+  }
+
+  return (
+    <li className="w-24 shrink-0 space-y-1">
+      {url ? (
+        <img
+          src={url}
+          alt={`${title} (waiting to send)`}
+          width={64}
+          height={64}
+          className={`size-16 rounded-md border object-cover ${photo.error ? "" : "opacity-70"}`}
+        />
+      ) : (
+        <div className="size-16 rounded-md border bg-neutral-100" />
+      )}
+      <p
+        className={`text-xs ${photo.error ? "text-red-700" : "text-neutral-500"}`}
+      >
+        {photo.error ? `Not sent. ${photo.error}` : "Waiting to send"}
+      </p>
+      {problem && (
+        <p role="alert" className="text-xs text-red-700">
+          {problem}
+        </p>
+      )}
+      <button
+        type="button"
+        className="text-xs underline"
+        aria-label="Remove waiting photo"
+        onClick={drop}
+      >
+        Remove
+      </button>
+    </li>
   );
 }
 

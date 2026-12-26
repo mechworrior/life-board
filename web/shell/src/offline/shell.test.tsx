@@ -4,8 +4,10 @@ import {
   clearOfflineData,
   discardQueued,
   enqueue,
+  listFiles,
   listQueue,
   type QueuedWrite,
+  queueFile,
   readCopy,
   sendOrQueue,
   updateCopy,
@@ -447,6 +449,33 @@ it("signing out warns about unsent entries, then forgets everything", async () =
   await screen.findByText("Sign in to Life-Board");
   expect(await listQueue()).toEqual([]);
   expect(localStorage).toHaveLength(0);
+});
+
+it("signing out warns about a photo that waits to be sent, then forgets it", async () => {
+  open("/settings");
+  await screen.findByRole("button", { name: "Log out" });
+  await queueFile(
+    {
+      plugin: "library",
+      id: "p1",
+      parent: "item",
+      blob: new Blob(["x"], { type: "image/jpeg" }),
+      label: "Frieren",
+    },
+    { count: 20, bytes: 1000 },
+  );
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+  click("Log out");
+  await waitFor(() =>
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/1 unsent/)),
+  );
+  expect(server.session).toBe(true);
+  expect(await listFiles("library")).toHaveLength(1);
+
+  confirm.mockReturnValueOnce(true);
+  click("Log out");
+  await screen.findByText("Sign in to Life-Board");
+  expect(await listFiles("library")).toEqual([]);
 });
 
 it("a sign-out the server did not take forgets nothing, and asks nothing when all is sent", async () => {

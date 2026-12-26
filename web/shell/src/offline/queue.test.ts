@@ -4,16 +4,21 @@ import {
   clearCopies,
   clearOfflineData,
   copyCursor,
+  countFiles,
   discardQueued,
   editQueued,
   enqueue,
   isHeld,
   isUnreachable,
+  listFiles,
   listQueue,
   QUEUE_EVENT,
   type QueuedWrite,
+  queueFile,
   readCopy,
   refreshCopy,
+  refuseFile,
+  removeFile,
   retryQueued,
   sendOrQueue,
   sendQueue,
@@ -573,4 +578,64 @@ it("sendOrQueue: no answer, and signed out in another tab meanwhile: the save fa
   ).rejects.toThrow("Failed to fetch");
   window.removeEventListener(QUEUE_EVENT, count);
   expect(await listQueue()).toEqual([]);
+});
+
+// ---- files (photos that wait) ----
+
+const file = (id: string, size: number, plugin = "library") => ({
+  plugin,
+  id,
+  parent: "item",
+  blob: new Blob([new Uint8Array(size)], { type: "image/jpeg" }),
+  label: `Photo ${id}`,
+});
+
+it("keeps files in order, refuses past the limits, and keeps each plugin's own count", async () => {
+  const limits = { count: 2, bytes: 10 };
+  await queueFile(file("a", 4), limits);
+  await queueFile(file("b", 4), limits);
+  await expect(queueFile(file("c", 1), limits)).rejects.toMatchObject({
+    reason: "count",
+  });
+  await queueFile(file("x", 9, "other"), limits); // another plugin has its own room
+  await removeFile("b");
+  await expect(queueFile(file("c", 7), limits)).rejects.toMatchObject({
+    reason: "bytes",
+  });
+  await queueFile(file("c", 6), limits);
+  const mine = await listFiles("library");
+  expect(mine.map((f) => [f.id, f.blob.size, f.blob.type])).toEqual([
+    ["a", 4, "image/jpeg"],
+    ["c", 6, "image/jpeg"],
+  ]);
+  expect(await countFiles()).toBe(3);
+});
+
+it("marks a file as refused with a reason, and says when it is gone", async () => {
+  await queueFile(file("a", 1), { count: 5, bytes: 100 });
+  expect(await refuseFile("a", "no")).toBe(true);
+  expect((await listFiles("library"))[0].error).toBe("no");
+  await removeFile("a");
+  expect(await refuseFile("a", "no")).toBe(false);
+});
+
+it("an ended session keeps the files; signing out forgets them", async () => {
+  await queueFile(file("a", 1), { count: 5, bytes: 100 });
+  await clearCopies();
+  expect(await listFiles("library")).toHaveLength(1);
+  await clearOfflineData();
+  expect(await listFiles("library")).toEqual([]);
+});
+
+it("tells the window and other tabs when files change", async () => {
+  const seen = vi.fn();
+  window.addEventListener(QUEUE_EVENT, seen);
+  await queueFile(file("a", 1), { count: 5, bytes: 100 });
+  expect(seen).toHaveBeenLastCalledWith(
+    expect.objectContaining({ detail: "added" }), // so the shell sends it
+  );
+  seen.mockClear();
+  await removeFile("a");
+  window.removeEventListener(QUEUE_EVENT, seen);
+  expect(seen).toHaveBeenCalled(); // so lists of waiting files refresh
 });
