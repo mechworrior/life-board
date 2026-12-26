@@ -502,7 +502,7 @@ test("signing out leaves nothing on the device", async ({ browser }) => {
         .filter((url) => /^\/(api|mcp)\b/.test(new URL(url).pathname)),
     };
   });
-  expect(left).toEqual({ rows: [0, 0, 0], remembered: [], data: [] });
+  expect(left).toEqual({ rows: [0, 0, 0, 0], remembered: [], data: [] });
   await context.close();
 });
 
