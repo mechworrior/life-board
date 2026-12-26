@@ -131,6 +131,7 @@ def _photo_corpus() -> list[tuple[str, bytes, str | None]]:
     file_head = (
         'Content-Disposition: form-data; name="file"; filename="p.jpg"\r\nContent-Type: image/jpeg'
     )
+    id_head = 'Content-Disposition: form-data; name="id"'
     png_head = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + b"\xff" * 17
     cases: dict[str, tuple[bytes, str | None]] = {
         "empty_file": _multipart((file_head, b"")),
@@ -144,6 +145,18 @@ def _photo_corpus() -> list[tuple[str, bytes, str | None]]:
         "no_filename": _multipart(('Content-Disposition: form-data; name="file"', b"text")),
         "nul_in_names": _multipart(
             ('Content-Disposition: form-data; name="fi\0le"; filename="a\0.jpg"', b"x")
+        ),
+        "id_not_a_uuid": _multipart((file_head, b"\xff\xd8\xff"), (id_head, b"nope")),
+        "id_long": _multipart((file_head, b"\xff\xd8\xff"), (id_head, b"a" * 5000)),
+        "id_nul_and_utf8": _multipart((file_head, b"\xff\xd8\xff"), (id_head, b"\0\xff\xfe")),
+        "id_as_a_file": _multipart(
+            (file_head, b"\xff\xd8\xff"),
+            ('Content-Disposition: form-data; name="id"; filename="x"', b"y"),
+        ),
+        "id_twice": _multipart(
+            (file_head, b"\xff\xd8\xff"),
+            (id_head, b"6f1a3c9e-0000-4000-8000-000000000001"),
+            (id_head, b"6f1a3c9e-0000-4000-8000-000000000002"),
         ),
         "many_files": _multipart(*[(file_head, b"\xff\xd8\xff")] * 50),
         "many_fields": _multipart(

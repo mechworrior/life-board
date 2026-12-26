@@ -428,3 +428,98 @@ def test_a_damaged_image_is_refused_or_kept_but_never_a_5xx(client: TestClient) 
         seen.add(r.status_code)
         assert r.status_code in (201, 409, 422), (data, r.text)
     assert seen >= {201, 422} or seen >= {409, 422}
+
+
+# ---- a photo id chosen by the device (the offline queue sends a photo again until it is answered)
+
+
+def upload_as(client: TestClient, item_id: str, photo_id: object, data: bytes):
+    return client.post(
+        f"/api/library/items/{item_id}/photos",
+        files={"file": ("p.jpg", data, "image/jpeg")},
+        data={"id": photo_id},
+    )
+
+
+def rows(session: Session) -> list[LibraryPhoto]:
+    return list(session.exec(select(LibraryPhoto)))
+
+
+def test_a_chosen_id_is_the_photo_id_and_sending_it_again_adds_nothing(
+    client: TestClient, library_session: Session, data_dir: Path
+) -> None:
+    item_id, photo_id, data = item(client), str(uuid.uuid4()), jpeg()
+    first = upload_as(client, item_id, photo_id, data)
+    assert first.status_code == 201, first.text
+    assert first.json()["id"] == photo_id
+
+    again = upload_as(client, item_id, photo_id, data)
+    assert again.status_code == 200, again.text
+    assert again.json() == first.json()
+    library_session.expire_all()
+    assert [r.id for r in rows(library_session)] == [photo_id]
+    assert len(folder(data_dir)) == 1
+    assert [p["id"] for p in client.get("/api/library/photos").json()["photos"]] == [photo_id]
+
+
+def test_a_retry_still_works_when_the_item_has_since_reached_its_cap(client: TestClient) -> None:
+    item_id, photo_id = item(client), str(uuid.uuid4())
+    assert upload_as(client, item_id, photo_id, jpeg(5, 4)).status_code == 201
+    for n in range(photos.MAX_PER_ITEM - 1):
+        assert upload(client, item_id, jpeg(6 + n, 4)).status_code == 201
+    assert upload(client, item_id, jpeg(99, 4)).status_code == 409  # full
+    again = upload_as(client, item_id, photo_id, jpeg(5, 4))
+    assert again.status_code == 200
+    assert again.json()["id"] == photo_id
+
+
+def test_a_chosen_id_with_other_bytes_or_another_item_is_a_409(
+    client: TestClient, library_session: Session
+) -> None:
+    item_id, other_item, photo_id = item(client), item(client), str(uuid.uuid4())
+    assert upload_as(client, item_id, photo_id, jpeg(5, 4)).status_code == 201
+    different = upload_as(client, item_id, photo_id, jpeg(6, 4))
+    assert different.status_code == 409
+    elsewhere = upload_as(client, other_item, photo_id, jpeg(5, 4))
+    assert elsewhere.status_code == 409
+    library_session.expire_all()
+    (only,) = rows(library_session)
+    assert (only.id, only.item_id, only.width) == (photo_id, item_id, 5)
+
+
+def test_a_retry_after_the_photo_was_deleted_does_not_bring_it_back(
+    client: TestClient, library_session: Session
+) -> None:
+    item_id, photo_id, data = item(client), str(uuid.uuid4()), jpeg()
+    assert upload_as(client, item_id, photo_id, data).status_code == 201
+    assert client.delete(f"/api/library/photos/{photo_id}").status_code == 204
+    again = upload_as(client, item_id, photo_id, data)
+    assert again.status_code == 200
+    assert client.get("/api/library/photos").json() == {"photos": []}
+    library_session.expire_all()
+    assert len(rows(library_session)) == 1
+
+
+def test_a_chosen_id_for_a_missing_item_is_404_and_adds_nothing(
+    client: TestClient, library_session: Session
+) -> None:
+    r = upload_as(client, str(uuid.uuid4()), str(uuid.uuid4()), jpeg())
+    assert r.status_code == 404
+    assert rows(library_session) == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", "nope", "0" * 36, "{" + str(uuid.uuid4()) + "}", " " + str(uuid.uuid4()), "\u00e9" * 36],
+)
+def test_a_chosen_id_must_be_a_uuid(client: TestClient, library_session: Session, bad: str) -> None:
+    r = upload_as(client, item(client), bad, jpeg())
+    assert r.status_code == 422, r.text
+    assert rows(library_session) == []
+
+
+def test_without_an_id_a_new_one_is_made_each_time(client: TestClient) -> None:
+    item_id, data = item(client), jpeg()
+    a, b = upload(client, item_id, data), upload(client, item_id, data)
+    assert (a.status_code, b.status_code) == (201, 201)
+    assert a.json()["id"] != b.json()["id"]

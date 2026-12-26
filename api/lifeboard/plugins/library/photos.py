@@ -147,11 +147,16 @@ def photos_dir() -> Path:
     return get_settings().data_dir / "photos"
 
 
+def file_name(data: bytes, content_type: str) -> str:
+    """The name these bytes are stored under."""
+    return f"{hashlib.sha256(data).hexdigest()}.{EXTENSIONS[content_type]}"
+
+
 def store(data: bytes, content_type: str) -> str:
     """Write the bytes under their hash and return the file name. Bytes already there are not
     written again. A temp name in the same folder, fsync, then rename: a reader or a backup
     sees the whole file or none."""
-    name = f"{hashlib.sha256(data).hexdigest()}.{EXTENSIONS[content_type]}"
+    name = file_name(data, content_type)
     folder = photos_dir()
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
