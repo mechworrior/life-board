@@ -21,6 +21,7 @@ from lifeboard.plugins.library.models import (
     LibraryCollectionOut,
     LibraryItem,
     LibraryItemOut,
+    LibraryPhoto,
     to_out,
 )
 
@@ -32,6 +33,21 @@ FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "�
 BOM = "\ufeff"
 
 
+class ExportPhoto(BaseModel):
+    """A photo row. The bytes are the file `file` in DATA_DIR/photos, which the export does not
+    hold: the export plus that folder is a full copy."""
+
+    id: str
+    file: str
+    content_type: str
+    width: int
+    height: int
+    bytes: int
+    sort_order: int
+    created_at: datetime
+    deleted_at: datetime | None
+
+
 class ExportItem(LibraryItemOut):
     """An item as the API returns it, plus the attrs exactly as stored."""
 
@@ -40,6 +56,11 @@ class ExportItem(LibraryItemOut):
         None,
         description="The attrs column as stored, before the model drops unknown keys or "
         "re-types values; `attrs` is the same data as the API returns it.",
+    )
+    photos: list[ExportPhoto] = Field(
+        [],
+        description="The item's photo rows in their order (deleted ones only with "
+        "include_deleted). Each names a file of DATA_DIR/photos.",
     )
 
 
@@ -50,6 +71,7 @@ class DamagedItem(BaseModel):
     damaged: Literal[True] = True
     id: str
     raw: dict[str, Any] = Field(description="Every column of the row as stored, as JSON.")
+    photos: list[ExportPhoto] = Field([], description="As on a normal item.")
 
 
 class LibraryExport(BaseModel):
@@ -76,16 +98,18 @@ def _json_safe(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str, ensure_ascii=True))
 
 
-def export_item(row: LibraryItem) -> ExportItem | DamagedItem:
+def export_item(
+    row: LibraryItem, photos: list[ExportPhoto] | None = None
+) -> ExportItem | DamagedItem:
     try:
         out = to_out(row)
-        item = ExportItem(**dict(out), stored_attrs=_json_safe(row.attrs))
+        item = ExportItem(**dict(out), stored_attrs=_json_safe(row.attrs), photos=photos or [])
         item.model_dump(mode="json")  # a row that cannot be written out is damaged too
         return item
     except Exception:  # noqa: BLE001 (any failure on one row must not stop the export)
         raw = {name: _json_safe(getattr(row, name, None)) for name in LibraryItem.model_fields}
         raw["metadata"] = raw.pop("lookup_metadata", None)
-        return DamagedItem(id=str(row.id), raw=raw)
+        return DamagedItem(id=str(row.id), raw=raw, photos=photos or [])
 
 
 def build_export(session: Session, *, include_deleted: bool, now: datetime) -> LibraryExport:
@@ -96,10 +120,18 @@ def build_export(session: Session, *, include_deleted: bool, now: datetime) -> L
     if not include_deleted:
         items = items.where(col(LibraryItem.deleted_at).is_(None))
         collections = collections.where(col(LibraryCollection.deleted_at).is_(None))
+    photo_rows = select(LibraryPhoto).order_by(
+        col(LibraryPhoto.sort_order), col(LibraryPhoto.created_at), col(LibraryPhoto.id)
+    )
+    if not include_deleted:
+        photo_rows = photo_rows.where(col(LibraryPhoto.deleted_at).is_(None))
+    photos: dict[str, list[ExportPhoto]] = {}
+    for photo in session.exec(photo_rows):
+        photos.setdefault(photo.item_id, []).append(ExportPhoto.model_validate(photo.model_dump()))
     return LibraryExport(
         exported_at=now,
         include_deleted=include_deleted,
-        items=[export_item(r) for r in session.exec(items)],
+        items=[export_item(r, photos.get(str(r.id))) for r in session.exec(items)],
         collections=[
             LibraryCollectionOut.model_validate(r.model_dump()) for r in session.exec(collections)
         ],

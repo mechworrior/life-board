@@ -8,6 +8,7 @@ import {
   KindFilter,
   listed,
 } from "./KindFilter";
+import { ListThumb } from "./PhotoStrip";
 import { ExportLinks, type Section, SectionSwitch, Spend } from "./Spend";
 import {
   CopyNote,
@@ -97,10 +98,15 @@ export default function MobilePage() {
                     className="flex w-full items-center justify-between gap-2 py-3 text-left"
                     onClick={() => setSelected(item)}
                   >
-                    <span>
-                      <span className="block text-base">{itemTitle(item)}</span>
-                      <span className="block text-xs text-neutral-500">
-                        {subline(item)}
+                    <span className="flex min-w-0 items-center gap-3">
+                      <ListThumb itemId={item.id} size={48} />
+                      <span>
+                        <span className="block text-base">
+                          {itemTitle(item)}
+                        </span>
+                        <span className="block text-xs text-neutral-500">
+                          {subline(item)}
+                        </span>
                       </span>
                     </span>
                     <span className="flex flex-wrap justify-end gap-1">

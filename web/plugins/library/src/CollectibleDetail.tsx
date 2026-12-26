@@ -16,6 +16,8 @@ import {
   valuesOf,
 } from "./collectible";
 import { KIND_LABEL, STATUSES } from "./lib";
+import type { LocalItem } from "./offline";
+import { PhotoStrip } from "./PhotoStrip";
 import { type DetailHandle, itemTitle, primaryBtn, secondaryBtn } from "./ui";
 
 const sameValue = (a: string, b: string) => a === b;
@@ -130,6 +132,7 @@ export function CollectibleDetail({
           Back
         </button>
       </div>
+      <PhotoStrip item={item} unsent={Boolean((known as LocalItem).unsent)} />
       <CollectibleFields
         key={item.id}
         main={groups.main}

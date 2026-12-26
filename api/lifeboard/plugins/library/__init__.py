@@ -26,6 +26,7 @@ from lifeboard.plugins.library.models import (
     LibraryItem,
     LibraryItemCollection,
     LibraryLookupCache,
+    LibraryPhoto,
 )
 from lifeboard.plugins.library.retry_job import JOBS
 from lifeboard.plugins.library.routes import SYNC, router
@@ -50,6 +51,7 @@ class LibraryPlugin:
         LibraryCollection,
         LibraryItemCollection,
         LibraryLookupCache,
+        LibraryPhoto,
     ]
     tools: list[McpTool] = [
         McpTool(

@@ -60,6 +60,7 @@ export function fakeLibrary(items: LibraryItemOut[] = []) {
   const server = {
     db,
     onPut: undefined as Handler | undefined,
+    photos: [] as unknown[],
     calls: [] as Call[],
     puts: () => server.calls.filter((c) => c.method === "PUT"),
     // Another device changes an item.
@@ -79,6 +80,8 @@ export function fakeLibrary(items: LibraryItemOut[] = []) {
           { id: "c2", name: "Novels" },
         ],
       };
+    if (c.path === "/api/library/photos" && c.method === "GET")
+      return { photos: server.photos };
     if (c.path === "/api/library/items") {
       const kind = c.query.get("kind");
       const isBook = (i: LibraryItemOut) =>

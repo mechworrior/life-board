@@ -2,6 +2,7 @@ import type { LibraryItemOut } from "@lifeboard/api-client";
 import { useEffect, useState } from "react";
 import { display, STATUS_LABEL, timeAgo } from "./lib";
 import type { LocalItem } from "./offline";
+import { useFirstPhoto } from "./photo-api";
 
 export const inputCls =
   "w-full rounded-md border bg-background px-3 py-2 text-sm";
@@ -78,6 +79,16 @@ export const itemTitle = (item: LibraryItemOut) =>
 export function Cover({ item }: { item: LibraryItemOut }) {
   const [failed, setFailed] = useState(false);
   const title = itemTitle(item);
+  const photo = useFirstPhoto(item.id);
+  if (photo)
+    return (
+      <img
+        className="aspect-[2/3] w-full rounded-md border object-cover"
+        src={photo.url}
+        alt={title}
+        loading="lazy"
+      />
+    );
   if (!item.isbn13 || failed) {
     return (
       <div className="flex aspect-[2/3] w-full items-center justify-center rounded-md border p-2 text-center text-xs">

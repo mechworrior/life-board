@@ -483,6 +483,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/items/{item_id}/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Photo
+         * @description Add one photo (multipart, field `file`, a JPEG, PNG or WebP of at most 8 MB). The type
+         *     is read from the bytes. The same bytes twice are one file with two rows.
+         */
+        post: operations["upload_photo_api_library_items__item_id__photos_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/items/{item_id}/photos/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Order Photos
+         * @description Put the item's photos in the given order; the list must name each live photo once.
+         */
+        put: operations["order_photos_api_library_items__item_id__photos_order_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/lookup": {
         parameters: {
             query?: never;
@@ -498,6 +539,50 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Photos
+         * @description Live photos of live items, or of one item; every item's photos in their order.
+         */
+        get: operations["list_photos_api_library_photos_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/photos/{photo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Photo
+         * @description The photo's bytes. The file comes from the stored row, never from the request.
+         */
+        get: operations["get_photo_api_library_photos__photo_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Photo
+         * @description Mark a photo deleted. Its file stays: another row may use it, and it is kept for backup.
+         */
+        delete: operations["delete_photo_api_library_photos__photo_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -785,6 +870,12 @@ export interface components {
             /** Id */
             id: string;
             /**
+             * Photos
+             * @description As on a normal item.
+             * @default []
+             */
+            photos: components["schemas"]["ExportPhoto"][];
+            /**
              * Raw
              * @description Every column of the row as stored, as JSON.
              */
@@ -864,6 +955,12 @@ export interface components {
             metadata_source: string | null;
             /** Notes */
             notes: string | null;
+            /**
+             * Photos
+             * @description The item's photo rows in their order (deleted ones only with include_deleted). Each names a file of DATA_DIR/photos.
+             * @default []
+             */
+            photos: components["schemas"]["ExportPhoto"][];
             /** Price Paid */
             price_paid: number | null;
             /** Quantity */
@@ -899,6 +996,34 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * ExportPhoto
+         * @description A photo row. The bytes are the file `file` in DATA_DIR/photos, which the export does not
+         *     hold: the export plus that folder is a full copy.
+         */
+        ExportPhoto: {
+            /** Bytes */
+            bytes: number;
+            /** Content Type */
+            content_type: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Deleted At */
+            deleted_at: string | null;
+            /** File */
+            file: string;
+            /** Height */
+            height: number;
+            /** Id */
+            id: string;
+            /** Sort Order */
+            sort_order: number;
+            /** Width */
+            width: number;
         };
         /** FigureAttrs */
         FigureAttrs: {
@@ -1706,6 +1831,46 @@ export interface components {
              * Format: date-time
              */
             expiresAt: string;
+        };
+        /**
+         * PhotoList
+         * @description Live photos (of items not deleted), item by item in the order they were put in.
+         */
+        PhotoList: {
+            /** Photos */
+            photos: components["schemas"]["PhotoOut"][];
+        };
+        /**
+         * PhotoOrderIn
+         * @description Body of PUT /items/{id}/photos/order: all of the item's photos, first one first.
+         */
+        PhotoOrderIn: {
+            /** Photo Ids */
+            photo_ids: string[];
+        };
+        /** PhotoOut */
+        PhotoOut: {
+            /** Bytes */
+            bytes: number;
+            /** Content Type */
+            content_type: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Height */
+            height: number;
+            /** Id */
+            id: string;
+            /** Item Id */
+            item_id: string;
+            /** Sort Order */
+            sort_order: number;
+            /** Url */
+            url: string;
+            /** Width */
+            width: number;
         };
         /** PluginInfo */
         PluginInfo: {
@@ -2842,6 +3007,79 @@ export interface operations {
             };
         };
     };
+    upload_photo_api_library_items__item_id__photos_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    order_photos_api_library_items__item_id__photos_order_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoOrderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_lookup_api_library_lookup_get: {
         parameters: {
             query: {
@@ -2861,6 +3099,100 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LookupResult"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_photos_api_library_photos_get: {
+        parameters: {
+            query?: {
+                item_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_photo_api_library_photos__photo_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image itself, with the type read from its bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoOut"];
+                    "image/jpeg": unknown;
+                    "image/png": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_photo_api_library_photos__photo_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

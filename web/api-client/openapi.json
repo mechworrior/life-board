@@ -532,6 +532,15 @@
             "title": "Id",
             "type": "string"
           },
+          "photos": {
+            "default": [],
+            "description": "As on a normal item.",
+            "items": {
+              "$ref": "#/components/schemas/ExportPhoto"
+            },
+            "title": "Photos",
+            "type": "array"
+          },
           "raw": {
             "additionalProperties": true,
             "description": "Every column of the row as stored, as JSON.",
@@ -769,6 +778,15 @@
             ],
             "title": "Notes"
           },
+          "photos": {
+            "default": [],
+            "description": "The item's photo rows in their order (deleted ones only with include_deleted). Each names a file of DATA_DIR/photos.",
+            "items": {
+              "$ref": "#/components/schemas/ExportPhoto"
+            },
+            "title": "Photos",
+            "type": "array"
+          },
           "price_paid": {
             "anyOf": [
               {
@@ -915,6 +933,69 @@
           "deleted_at"
         ],
         "title": "ExportItem",
+        "type": "object"
+      },
+      "ExportPhoto": {
+        "description": "A photo row. The bytes are the file `file` in DATA_DIR/photos, which the export does not\nhold: the export plus that folder is a full copy.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "file",
+          "content_type",
+          "width",
+          "height",
+          "bytes",
+          "sort_order",
+          "created_at",
+          "deleted_at"
+        ],
+        "title": "ExportPhoto",
         "type": "object"
       },
       "FigureAttrs": {
@@ -3256,6 +3337,96 @@
         "title": "Me",
         "type": "object"
       },
+      "PhotoList": {
+        "description": "Live photos (of items not deleted), item by item in the order they were put in.",
+        "properties": {
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoOut"
+            },
+            "title": "Photos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "photos"
+        ],
+        "title": "PhotoList",
+        "type": "object"
+      },
+      "PhotoOrderIn": {
+        "description": "Body of PUT /items/{id}/photos/order: all of the item's photos, first one first.",
+        "properties": {
+          "photo_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Photo Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "photo_ids"
+        ],
+        "title": "PhotoOrderIn",
+        "type": "object"
+      },
+      "PhotoOut": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "item_id",
+          "url",
+          "content_type",
+          "width",
+          "height",
+          "bytes",
+          "sort_order",
+          "created_at"
+        ],
+        "title": "PhotoOut",
+        "type": "object"
+      },
       "PluginInfo": {
         "properties": {
           "description": {
@@ -5393,6 +5564,123 @@
         ]
       }
     },
+    "/api/library/items/{item_id}/photos": {
+      "post": {
+        "description": "Add one photo (multipart, field `file`, a JPEG, PNG or WebP of at most 8 MB). The type\nis read from the bytes. The same bytes twice are one file with two rows.",
+        "operationId": "upload_photo_api_library_items__item_id__photos_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Photo",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/items/{item_id}/photos/order": {
+      "put": {
+        "description": "Put the item's photos in the given order; the list must name each live photo once.",
+        "operationId": "order_photos_api_library_items__item_id__photos_order_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoOrderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Order Photos",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/library/lookup": {
       "get": {
         "description": "Look up an ISBN in NDL without touching any item.",
@@ -5431,6 +5719,139 @@
           }
         },
         "summary": "Get Lookup",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/photos": {
+      "get": {
+        "description": "Live photos of live items, or of one item; every item's photos in their order.",
+        "operationId": "list_photos_api_library_photos_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "item_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Photos",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/photos/{photo_id}": {
+      "delete": {
+        "description": "Mark a photo deleted. Its file stays: another row may use it, and it is kept for backup.",
+        "operationId": "delete_photo_api_library_photos__photo_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "photo_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Photo Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Photo",
+        "tags": [
+          "library"
+        ]
+      },
+      "get": {
+        "description": "The photo's bytes. The file comes from the stored row, never from the request.",
+        "operationId": "get_photo_api_library_photos__photo_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "photo_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Photo Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoOut"
+                }
+              },
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            },
+            "description": "The image itself, with the type read from its bytes."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Photo",
         "tags": [
           "library"
         ]

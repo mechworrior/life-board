@@ -138,6 +138,7 @@ def test_the_json_reads_back_as_the_api_shape(client: TestClient) -> None:
     doc = client.get("/api/library/export").json()  # json is the default
     stored = doc["items"][0].pop("stored_attrs")
     assert doc["items"][0].pop("damaged") is False
+    assert doc["items"][0].pop("photos") == []  # the photo rows are the export's addition
     assert doc["items"] == [client.get(f"/api/library/items/{item_id}").json()]
     assert stored == FIGURE["attrs"]
 

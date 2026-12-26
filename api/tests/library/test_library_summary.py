@@ -144,7 +144,7 @@ def test_plugin_attributes() -> None:
     for tool in plugin.tools:  # the declared models are the ones the handler is written for
         hints = get_type_hints(tool.handler)
         assert (hints["args"], hints["return"]) == (tool.input_model, tool.output_model)
-    assert len(plugin.tables) == 4
+    assert len(plugin.tables) == 5  # items, collections, join rows, lookup cache, photos
     assert all(issubclass(t, SQLModel) for t in plugin.tables)
     assert all(t.__tablename__.startswith("library_") for t in plugin.tables)
 

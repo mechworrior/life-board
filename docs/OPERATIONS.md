@@ -11,6 +11,19 @@ The app switches the file to WAL on every new connection if it is not already, s
 created by `make migrate` or restored from a backup in another journal mode is converted on
 first use.
 
+## Photo files
+
+Ani Colle photos are files in `$DATA_DIR/photos/` (`/data/photos` in Docker), flat, each named
+`<sha256 of its bytes>.<jpg|png|webp>`. The database holds only the rows (`library_photos`) that
+point at them, so a restore needs both: the database and this folder. A file is written under a
+temporary name (a dot, then `.tmp`) in the same folder, flushed, then renamed, so a copy of the
+folder taken while the app runs holds whole files, plus at most a `.tmp` leftover to ignore. A file
+is never changed after that, and the app never deletes one: deleting a photo only marks its row
+deleted (the same bytes may belong to another row, and a deleted item can be restored). A photo
+nobody wants any more therefore stays on disk; to reclaim the space, stop the app and remove the
+files no row of `library_photos` names. The export (`GET /api/library/export`) lists each item's
+photos with their file names, so the export plus this folder is a full copy of the collection.
+
 ## Backups
 
 Optional. The `backup` container copies the database to an S3-compatible bucket every night at 18:00 UTC
@@ -131,7 +144,7 @@ To put a copy back by hand, stop the app, move `lifeboard.db` and the files `-wa
 
 The backups above are the safety net. Ani Colle also has a manual escape hatch: the **Download CSV** and **Download JSON**
 links on its page (or `GET /api/library/export?format=csv|json` while signed in) save every item and collection as a
-file you can open in a spreadsheet or keep. It is not a backup: it holds nothing of other apps, no passkeys and no photos, and nothing
+file you can open in a spreadsheet or keep. It is not a backup: it holds nothing of other apps, no passkeys and no picture files (it names each item's photo files; the pictures are in the photos folder, see above), and nothing
 imports it back. If a download does not start, your session has probably expired: sign in again. The JSON also carries `stored_attrs` (the attrs as stored) and lists any damaged row as `damaged: true` with its raw columns. Details: [Ani Colle, step 6](plugins/ani-colle.md).
 
 ## The app on phones
