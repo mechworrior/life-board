@@ -22,7 +22,7 @@ lucide-react, Vitest, Biome, pnpm 12 workspace. Root rules: `../AGENTS.md`.
 - A `QuickAction` opens its lazy `Sheet`: from the quick actions row on phone, and from an attention item with
   `action == "quick"` (matched via `quick_action`) on desktop. Without `worksOffline` it is disabled while offline.
 - Offline (ADR 0017, 0018): a save goes through `sendOrQueue`, an offline copy through `pullOffline`; both live in
-  `api-client/src/offline.ts`. Edits and lists that include waiting rows go through `api-client/src/rows.ts`; `answers.ts` beside it falls back to the copy, `days.ts` says which day it is (from 04:00), `goals.ts` which goal a day has; `ui.tsx` and `row-form.tsx` hold the React parts Food and Fitness share. The service worker `shell/sw.js` exists only in a build; Playwright blocks it except in `offline.spec.ts`, `food.spec.ts`, `fitness.spec.ts` and `zz-ani-colle.spec.ts`.
+  `api-client/src/offline.ts`. Edits and lists that include waiting rows go through `api-client/src/rows.ts`; `answers.ts` beside it falls back to the copy, `days.ts` says which day it is (from 04:00), `goals.ts` which goal a day has; `ui.tsx` and `row-form.tsx` hold the React parts Food and Fitness share. Binary uploads that wait (photos) are kept in the same database by `queueFile` and friends, and the plugin sends them from its `pullOffline`. The service worker `shell/sw.js` exists only in a build; Playwright blocks it except in `offline.spec.ts`, `food.spec.ts`, `fitness.spec.ts`, `zz-ani-colle.spec.ts` and `zzzz-photos-offline.spec.ts`.
 
 ## API client
 
