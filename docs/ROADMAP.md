@@ -150,6 +150,8 @@ Format: **Goal**, the scope that's **In**, what's **Out**, what it **Needs**, wh
 - **Food** (built): meal log, kcal against a goal, "log dinner" attention item, offline writes. Design: [notes](plugins/food-and-fitness.md).
 - **Fitness** (built): workouts against a weekly goal, "one workout left" attention item, offline writes. Design: [notes](plugins/food-and-fitness.md).
 - **Ani Colle** (designed): the Library grows to figures and goods, with preorders and JAN barcodes. Design: [notes](plugins/ani-colle.md).
+- **Collection split** (designed, waiting for Tony): figures and goods move to their own Collection app; Library goes back to books; the two are joined by franchise. Design: [notes](plugins/collection-split.md).
+- **Finance** (designed, waiting for Tony): card spending from issuers' CSV statements, categories and budgets, linked to Library and Collection purchases. Design: [notes](plugins/finance.md).
 - **Email:** one inbox across personal accounts only (no work email), unread and needs-reply counts, `summary()` for "what needs a reply today?". Read-only first.
 
 ### Known limits
