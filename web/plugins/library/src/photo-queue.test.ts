@@ -160,6 +160,19 @@ describe("sending the waiting photos", () => {
     expect((await waitingPhotos())[0].error).toBeUndefined();
   });
 
+  it.each([408, 429])(
+    "keeps the photo unmarked and asks for another round on a %i",
+    async (status) => {
+      server(() => Response.json({ detail: "slow down" }, { status }));
+      await queuePhoto(ITEM, "t", jpeg(), id(1));
+      await expect(sendWaitingPhotos()).rejects.toMatchObject({ status: 503 });
+      expect((await waitingPhotos())[0].error).toBeUndefined();
+      server(created); // the next round gets through
+      await sendWaitingPhotos();
+      expect(await waitingPhotos()).toEqual([]);
+    },
+  );
+
   it("keeps a photo the server refuses, with the reason, and goes on with the others", async () => {
     server((path) =>
       path.includes(ITEM)

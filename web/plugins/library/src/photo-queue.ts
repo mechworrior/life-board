@@ -17,7 +17,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { ITEMS } from "./items";
-import { queueKey } from "./offline";
+import { type LocalItem, queueKey } from "./offline";
 import { PhotoError, photoForm } from "./photos";
 
 const PLUGIN = ITEMS.plugin;
@@ -112,17 +112,43 @@ export async function sendWaitingPhotos(): Promise<void> {
   if (again) throw new ApiError(503, undefined);
 }
 
-const WAITING = ["library", "waiting-photos"] as const;
+const WAITING = ["library", "waiting", "photos"] as const;
 
-/** The photos of one item that wait on this device. Refreshes when the queue changes, here or in
- * another tab. */
-export function useWaitingPhotos(itemId: string): WaitingPhoto[] {
+// Everything below refreshes when the queue changes, here or in another tab.
+function useRefreshOnQueue() {
   const qc = useQueryClient();
   useEffect(() => {
-    const changed = () => void qc.invalidateQueries({ queryKey: WAITING });
+    const changed = () =>
+      void qc.invalidateQueries({ queryKey: ["library", "waiting"] });
     window.addEventListener(QUEUE_EVENT, changed);
     return () => window.removeEventListener(QUEUE_EVENT, changed);
   }, [qc]);
+}
+
+/** Whether the item itself is still unsent, now: its queue entry, unless the server has the row
+ * (the entry lost to a newer one). `first` is what to say until the queue has been read. */
+export function useItemUnsent(
+  itemId: string,
+  first: LocalItem["unsent"],
+): LocalItem["unsent"] {
+  useRefreshOnQueue();
+  const { data } = useQuery({
+    queryKey: ["library", "waiting", "item", itemId],
+    networkMode: "always",
+    retry: false,
+    refetchOnWindowFocus: false,
+    placeholderData: first === "refused" ? "refused" : first ? "waiting" : null,
+    queryFn: async () => {
+      const entry = await findQueued(queueKey(itemId)).catch(() => undefined);
+      return !entry || entry.kept ? null : entry.error ? "refused" : "waiting";
+    },
+  });
+  return data ?? undefined;
+}
+
+/** The photos of one item that wait on this device. */
+export function useWaitingPhotos(itemId: string): WaitingPhoto[] {
+  useRefreshOnQueue();
   const { data } = useQuery({
     queryKey: WAITING,
     networkMode: "always",
