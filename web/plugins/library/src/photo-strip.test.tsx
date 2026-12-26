@@ -28,8 +28,15 @@ interface Seen {
   method: string;
   path: string;
   csrf: string | null;
-  body: BodyInit | null;
+  contentType: string | null;
 }
+
+// What the app appended to a FormData: (field, file, file name). The test cannot read the file
+// back out of the Request: it is built from jsdom's FormData and Blob, and Node 24's undici then
+// serializes the file as empty (and Request.formData() asserts), though a browser, which has one
+// implementation of all of them, sends it whole. So the form is checked where the app builds it.
+type Appended = [string, Blob, string | undefined];
+let appended: Appended[] = [];
 
 // The server's photo routes, with the photos it holds; `fail` answers an upload instead.
 function server(photos: PhotoOut[], fail?: () => Response | Promise<Response>) {
@@ -37,12 +44,11 @@ function server(photos: PhotoOut[], fail?: () => Response | Promise<Response>) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const req = input as Request;
     const path = new URL(req.url).pathname;
-    const body = req.method === "POST" ? await req.clone().formData() : null;
     seen.push({
       method: req.method,
       path,
       csrf: req.headers.get("x-lifeboard-csrf"),
-      body: body as unknown as BodyInit,
+      contentType: req.headers.get("content-type"),
     });
     if (req.method === "GET" && path === "/api/library/photos")
       return Response.json({ photos });
@@ -70,6 +76,15 @@ const choose = (files: File[]) =>
 
 beforeEach(() => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
+  appended = [];
+  const append = FormData.prototype.append;
+  vi.spyOn(FormData.prototype, "append").mockImplementation(function (
+    this: FormData,
+    ...args: unknown[]
+  ) {
+    appended.push([args[0], args[1], args[2]] as Appended);
+    return (append as (...a: unknown[]) => void).apply(this, args);
+  });
 });
 afterEach(() => {
   cleanup();
@@ -89,8 +104,11 @@ describe("PhotoStrip", () => {
     const post = seen.find((s) => s.method === "POST");
     expect(post?.path).toBe(`/api/library/items/${ITEM.id}/photos`);
     expect(post?.csrf).toBe("1");
-    const form = post?.body as unknown as FormData;
-    const sent = form.get("file") as File;
+    expect(post?.contentType).toMatch(/^multipart\/form-data; boundary=/);
+    expect(appended).toHaveLength(1);
+    const [field, sent, filename] = appended[0] as Appended;
+    expect(field).toBe("file");
+    expect(filename).toBe("photo.jpg");
     expect(sent.type).toBe("image/jpeg"); // the resized one, not the original
     expect(sent.size).toBe(5);
     expect(screen.queryByRole("alert")).toBeNull();
